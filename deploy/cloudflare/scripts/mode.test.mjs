@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { containerEnv, modeSettings } from '../src/mode.ts';
 import { stripJsonc } from './jsonc.mjs';
 
-test('canlı ortam (alan adı kipi): üretim kipi, 2FA zorunlu, geliştirici araçları kapalı ve Worker\'da 404, lead formu açık, dizinlenir', () => {
+test('canlı ortam (alan adı kipi): üretim kipi, 2FA zorunlu, geliştirici araçları kapalı ve Worker\'da 404, lead formu açık, dizinlenir, 5651 erişim kaydı açık', () => {
   assert.deepEqual(modeSettings('domain'), {
     deployEnv: 'production',
     devTools: '0',
@@ -13,10 +13,11 @@ test('canlı ortam (alan adı kipi): üretim kipi, 2FA zorunlu, geliştirici ara
     publicLeads: '1',
     noindex: false,
     blockDevTools: true,
+    erisimKaydi: true,
   });
 });
 
-test('gizli staging: dev kipi (simülatör), 2FA isteğe bağlı, noindex, geliştirici araçları parolanın arkasında', () => {
+test('gizli staging: dev kipi (simülatör), 2FA isteğe bağlı, noindex, geliştirici araçları parolanın arkasında, erişim kaydı KAPALI', () => {
   assert.deepEqual(modeSettings('staging'), {
     deployEnv: 'dev',
     devTools: '1',
@@ -24,6 +25,7 @@ test('gizli staging: dev kipi (simülatör), 2FA isteğe bağlı, noindex, geli�
     publicLeads: '1',
     noindex: true,
     blockDevTools: false,
+    erisimKaydi: false,
   });
 });
 
@@ -319,8 +321,14 @@ test('beyaz liste kapısı: künyenin (6563 m.3) tüm alanları container\'a ge�
   const env = containerEnv('domain', FULL_INPUTS, { PLATFORM_WA_PROVIDER: 'mock' });
   // apps/api kapısının zorunlu saydığı alanlar
   const zorunlu = stringArrayConst('apps/api/src/services/orders/legal-gate.ts', 'REQUIRED_LEGAL_ENTITY_ENVS');
-  assert.equal(zorunlu.length, 6, `REQUIRED_LEGAL_ENTITY_ENVS 6 alan bekleniyordu, ${zorunlu.length} bulundu`);
+  assert.equal(zorunlu.length, 7, `REQUIRED_LEGAL_ENTITY_ENVS 7 alan bekleniyordu, ${zorunlu.length} bulundu`);
+  // KEP her türde zorunludur (Yönetmelik m.5; docs/00 §9, 11.12.2026)
+  assert.ok(zorunlu.includes('LEGAL_ENTITY_KEP'), 'LEGAL_ENTITY_KEP zorunlu künye alanı olmalı');
   for (const name of zorunlu) assert.ok(name in env, `künye zorunlu alanı container'a geçmiyor: ${name}`);
+  // Yalnız tacirde zorunlu olanlar (MERSİS) da container'a geçmeli: tacirde eksikse sipariş ucu 503
+  const tacirde = stringArrayConst('apps/api/src/services/orders/legal-gate.ts', 'MERCHANT_REQUIRED_LEGAL_ENTITY_ENVS');
+  assert.deepEqual(tacirde, ['LEGAL_ENTITY_MERSIS']);
+  for (const name of tacirde) assert.ok(name in env, `tacirde zorunlu künye alanı container'a geçmiyor: ${name}`);
   // apps/web künye sayfasının okuduğu alanların TAMAMI (isteğe bağlı olanlar da): biri düşerse künyede "Yok" yazar
   const site = readFileSync(new URL('apps/web/lib/site.ts', ROOT), 'utf8');
   const blok = site.slice(site.indexOf('const LEGAL_ENTITY_FIELDS = {'), site.indexOf('} satisfies Record<string, LegalEntityFieldSpec>'));

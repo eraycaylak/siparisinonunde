@@ -94,7 +94,7 @@ stateDiagram-v2
 | Sıra | Kod | Tamamlanma koşulu | Kapı |
 |---|---|---|---|
 | 1 | `account_created` | Owner telefonu OTP ile doğrulandı, sözleşme seti kabul edildi | — |
-| 2 | `profile_done` | Künye zorunlu alanları dolu: unvan/ad, adres, telefon, VKN/TCKN ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.7) | — |
+| 2 | `profile_done` | Künye zorunlu alanları dolu (`tenantImprintMissing` boş): işletme türü, unvan (tacir) ya da ad-soyad (esnaf), VKN/TCKN, adres, telefon, e-posta, KEP adresi, meslek odası; tacirde MERSİS ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.7; 00 §9 "İşletme künyesi", 12.12.2026). Eksikse Kapı 1 açılmaz | — |
 | 3 | `menu_done` | ≥ 1 kategori, ≥ 5 ürün; yasaklı ürün taraması temiz | — |
 | 4 | `ops_done` | Çalışma saatleri, ≥ 1 teslimat bölgesi, ≥ 1 ödeme yöntemi | — |
 | 5 | `web_live` | Storefront yayında; web siparişi WhatsApp'sız modda (SMS OTP doğrulaması) alınabiliyor | **Kapı 1** |
@@ -187,7 +187,7 @@ Destek uzmanının bir işletmenin sorununu tek sayfada teşhis etmesi için.
 | Sekme | İçerik |
 |---|---|
 | **Özet** | Lifecycle ve geçmişi, plan, sağlık skoru ve nedenleri, son 30 gün sipariş grafiği, kanal karması (`wa_link`, `wa_ai`, `wa_reorder`, `web`, `table_qr`, `wa_flow`, `manual`; [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §5), açık alarmlar, son destek notu |
-| **Profil** | Künye, VKN, adres, dikey, slug, `food_registration_no`, sözleşme kabul sürümleri, platform WhatsApp uyarı izni |
+| **Profil** | Künye, VKN, adres, dikey, slug, `food_registration_no`, sözleşme kabul sürümleri, platform WhatsApp uyarı izni. Uygulanan (11–12.12.2026): "Künye" kartı (eksik zorunlu alanlar; listede "Künye eksik" rozeti) ve "Veri işleme sözleşmesi (DPA)" kartı (kabul edildi / yeni sürüm bekliyor / kabul edilmedi, sürüm, zaman, kabul eden, içerik özeti; IP gösterilmez) |
 | **Şubeler** | `ordering_state` (`open`, `busy`, `paused`, `closed`), çalışma saatleri, çevrimiçi panel cihazları, ses kilidi durumu, son nabız |
 | **Onboarding** | Adımlar ve zaman damgaları, takılı adım ve süresi, Embedded Signup olayları, concierge görevleri |
 | **WhatsApp** | [02](02-whatsapp-entegrasyonu.md) §10.2 sağlık kartı: mod, kalite, messaging limit, görünen ad, token ve bitişi, son gelen/giden webhook, son echo, şablon durumları, duraklatma sebebi |
@@ -274,7 +274,7 @@ Kurallar [06](06-teknik-mimari.md) §6.7 ile aynıdır; UI ve süreç burada.
 **[Faz 1]:**
 - İşletme detayında **not + etiket + temas kaydı** (`admin_notes`; `kind` = `note` / `contact`) ve görevler (`admin_tasks`) ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §7 "Destek kayıtları"; [07](07-veri-modeli-ve-api.md) §3.7). **Etiket sözlüğü tektir ve İngilizce snake_case'tir** (tek kaynak `packages/core/support-tags.ts`; [10](10-riskler-operasyon-ve-metrikler.md) §5.3 aynı değerleri kullanır):
   - Temas kanalı (`contact_channel`): `p1_line`, `whatsapp`, `panel_form`, `email`, `visit`.
-  - Konu (`tags`): `order_not_received`, `sound_alarm`, `device_network`, `wa_connect`, `meta_payment`, `coexistence`, `template_quality`, `menu_pricing`, `zone_fee`, `courier`, `printer`, `status_message`, `fake_order`, `billing`, `kvkk`, `training`, `feature_request`, `bug`.
+  - Konu (`tags`): `order_not_received`, `sound_alarm`, `device_network`, `wa_connect`, `meta_payment`, `coexistence`, `template_quality`, `menu_pricing`, `zone_fee`, `courier`, `printer`, `status_message`, `fake_order`, `billing`, `kvkk`, `training`, `feature_request`, `bug`, `complaint_forwarded` (son müşteri şikâyeti işletmeye iletildi; 00 §9 "Kırmızı çizgi korumaları" madde 5).
   - Kök neden (`root_cause`): `product_bug`, `usage_knowledge`, `device_network`, `meta`, `third_party`, `infrastructure`, `tenant_config`.
   - Önlenebilir mi (`preventable`): `yes_product`, `yes_training`, `no`.
   - Öncelik etiket değil, ayrı alandır (`priority`: `p1`–`p4`).
@@ -398,6 +398,7 @@ Kurallar [06](06-teknik-mimari.md) §6.7 ile aynıdır; UI ve süreç burada.
 
 ### A-22 AI menü çıkarma kuyruğu (concierge iç aracı) **[Faz 1]**
 - Menü fotoğrafı/PDF yükleme → Sonnet 5 vision ile taslak (kategori, ürün, seçenek grupları, fiyat) → ekip incelemesi → tenant'a **taslak menü** olarak aktarım. Owner panelde "Menüyü yayınla" ile onaylar. **Fiyatlar her zaman insan onayından geçer** ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §10).
+- **Kırmızı çizgi ([00](00-kararlar-ve-sozluk.md) §9 "Kırmızı çizgi korumaları" madde 1):** ekip menüyü ve fiyatı işletme adına **yayınlamaz**; araç yalnız taslak üretir, yayın işletme yetkilisinin (`owner`/`manager`) kişisel oturumuyla ve onayıyla olur, onay denetim kaydına yazılır. Destek görünümü (impersonation) menüye yazamaz (`menuEditGuard`). Bu araç **kodda yoktur**; yazılırsa panel CSV içe aktarımının taslak → onay kapısını kullanır.
 - Kuyruk: yükleme zamanı, sorumlu, durum, düzeltme sayısı. Hata tipleri Faz 2 self-servis için etiketlenir (A05 §11.12). Menü görselleri kişisel veri değildir; yine de yalnız menü içeren dosya kabul edilir.
 
 ### A-23 Bayiler, komisyonlar ve referanslar **[Faz 2]**
@@ -700,7 +701,8 @@ Başlık: **"15 dakikada kendi telefonunda gör."** · Alt metin: "Kendi telefon
 - **[Faz 2] "14 gün ücretsiz dene":** Self-servis; onay yalnız risk kurallarına takılan kayıtlarda.
 
 ### C.3.7 Künye ve yasal sayfalar
-- **Künye (6563 m.3):** unvan, MERSİS no, adres, e-posta, telefon, meslek odası, VKN (teyit edilmeli: tam zorunlu alan listesi, [08](08-mevzuat-kvkk-odeme-fatura.md) §4.7). Bilgiler Meta Business Verification belgeleriyle birebir aynıdır.
+- **Künye (6563 m.3, Yönetmelik m.5):** "İletişim" başlığıyla, kapalı kutu olmadan, ana sayfa dahil her sayfanın altbilgisinde ve `/kunye`'de: e-posta, telefon, **KEP adresi (zorunlu)**, unvan (tacir) ya da ad-soyad (esnaf/şahıs), MERSİS no (tacir) ya da VKN (esnaf/şahıs), adres; ayrıca vergi dairesi, meslek odası ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.7; uygulandı 11.12.2026, 00 §9 "Platform künyesi…"). Bilgiler Meta Business Verification belgeleriyle birebir aynıdır. Şahıs şirketinde önce oda sicil kaydı ve KEP gerekir (08 §7.2).
+- **İşlem rehberi** (`/yasal/islem-rehberi`, 11.12.2026): kayıt ve abonelik sözleşmesinin adımları, sözleşmenin saklanması, giriş hatalarının düzeltilmesi; kayıt formundan bağlanır.
 - **Yasal set** ([08](08-mevzuat-kvkk-odeme-fatura.md) §7.4): kullanım koşulları, abonelik sözleşmesi, gizlilik politikası ve aydınlatma metni (Meta App gizlilik URL'si bu sayfadır), çerez politikası, DPA, alt işleyen listesi (A-17 envanterinden), KVKK başvuru formu, içerik bildirim formu (A-16'ya düşer). Hepsi sürümlü, sayfada sürüm ve yürürlük tarihi yazılı. Metinleri avukat yazar.
 
 ### C.3.8 Faz 2–3 sayfaları (iskelet)
@@ -812,7 +814,7 @@ Geçişten sonra
 **[Faz 1] Onaylı kayıt ("Kurucu üye listesine katıl"):**
 1. Ad soyad, cep telefonu (OTP), e-posta.
 2. İşletme adı, türü (Commerce Policy filtresi), il/ilçe; slug önerisi.
-3. Click-wrap: abonelik sözleşmesi + kullanım koşulları + DPA kabulü (sürüm kaydı, [08](08-mevzuat-kvkk-odeme-fatura.md) §7.5); aydınlatma metni bilgilendirmesi; Commerce Policy beyanı ("Alkol, tütün, ilaç ve tüp gazı WhatsApp ve web üzerinden satmayacağım"); işaretsiz kutu: platform WhatsApp kritik uyarı izni ([02](02-whatsapp-entegrasyonu.md) §5.3).
+3. Click-wrap: abonelik sözleşmesi + kullanım koşulları ve **ayrı onay kutusuyla** DPA kabulü (iki ayrı `legal_acceptances` satırı, sürüm + içerik özeti; [08](08-mevzuat-kvkk-odeme-fatura.md) §2.2, §7.5; 00 §9 "DPA kabul kaydı"); aydınlatma metni bilgilendirmesi; Commerce Policy beyanı ("Alkol, tütün, ilaç ve tüp gazı WhatsApp ve web üzerinden satmayacağım"); işaretsiz kutu: platform WhatsApp kritik uyarı izni ([02](02-whatsapp-entegrasyonu.md) §5.3).
 4. Owner TOTP kurulumu (owner için zorunlu, [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §10).
 5. Durum: **"Başvurun alındı."** Tenant açılır (`onboarding`, `account_created`). SR, 1 iş günü içinde arar. **Onay kontrolü:** sahte işletme, Commerce Policy ve Meta onboarding kotası sırası (10/hafta → 200/hafta). Onay sonrası sihirbaz açılır ([04](04-isletme-paneli.md)); `web_live` için de onay gerekir (A06 R30).
 6. "Biz kuralım" seçeneği her adımda görünür.

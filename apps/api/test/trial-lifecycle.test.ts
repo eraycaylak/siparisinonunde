@@ -246,6 +246,7 @@ describe('kayıt kapısı (signup_open)', () => {
     password: 'guclu-parola-1',
     city: 'Yozgat',
     acceptTerms: true,
+    acceptDpa: true,
     ...over,
   });
 

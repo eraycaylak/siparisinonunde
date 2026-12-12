@@ -454,7 +454,7 @@ flowchart TD
 |---|---|---|
 | Kanal | `contact_channel` | `p1_line`, `whatsapp`, `panel_form`, `email`, `visit` |
 | Öncelik | `priority` | `p1`, `p2`, `p3`, `p4` (§5.2) |
-| Konu | `tags` | `order_not_received`, `sound_alarm`, `device_network`, `wa_connect`, `meta_payment`, `coexistence`, `template_quality`, `menu_pricing`, `zone_fee`, `courier`, `printer`, `status_message`, `fake_order`, `billing`, `kvkk`, `training`, `feature_request`, `bug` |
+| Konu | `tags` | `order_not_received`, `sound_alarm`, `device_network`, `wa_connect`, `meta_payment`, `coexistence`, `template_quality`, `menu_pricing`, `zone_fee`, `courier`, `printer`, `status_message`, `fake_order`, `billing`, `kvkk`, `training`, `feature_request`, `bug`, `complaint_forwarded` |
 | Kök neden | `root_cause` | `product_bug`, `usage_knowledge`, `device_network`, `meta`, `third_party`, `infrastructure`, `tenant_config` |
 | Önlenebilir mi? | `preventable` | `yes_product`, `yes_training`, `no` |
 

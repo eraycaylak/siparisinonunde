@@ -16,7 +16,17 @@ import {
   paymentMethodSchema,
   deliveryZoneKindSchema,
   testKindSchema,
+  LEGAL_ENTITY_KINDS,
 } from '../enums';
+import {
+  FOOD_REGISTRATION_PATTERN,
+  HTTPS_URL_MAX,
+  KEP_PATTERN,
+  MERSIS_PATTERN,
+  TAX_NO_PATTERN,
+  isSafeHttpsUrl,
+  parseEtbisVerification,
+} from './imprint';
 import { DATE_PATTERN, HEX_COLOR_PATTERN, MARKETPLACE_COMMISSION_BP_MAX, PREP_MINUTES_LIMITS } from './validation';
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -36,6 +46,62 @@ export const imageUrlSchema = z
 const optionalText = (max: number, min = 1) => z.string().trim().min(min, `En az ${min} karakter girin.`).max(max, `En fazla ${max} karakter.`);
 
 // ---------------------------------------------------------------------------
+// Künye alanları (6563 m.3; 08 §4.3, §4.7; kurallar `./imprint`)
+
+/** Vergi kimlik no (10 hane) ya da T.C. kimlik no (11 hane). Boşluklar atılır. */
+export const taxNoSchema = z
+  .string()
+  .transform((v) => v.replace(/\s/g, ''))
+  .pipe(z.string().regex(TAX_NO_PATTERN, 'Vergi kimlik no 10, T.C. kimlik no 11 haneli olmalı.'));
+
+/** MERSİS no: 16 hane. Boşluklar atılır. */
+export const mersisNoSchema = z
+  .string()
+  .transform((v) => v.replace(/\s/g, ''))
+  .pipe(z.string().regex(MERSIS_PATTERN, 'MERSİS numarası 16 haneli olmalı.'));
+
+/** KEP adresi: `ad@hs01.kep.tr` biçiminde; küçük harfe çevrilir. */
+export const kepAddressSchema = z
+  .string()
+  .trim()
+  .max(254, 'En fazla 254 karakter.')
+  .transform((v) => v.toLocaleLowerCase('en-US'))
+  .pipe(z.string().regex(KEP_PATTERN, 'KEP adresi "ad@hs01.kep.tr" biçiminde olmalı (alan adı kep.tr ile biter).'));
+
+/** Davranış kuralları bağlantısı: yalnız https. */
+export const codeOfConductUrlSchema = z
+  .string()
+  .trim()
+  .max(HTTPS_URL_MAX, `En fazla ${HTTPS_URL_MAX} karakter.`)
+  .refine((v) => isSafeHttpsUrl(v), 'Bağlantı https:// ile başlayan geçerli bir adres olmalı.');
+
+/**
+ * ETBİS doğrulama: çıplak kimlik ya da ETBİS'in doğrulama bağlantısı (`https://etbis.eticaret.gov.tr/sitedogrulama/…`)
+ * kabul edilir, kimliğe çevrilir. HTML parçası, script ve başka alan adı reddedilir (XSS; 08 §4.3).
+ */
+export const etbisVerificationSchema = z
+  .string()
+  .max(300, 'En fazla 300 karakter.')
+  .transform((v, ctx) => {
+    const id = parseEtbisVerification(v);
+    if (!id) {
+      ctx.issues.push({
+        code: 'custom',
+        input: v,
+        message: 'Yalnız ETBİS doğrulama bağlantısını (https://etbis.eticaret.gov.tr/sitedogrulama/…) ya da kimliğini girin; HTML kodu kabul edilmez.',
+      });
+      return z.NEVER;
+    }
+    return id;
+  });
+
+/** Gıda işletmesi kayıt/onay no (isteğe bağlı). */
+export const foodRegistrationNoSchema = z
+  .string()
+  .trim()
+  .regex(FOOD_REGISTRATION_PATTERN, 'Kayıt/onay numarası 3–40 karakter; harf, rakam, tire, nokta ve eğik çizgi içerebilir.');
+
+// ---------------------------------------------------------------------------
 // İşletme (tenant)
 
 export const tenantSettingsSchema = z.object({
@@ -48,6 +114,20 @@ export const tenantSettingsSchema = z.object({
   phone: z.string().nullable(),
   email: z.string().nullable(),
   address: z.string().nullable(),
+  /** Künye türü (00 §9 "İşletme künyesi"): tacir (`merchant`) ya da esnaf/şahıs (`tradesman`); seçilmediyse null. */
+  legalEntityKind: z.enum(LEGAL_ENTITY_KINDS).nullable(),
+  /** MERSİS no (16 hane; tacirde zorunlu). */
+  mersisNo: z.string().nullable(),
+  /** KEP adresi (zorunlu). */
+  kepAddress: z.string().nullable(),
+  /** Kayıtlı olunan meslek odası (zorunlu; ör. ticaret odası ya da esnaf ve sanatkârlar odası). */
+  professionalChamber: z.string().nullable(),
+  /** Meslek/davranış kurallarına erişim bağlantısı (isteğe bağlı, https). */
+  codeOfConductUrl: z.string().nullable(),
+  /** ETBİS doğrulama kimliği (isteğe bağlı; HTML saklanmaz, 08 §4.3). */
+  etbisVerificationId: z.string().nullable(),
+  /** Gıda işletmesi kayıt/onay no (isteğe bağlı). */
+  foodRegistrationNo: z.string().nullable(),
   brandColor: z.string().nullable(),
   logoUrl: z.string().nullable(),
   coverUrl: z.string().nullable(),
@@ -58,7 +138,7 @@ export const tenantSettingsSchema = z.object({
   liveAt: isoNullable,
   webLiveAt: isoNullable,
   orderingEnabled: z.boolean(),
-  /** Künye eksik alanları (08 §4.7) — boşsa tam */
+  /** Künye eksik ZORUNLU alanları (08 §4.7; `tenantImprintMissing`) — boşsa tam. Eksikken Kapı 1 açılmaz. */
   imprintMissing: z.array(z.string()),
 });
 export type TenantSettings = z.infer<typeof tenantSettingsSchema>;
@@ -69,14 +149,16 @@ export const tenantPatchSchema = z
     phone: z.string().trim().max(20).nullable().optional(),
     email: z.email('Geçerli bir e-posta girin.').trim().max(254).nullable().optional(),
     legalName: optionalText(160, 2).nullable().optional(),
-    taxNo: z
-      .string()
-      .trim()
-      .regex(/^\d{10,11}$/, 'Vergi/T.C. kimlik no 10 ya da 11 haneli olmalı.')
-      .nullable()
-      .optional(),
+    taxNo: taxNoSchema.nullable().optional(),
     taxOffice: optionalText(80, 2).nullable().optional(),
     address: optionalText(300, 5).nullable().optional(),
+    legalEntityKind: z.enum(LEGAL_ENTITY_KINDS, 'İşletme türünü seçin.').nullable().optional(),
+    mersisNo: mersisNoSchema.nullable().optional(),
+    kepAddress: kepAddressSchema.nullable().optional(),
+    professionalChamber: optionalText(160, 3).nullable().optional(),
+    codeOfConductUrl: codeOfConductUrlSchema.nullable().optional(),
+    etbisVerificationId: etbisVerificationSchema.nullable().optional(),
+    foodRegistrationNo: foodRegistrationNoSchema.nullable().optional(),
     brandColor: z.string().regex(HEX_COLOR_PATTERN, 'Renk #RRGGBB biçiminde olmalı.').nullable().optional(),
     logoUrl: imageUrlSchema.nullable().optional(),
     coverUrl: imageUrlSchema.nullable().optional(),

@@ -8,6 +8,7 @@ import {
   LIFECYCLE_STAGES,
   formatPhone,
   normalizePhone,
+  type LegalEntityKind,
   type LifecycleStage,
   type PlanCode,
   type PlatformRole,
@@ -20,6 +21,9 @@ import {
 import { adminNotes, branches, memberships, orders, sessions, subscriptions, tenants, users, waAccounts, type Database } from '@siparis/db';
 import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { tenantImprintMissing } from '@siparis/core/settings/imprint';
+import { loadDpaStatus } from '../legal/acceptances';
+import { imprintMissing } from '../settings/tenant';
 import { loadSchedules, stateOf } from './schedule';
 import { cursorOrder, cursorWhere, decodeCursor, iso, isoOrNull, paginate, rows } from './util';
 import { loadWaHealth } from './wa-health';
@@ -83,6 +87,16 @@ interface ListRow {
   onboarding_step: string;
   onboarding_step_at: string;
   last_login_at: string | null;
+  legal_entity_kind: LegalEntityKind | null;
+  legal_name: string | null;
+  tax_no: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  mersis_no: string | null;
+  kep_address: string | null;
+  professional_chamber: string | null;
+  branch_address: string | null;
 }
 
 /**
@@ -125,6 +139,10 @@ export async function listTenants(
     db,
     sql`select t.id, t.name, t.slug, t.lifecycle_stage, t.plan_code, t.suspension_reason, t.ordering_enabled, t.is_demo,
                t.trial_ends_at, t.live_at, t.created_at, t.wa_mode, t.wa_code, b.city, b.district,
+               t.legal_entity_kind, t.legal_name, t.tax_no, t.phone, t.email, t.address, t.mersis_no, t.kep_address,
+               t.professional_chamber,
+               (select bb.address_line from branches bb where bb.tenant_id = t.id
+                 order by bb.is_default desc, bb.created_at limit 1) as branch_address,
                coalesce(ob.step, 'account_created') as onboarding_step,
                coalesce(ob.updated_at, t.created_at) as onboarding_step_at,
                (select max(o.placed_at) from orders o where o.tenant_id = t.id and o.test_kind is null) as last_order_at,
@@ -178,6 +196,22 @@ export async function listTenants(
         now - Date.parse(stepAt) > STUCK_HOURS * 3600_000,
       // Son hareket: sipariş ya da panel girişi — hangisi yeniyse
       lastActivityAt: latestIso(r.last_order_at, r.last_login_at),
+      // Künye işareti (00 §9 "İşletme künyesi"): onboarding ve panelle aynı kural
+      imprintIncomplete:
+        tenantImprintMissing(
+          {
+            legalEntityKind: r.legal_entity_kind,
+            legalName: r.legal_name,
+            taxNo: r.tax_no,
+            phone: r.phone,
+            email: r.email,
+            address: r.address,
+            mersisNo: r.mersis_no,
+            kepAddress: r.kep_address,
+            professionalChamber: r.professional_chamber,
+          },
+          r.branch_address,
+        ).length > 0,
     };
   });
   return paginate(mapped, limit, (t) => ({ at: t.createdAt, id: t.id }));
@@ -316,6 +350,9 @@ export async function loadTenantDetail(
           .limit(1)
       : [];
 
+  // DPA kabul durumu (00 §9): yalnız bu işletmenin satırları; IP/tarayıcı yanıtta yok
+  const dpa = await loadDpaStatus(db, tenantId);
+
   return {
     tenant: {
       id: t.id,
@@ -327,6 +364,14 @@ export async function loadTenantDetail(
       phone: t.phone ?? null,
       email: t.email ?? null,
       address: t.address ?? null,
+      legalEntityKind: t.legalEntityKind ?? null,
+      mersisNo: t.mersisNo ?? null,
+      kepAddress: t.kepAddress ?? null,
+      professionalChamber: t.professionalChamber ?? null,
+      codeOfConductUrl: t.codeOfConductUrl ?? null,
+      etbisVerificationId: t.etbisVerificationId ?? null,
+      foodRegistrationNo: t.foodRegistrationNo ?? null,
+      imprintMissing: imprintMissing(t, (branchRows.find((b) => b.isDefault) ?? branchRows[0])?.addressLine ?? null),
       lifecycleStage: t.lifecycleStage,
       suspensionReason: t.suspensionReason ?? null,
       orderingEnabled: t.orderingEnabled,
@@ -397,6 +442,7 @@ export async function loadTenantDetail(
     notes: await loadNotes(db, tenantId, 20),
     activeImpersonations: imps.map((i) => ({ sessionId: i.sessionId, impersonatorName: i.impersonatorName ?? null, expiresAt: iso(i.expiresAt) })),
     allowedLifecycleTransitions: allowedTransitions(viewerRole, t.lifecycleStage, t.suspensionReason ?? null),
+    dpa,
   };
 }
 

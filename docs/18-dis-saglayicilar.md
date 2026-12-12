@@ -226,14 +226,25 @@ gerekmez) ve bu turda `apps/api/src/config.ts` şemasına da eklendi: geçersiz 
 
 ---
 
-## 8. 5651 trafik ve erişim kaydı — **KOD İŞİ DEĞİL, YAPILANDIRMA İŞİ**
+## 8. 5651 trafik ve erişim kaydı — **12.12.2026'dan beri KOD İŞİ (Worker yazar); Logpush seçilmedi**
+
+> **Güncel karar ([00](00-kararlar-ve-sozluk.md) §9 "Platform künyesi…" madde 5):** kaydı Cloudflare Logpush değil
+> **Worker'ın kendisi** tutar: `deploy/cloudflare/src/erisim-kaydi.ts` her isteğin asgari kaydını (UTC zaman, tam IP,
+> yöntem, host, belirteçleri maskeli ve sorgusuz yol, durum, kısaltılmış user-agent, Ray ID) bir Durable Object
+> tamponunda biriktirir ve dakikada bir **yedek kovasına ayrı önekle** (`e<dönem>/erisim-kaydi/YYYY/MM/DD/`) toplu yazar;
+> 2 yıllık saklamayı kova yaşam döngüsü kuralı değil Worker'ın günlük cron turu uygular (yalnız bu önek; yedeklerin
+> 35 günlük düzenine karışmaz). Gerekçe: dış hesap ayarı, ayrı R2 API anahtarı ve Transformers gerektirmez; maskeleme
+> kuralı kodda ve testli (`scripts/erisim-kaydi.test.mjs`); alanlar zaten bizim seçimimizdir. Kurulum ve doğrulama
+> [15](15-kurulum-ve-isletim.md) §13'tedir. Aşağıdaki "Bugünkü gerçek durum" ve Logpush adımları **seçilmeyen
+> alternatif** olarak, tarihçe için duruyor; Worker yolu bir gün yetmezse (ör. Worker'a uğramayan trafik) buradan
+> devam edilir.
 
 ### Bugünkü gerçek durum
 
 İşletme içeriğini (menü, fotoğraf) barındırdığımız için **yer sağlayıcı** sayılabiliriz; 5651 m.5 trafik
-bilgisinin saklanmasını ister (süre 1–2 yıl aralığında [O], kesin süre **teyit edilmeli**).
+bilgisinin saklanmasını ister (süre 1–2 yıl aralığında [O], kesin süre **teyit edilmeli**). Aydınlatma metinleri **2 yıl** yazar (00 §9 "Platform künyesi ve abonelik sözleşmesi kuralları" madde 5, 11.12.2026); aşağıdaki süreler buna göredir.
 
-**Canlı ortamda hiçbir erişim kaydı tutulmuyor.** 15 §10'daki "Caddy erişim logları, 366 gün" satırı **yalnız
+**(12.12.2026 öncesi) Canlı ortamda hiçbir erişim kaydı tutulmuyordu.** 15 §10'daki "Caddy erişim logları, 366 gün" satırı **yalnız
 isteğe bağlı Türkiye VPS yolu** içindir: canlı ortam Cloudflare container'ıdır ve o imajda Caddy **yoktur**
 (`deploy/cloudflare/Dockerfile`). Yani:
 
@@ -241,7 +252,7 @@ isteğe bağlı Türkiye VPS yolu** içindir: canlı ortam Cloudflare container'
 - `retention.access_logs` işi **trafik kaydı tutmaz**: sipariş onayındaki ve belge kabulündeki IP/tarayıcı
   alanını 1 yıl sonra **boşaltır** (08 §2.8 satır 10 uygulama notu). Ayrı bir yükümlülüktür.
 
-### Çözüm: Cloudflare Logpush → R2
+### Seçilmeyen alternatif: Cloudflare Logpush → R2
 
 Logpush, Cloudflare kenarından geçen her isteği seçilen alanlarla bir hedefe yazar; R2 **iç hedef** sayılır.
 (2026-09-30'dan beri Free/Pro/Business/Enterprise planlarında kullanım bazlı; Workers Trace Events ayrı
@@ -250,7 +261,7 @@ fiyatlanır.)
 **Adım adım:**
 
 1. **Ayrı bir R2 kovası aç** — ör. `yemekgelsin-erisim-kaydi`. Yedek kovasına (`siparisinonunde-dev-yedek`)
-   **karıştırma**: yedeklerin saklama süresi 35 gün, erişim kaydının 1 yıldır; aynı kovada tek bir yaşam döngüsü
+   **karıştırma**: yedeklerin saklama süresi 35 gün, erişim kaydının 2 yıldır; aynı kovada tek bir yaşam döngüsü
    kuralı ikisinden birini bozar.
 2. **R2 API token'ı üret** (R2 > API tokens): Logpush'un yazması için Access Key ID + Secret Access Key.
 3. **Logpush işi oluştur** — Cloudflare dashboard > (zone) Logpush > Create a Logpush job > **R2 Object Storage**,
@@ -268,10 +279,10 @@ fiyatlanır.)
    yazılıyordu; Logpush'ta karşılığı **Transformers**'tır (SQL ile alan maskeleme/süzme; 2026-09-30'da genel
    kullanıma açıldı). Belirteç maskelenmezse **log dosyası oturum açma anahtarına dönüşür** — bu kuralın sebebi
    budur, isteğe bağlı değildir.
-6. **1 yıl saklama:** kovaya yaşam döngüsü kuralı koy —
-   `npx wrangler r2 bucket lifecycle add yemekgelsin-erisim-kaydi 5651-bir-yil <önek> --expire-days 366`
-   (366: artık yılı da kapsar; 15 §10'daki Caddy süresiyle aynı).
-7. **Bütünlük (isteğe bağlı ama önerilir):** `npx wrangler r2 bucket lock add … --retention-days 366` ile kaydı
+6. **2 yıl saklama:** kovaya yaşam döngüsü kuralı koy —
+   `npx wrangler r2 bucket lifecycle add yemekgelsin-erisim-kaydi 5651-iki-yil <önek> --expire-days 731`
+   (731: artık yılı da kapsar; aydınlatma metinlerindeki 2 yılla aynı. 15 §10'daki Caddy süresi 366 gündür ve yalnız VPS yoludur).
+7. **Bütünlük (isteğe bağlı ama önerilir):** `npx wrangler r2 bucket lock add … --retention-days 731` ile kaydı
    silinemez/üzerine yazılamaz yap. 5651'de kaydın **değiştirilmemiş** olması delil değeri için önemlidir.
 8. **Doğrula:** 1–2 saat sonra kovada `{DATE}` klasörü ve dosyalar görünmeli. Bir dosya indirip kontrol et:
    (a) satır sayısı trafikle makul mü, (b) **belirteç içeren bir URI maskeli mi**, (c) çerez/başlık alanı var mı
@@ -335,7 +346,7 @@ sürece yürürlükteki durum D'dir (RPO ≈ 2 dk) ve bunun yazılı kabulü yok
 | 3 | Netgsm hesabı + başlık onayı + 3 secret | SMS yedeği, 5 dk alarm halkası | §2 |
 | 4 | E-posta sağlayıcısı + alan adı doğrulaması + 3 secret (**önce** 08 §2.11 ve yasal metinler) | Lead, KVKK, parola sıfırlama, fatura akışları | §3 |
 | 5 | WhatsApp iş çözümü sağlayıcısı sözleşmesi + secret'lar | Ortak numara, 2 dk alarm halkası | §6 |
-| 6 | Logpush → R2 kur (ayrı kova, alan seçimi, maskeleme, 366 gün, kilit) | 5651 yer sağlayıcı yükümlülüğü | §8 |
+| 6 | 5651 erişim kaydını canlıda doğrula (Worker yazar; R2'de `e3/erisim-kaydi/` dosyasını indirip üç kontrol; isteğe bağlı önek kilidi) — Logpush kurulmaz | 5651 yer sağlayıcı yükümlülüğü | §8, 15 §13 |
 | 7 | PITR için A–D'den birini seç ve 00 §12a'ya yaz | Dayanıklılık taahhüdü, DPA eki | §9 |
 | 8 | Her adımın doğrulama sonucunu 13 (varsayım ve teyit kaydı) dosyasına yaz | — | — |
 

@@ -10,13 +10,18 @@
 //    Kapı ada bağlı DEĞİLDİR (denetim 04.10.2026 (C)): `tenantMenuWritable` yalnız menüye takılıydı, dokümanın
 //    kapalı dediği ayar ve personel uçları açık kalmıştı. Aşama listesi tek kaynaktan gelir
 //    (`@siparis/core/admin/lifecycle` → `isOrderingBlockedStage`, 00 §9).
+// 3) `requirePersonalSession` — kırmızı çizgi (00 §9 "Kırmızı çizgi korumaları" madde 1; 08 §4.2): menüyü ve
+//    fiyatı işletme yetkilisi kendi oturumuyla yazar/yayınlar. Destek görünümü (impersonation) salt-okunur olsa
+//    da olmasa da menüye, fiyata, seçeneğe ve görsele YAZAMAZ: salt-okunur oturum `requireTenantRole` içinde
+//    403 `read_only_session` alır; yazılabilir destek oturumu (bugün admin ucu açmıyor, ama oturum tablosu
+//    izin veriyor) burada 403 `impersonation_not_allowed` alır.
 
 import type { TenantRole } from '@siparis/core';
 import { isOrderingBlockedStage } from '@siparis/core/admin/lifecycle';
 import { tenants, type Database } from '@siparis/db';
 import { eq } from 'drizzle-orm';
 import type { FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from 'fastify';
-import { AppError } from '../../lib/errors';
+import { AppError, forbidden } from '../../lib/errors';
 import { requireTenantRole, tenantAuth } from '../../plugins/auth';
 
 export const MENU_EDIT_ROLES: readonly TenantRole[] = ['owner', 'manager'];
@@ -41,10 +46,24 @@ export function tenantWritable(db: Database, message: string = TENANT_READ_ONLY_
   };
 }
 
-/** Menü düzenleme: owner/manager + yazılabilir oturum + yazılabilir abonelik. */
+/** Bu oturum menüyü düzenleyebilir mi (panelin `canEdit` bayrağı; kapıyla aynı kural). */
+export function canEditMenu(auth: { role: TenantRole | null; readOnly: boolean; session: { kind: string } }): boolean {
+  return auth.role !== null && MENU_EDIT_ROLES.includes(auth.role) && !auth.readOnly && auth.session.kind === 'user';
+}
+
+/** Yalnız kişisel oturum (parolayla açılan `user`): destek görünümü ve diğer oturum türleri 403. */
+export async function requirePersonalSession(request: FastifyRequest, _reply: FastifyReply): Promise<void> {
+  const auth = tenantAuth(request);
+  if (auth.session.kind !== 'user') {
+    throw forbidden('Menü ve fiyatları yalnız işletme yetkilisi kendi hesabıyla değiştirebilir.', 'impersonation_not_allowed');
+  }
+}
+
+/** Menü düzenleme: owner/manager + yazılabilir kişisel oturum + yazılabilir abonelik. */
 export function menuEditGuard(db: Database): preHandlerAsyncHookHandler[] {
   return [
     requireTenantRole(MENU_EDIT_ROLES),
+    requirePersonalSession,
     tenantWritable(db, 'Aboneliğiniz şu an salt-okunur durumda; menü düzenlenemez. Ödeme alındığında düzenleme yeniden açılır.'),
   ];
 }

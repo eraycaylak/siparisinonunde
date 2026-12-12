@@ -9,9 +9,14 @@ import { Button } from '@/components/ui/button';
 import { apiFetch, errorMessage } from '@/lib/api';
 import { ME_QUERY_KEY, type Me } from '@/lib/auth';
 import { formatDate, formatTime } from '@/lib/format';
+import { DpaBand } from './dpa-band';
+import { ImprintBand } from './imprint-band';
 import { SupportAccessBand } from './support-access-band';
 
-/** Üst bantlar: salt-okunur destek oturumu, işletmeye destek erişimi bildirimi, abonelik durumu, deneme bitişi (UI-09). */
+/**
+ * Üst bantlar: salt-okunur destek oturumu, işletmeye destek erişimi bildirimi, veri işleme sözleşmesi (DPA; yalnız
+ * owner, kapatılamaz), vitrini açık işletmede eksik künye (owner/manager, kırmızı), abonelik durumu, deneme bitişi (UI-09).
+ */
 export function PanelBands({ me }: { me: Me }) {
   const router = useRouter();
   const qc = useQueryClient();
@@ -51,6 +56,8 @@ export function PanelBands({ me }: { me: Me }) {
           {me.impersonating?.expiresAt ? ` Bitiş ${formatTime(me.impersonating.expiresAt)}.` : ''}
         </Banner>
       ) : null}
+      <DpaBand me={me} />
+      <ImprintBand me={me} />
       {stage === 'read_only' ? (
         <Banner tone="warn" icon={Lock}>
           Ödemeniz alınamadı. Siparişleriniz alınmaya devam ediyor; ayarlar kilitli.

@@ -2,6 +2,7 @@
 
 import { z } from 'zod';
 import {
+  LEGAL_ENTITY_KINDS,
   deliveryZoneKindSchema,
   fulfillmentTypeSchema,
   mealCardBrandSchema,
@@ -55,6 +56,23 @@ export const storeZoneSchema = z.object({
   etaMinutes: z.number().int(),
 });
 export type StoreZone = z.infer<typeof storeZoneSchema>;
+
+export const storeLegalSchema = z.object({
+  legalName: z.string().nullable(),
+  taxNo: z.string().nullable(),
+  taxOffice: z.string().nullable(),
+  address: z.string().nullable(),
+  phone: z.string().nullable(),
+  email: z.string().nullable(),
+  legalEntityKind: z.enum(LEGAL_ENTITY_KINDS).nullable().optional(),
+  mersisNo: z.string().nullable().optional(),
+  kepAddress: z.string().nullable().optional(),
+  professionalChamber: z.string().nullable().optional(),
+  codeOfConductUrl: z.string().nullable().optional(),
+  etbisVerificationId: z.string().nullable().optional(),
+  foodRegistrationNo: z.string().nullable().optional(),
+});
+export type StoreLegal = z.infer<typeof storeLegalSchema>;
 
 export const storefrontResponseSchema = z.object({
   tenant: z.object({
@@ -110,14 +128,12 @@ export const storefrontResponseSchema = z.object({
   live: z.boolean().optional(),
   zones: z.array(storeZoneSchema),
   categories: z.array(storeCategorySchema),
-  legal: z.object({
-    legalName: z.string().nullable(),
-    taxNo: z.string().nullable(),
-    taxOffice: z.string().nullable(),
-    address: z.string().nullable(),
-    phone: z.string().nullable(),
-    email: z.string().nullable(),
-  }),
+  /**
+   * Satıcı künyesi (6563 m.3; 08 §4.7; 00 §9 "İşletme künyesi"): vitrinin "İletişim" bölümü ve işletmenin yasal
+   * metinleri bununla dolar. Tür (`legalEntityKind`) tacir/esnaf ayrımını belirler. ETBİS'ten yalnız doğrulama
+   * kimliği gelir; bağlantıyı ve rozeti vitrin kendisi üretir (HTML yok, 08 §4.3).
+   */
+  legal: storeLegalSchema,
 });
 export type StorefrontResponse = z.infer<typeof storefrontResponseSchema>;
 

@@ -148,6 +148,11 @@ export function TenantsListScreen() {
                         Demo
                       </Badge>
                     ) : null}
+                    {t.imprintIncomplete ? (
+                      <Badge variant="danger" size="sm">
+                        Künye eksik
+                      </Badge>
+                    ) : null}
                   </div>
                 </TD>
                 <TD>{PLAN_CODE_LABELS[t.planCode]}</TD>

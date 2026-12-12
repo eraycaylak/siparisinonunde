@@ -1,4 +1,5 @@
-// /kunye (6563 m.3): satırlar site.ts `legalEntityRows` tek sırasından gelir — DPA ile aynı 10 alan, KEP dahil —
+// /kunye (6563 m.3): başlık "İletişim" (08 §4.7); satırlar site.ts `legalEntityRows` tek sırasından gelir — DPA ile
+// aynı 10 alan, KEP dahil (zorunlu), tacir/esnaf sırası türe göre —
 // ve değerler istek anındaki ortamdan (getLegalEntity) okunur. Eskiden sayfa kendi 9 alanlık listesini tutuyordu:
 // vars'a KEP girildiğinde /yasal/dpa gösteriyor, künye sayfası göstermiyordu.
 
@@ -45,9 +46,30 @@ describe('/kunye', () => {
     expect(labels).toHaveLength(10);
   });
 
-  it('künye boşsa eksik değişkeni yazar, uydurmaz', async () => {
+  it('künye boşsa eksik değişkeni yazar, uydurmaz; KEP de zorunludur', async () => {
     const html = await render();
     expect(html).toContain('Eksik yapılandırma: LEGAL_ENTITY_NAME');
     expect(html).toContain('Eksik yapılandırma: LEGAL_ENTITY_TAX_NO');
+    expect(html).toContain('Eksik yapılandırma: LEGAL_ENTITY_KEP');
+  });
+
+  it('başlık "İletişim"; bilgiler kapalı kutuda değil (08 §4.7)', async () => {
+    const html = await render();
+    expect(html).toMatch(/<h1[^>]*>İletişim<\/h1>/);
+    expect(html).not.toContain('<details');
+  });
+
+  it('tacirde unvan + MERSİS (MERSİS zorunlu), esnaf/şahısta ad-soyad + vergi kimlik no', async () => {
+    process.env.LEGAL_ENTITY_TYPE = 'Limited şirket';
+    let html = await render();
+    let labels = [...html.matchAll(/<dt[^>]*>([^<]+)<\/dt>/g)].map((m) => m[1]);
+    expect(labels.slice(0, 6)).toEqual(['E-posta', 'Telefon', 'KEP adresi', 'Unvan', 'MERSİS no', 'Vergi / T.C. kimlik no']);
+    expect(html).toContain('Eksik yapılandırma: LEGAL_ENTITY_MERSIS');
+
+    process.env.LEGAL_ENTITY_TYPE = 'Şahıs şirketi';
+    html = await render();
+    labels = [...html.matchAll(/<dt[^>]*>([^<]+)<\/dt>/g)].map((m) => m[1]);
+    expect(labels.slice(0, 5)).toEqual(['E-posta', 'Telefon', 'KEP adresi', 'Ad-soyad', 'Vergi / T.C. kimlik no']);
+    expect(html).not.toContain('Eksik yapılandırma: LEGAL_ENTITY_MERSIS');
   });
 });

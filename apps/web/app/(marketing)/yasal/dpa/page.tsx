@@ -32,8 +32,10 @@ export default function DpaPage() {
             yalnız işletmenin talimatıyla işleyen <strong>veri işleyendir</strong>.
           </p>
           <p>
-            Sözleşme, işletme yetkilisinin panelde aboneliği kabul etmesiyle elektronik ortamda kurulur. Kabul; kabul eden kullanıcı, sürüm,
-            zaman ve IP bilgisiyle kayda geçer.
+            Sözleşme, işletme yetkilisinin kayıt formunda kullanım koşullarından ayrı bir onay kutusuyla kabul etmesiyle elektronik ortamda
+            kurulur. Bu kutu kullanılmadan açılmış hesaplarda sözleşmeyi işletme sahibi panelde kabul eder; kabul edilene kadar panelde
+            uyarı gösterilir. Kabul; işletme, kabul eden kullanıcı, sözleşmenin sürümü ve metnin içerik özeti, zaman, IP ve tarayıcı
+            bilgisiyle kayda geçer. Metin değişirse yeni sürüm yayımlanır ve işletme sahibinden yeniden kabul istenir.
           </p>
           <p className="text-sm text-fg-muted">Veri işleyen (hizmet sağlayıcı) bilgileri:</p>
           <dl className="mt-2 divide-y divide-border rounded-lg border border-border text-sm">
@@ -149,10 +151,28 @@ export default function DpaPage() {
                 verilmez.
               </p>
               <p>
-                Aktarım KVKK m.9 uyarınca, Kişisel Verileri Koruma Kurulu’nun ilan ettiği standart sözleşme ile yapılır. Veri işleyen
-                olarak {SITE_NAME}, kendi alt işleyenleriyle gereken modülü (Vİ→Vİ) imzalar ve imzadan itibaren 5 iş günü içinde Kurum’a
-                bildirir; bildirim tarihleri alt işleyen listesinde yayımlanır. İşletmenin kendi veri sorumlusu sıfatıyla yapması gereken
-                bildirimler için {SITE_NAME} gerekli bilgi ve belgeyi sağlar.
+                Aktarımın dayanağı KVKK m.9 uyarınca Kişisel Verileri Koruma Kurulu’nun ilan ettiği standart sözleşmedir. Barındırma
+                sağlayıcısı Cloudflare, Inc. için iki ayrı modül gerekir:
+              </p>
+              <ul>
+                <li>
+                  İşletmenin son müşterilerine ait veriler: {SITE_NAME} bu verileri veri işleyen olarak aktarır;{' '}
+                  <strong>veri işleyenden veri işleyene</strong> modülü kullanılır.
+                </li>
+                <li>
+                  {SITE_NAME}’in kendi veri sorumlusu olduğu veriler (işletme yetkilisi ve personel hesapları, abonelik, site ziyaretçisi ve
+                  erişim kayıtları): <strong>veri sorumlusundan veri işleyene</strong> modülü kullanılır.
+                </li>
+              </ul>
+              <p>
+                İki modülde de Kurum’a bildirimi veri aktaran taraf olarak <strong>{SITE_NAME} yapar</strong>; bildirim imzadan itibaren 5 iş
+                günü içinde yapılır. Diğer yurt dışı alt işleyenler için de aynı kural geçerlidir.
+              </p>
+              <p>
+                <strong>Bugünkü durum:</strong> standart sözleşmelerin imzası ve Kurum bildirimi <strong>hazırlanıyor</strong>; henüz
+                tamamlanmadı. Tamamlandığında imza ve bildirim tarihleri {SUBPROCESSORS_LINK} sayfasında yayımlanır ve işletmelere bildirilir.
+                İşletme, kendi veri sorumlusu yükümlülükleri için bildirim belgesinin bir örneğini isteyebilir; {SITE_NAME} gereken bilgi ve
+                belgeyi sağlar.
               </p>
             </>
           ),
@@ -219,7 +239,10 @@ export default function DpaPage() {
           body: (
             <ul>
               <li>Son müşterilerine yönelik aydınlatma metnini yayımlamak; şablon {SITE_NAME} tarafından sağlanır ve otomatik doldurulur.</li>
-              <li>Künye bilgilerini (unvan, adres, telefon, vergi kimlik no) doğru ve güncel tutmak.</li>
+              <li>
+                Künye bilgilerini doğru ve güncel tutmak: unvan ya da ad-soyad, adres, telefon, e-posta, KEP adresi, meslek odası ve vergi
+                kimlik no her işletmede; tacirde ayrıca MERSİS no. Bu bilgiler eksikken vitrin yayına açılmaz.
+              </li>
               <li>Kişisel verileri hukuka uygun toplamak ve {SITE_NAME}’e hukuka uygun talimat vermek.</li>
               <li>Ticari elektronik ileti gönderimi için gereken onayları almak ve İYS yükümlülüklerini yerine getirmek.</li>
               <li>Panelde personele yalnız gereken yetkiyi vermek, ayrılan personelin erişimini kapatmak, parolaları paylaşmamak.</li>

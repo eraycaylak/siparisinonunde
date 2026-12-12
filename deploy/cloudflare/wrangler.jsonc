@@ -51,10 +51,23 @@
       }
     }
   ],
+  // ERISIM_KAYDI: 5651 erişim (trafik) kaydı tamponu (src/erisim-kaydi.ts; tek örnek "erisim"). Worker her istekten
+  // sonra satırı buraya verir, DO dakikada bir R2'ye toplu yazar (istek başına R2 yazımı yok). Yalnız canlı ortamda
+  // kullanılır; gizli staging'de sınıf dağıtılır ama hiç çağrılmaz (src/mode.ts erisimKaydi).
   "durable_objects": {
-    "bindings": [{ "name": "APP", "class_name": "AppContainer" }]
+    "bindings": [
+      { "name": "APP", "class_name": "AppContainer" },
+      { "name": "ERISIM_KAYDI", "class_name": "ErisimKaydiTamponu" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AppContainer"] }],
+  // Göçler yalnız EKLENİR, değiştirilmez/silinmez (Cloudflare uygulanmış etiketleri hatırlar).
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["AppContainer"] },
+    { "tag": "v2", "new_sqlite_classes": ["ErisimKaydiTamponu"] }
+  ],
+  // Aynı kovada ayrı önekle 5651 erişim kaydı da durur: e<dönem>/erisim-kaydi/YYYY/MM/DD/<saat>-….ndjson.gz, 2 yıl
+  // (Worker'ın 03:00 UTC cron turu siler; src/erisim-kaydi.ts). Kovaya yedekleri kapsayan bir yaşam döngüsü kuralı
+  // eklenirse öneki "e<dönem>/db/" ve "e<dönem>/uploads/" ile sınırlayın — erişim kaydını 2 yıldan önce silmesin.
   // Canlı veritabanı ve görsel yedekleri (bölge ENAM, Kuzey Amerika doğusu; kişisel veri yurt dışında, KVKK m.9 — 08 §2.11).
   // Container her açılışta son yedeği buradan geri yükler; entrypoint.sh 2 dakikada bir (değişiklik varsa) ve kapanışta yazar.
   "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "siparisinonunde-dev-yedek" }],
@@ -82,7 +95,7 @@
     // --- Künye: 6563 m.3 (08 §4.7; 15 §4) — GİZLİ DEĞİL, kanunen kamuya açıktır → secret değil vars -------
     // Değerleri ŞİRKET BELGELERİNDEN birebir Eray doldurur (tahminle doldurulmaz). Buradan container'a
     // src/mode.ts containerEnv (PASSTHROUGH_KEYS) ile geçer; boş bırakılan alan container'a HİÇ yazılmaz.
-    // Zorunlu altısı (NAME, TYPE, ADDRESS, PHONE, TAX_OFFICE, TAX_NO) eksikken canlı ortamda sipariş ucu
+    // Zorunlu yedisi (NAME, TYPE, ADDRESS, PHONE, TAX_OFFICE, TAX_NO, KEP; TYPE tacirse MERSİS de) eksikken canlı ortamda sipariş ucu
     // KALICI 503 döner (apps/api/src/services/orders/legal-gate.ts — fail-closed: eksik künyeyle sözleşme
     // kurulmasın). Yani aşağısı dolmadan vitrin sipariş ALMAZ; dağıtım yine yeşil yanar.
     // Web tarafı da AYNI değeri ÇALIŞMA zamanında okur: /kunye, /yasal/* ve pazarlama altbilgisi istek anında
@@ -96,10 +109,12 @@
     "LEGAL_ENTITY_PHONE": "",
     "LEGAL_ENTITY_TAX_OFFICE": "",
     "LEGAL_ENTITY_TAX_NO": "",
-    // İsteğe bağlı künye alanları: boşsa künyede "Yok" yazar (uydurulmaz)
-    "LEGAL_ENTITY_MERSIS": "",
-    "LEGAL_ENTITY_CHAMBER": "",
+    // KEP adresi ZORUNLU (Yönetmelik m.5; docs/00 §9, 11.12.2026): boşsa künye tam sayılmaz, sipariş ucu 503
     "LEGAL_ENTITY_KEP": "",
+    // MERSİS: LEGAL_ENTITY_TYPE tacirse ("… (tacir)", Ltd, A.Ş.) ZORUNLU; esnaf/şahısta boşsa künyede "Yok" yazar
+    "LEGAL_ENTITY_MERSIS": "",
+    // İsteğe bağlı: boşsa künyede "Yok" yazar (uydurulmaz)
+    "LEGAL_ENTITY_CHAMBER": "",
     // Boşsa marka adresi (destek@yemekgelsin.net) kullanılır; posta kutusu GERÇEKTEN açık olmalı (KVKK m.13)
     "LEGAL_SUPPORT_EMAIL": "",
 

@@ -27,6 +27,7 @@ const signupBody = (over: Record<string, unknown> = {}) => ({
   password: 'guclu-parola-1',
   city: 'Yozgat',
   acceptTerms: true,
+  acceptDpa: true,
   ...over,
 });
 
@@ -48,7 +49,7 @@ describe('POST /auth/signup', () => {
     const [m] = await ctx.db.select().from(memberships).where(eq(memberships.tenantId, tenantId));
     expect(m!.role).toBe('owner');
     const legal = await ctx.db.select().from(legalAcceptances).where(eq(legalAcceptances.tenantId, tenantId));
-    expect(legal.map((l) => l.document).sort()).toEqual(['abonelik', 'kvkk_aydinlatma']);
+    expect(legal.map((l) => l.document).sort()).toEqual(['abonelik', 'dpa', 'kvkk_aydinlatma']);
 
     const me = await ctx.request({ method: 'GET', url: '/api/v1/auth/me', cookie: cookieFrom(res) });
     expect(me.statusCode).toBe(200);

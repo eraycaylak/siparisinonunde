@@ -12,23 +12,31 @@
 //
 // Gerekçeler (`reasons`) YALNIZ log ve uyarı kanalı içindir; müşteriye `legalOrderingBlocked()` mesajı gösterilir.
 
-import { LEGAL_DOCUMENT_VERSION, isDraftLegalVersion } from '@siparis/core';
+import { LEGAL_DOCUMENT_VERSION, isDraftLegalVersion, legalEntityKindOf } from '@siparis/core';
 import { AppError } from '../../lib/errors';
 
 /**
  * Künyenin eksikse yayına engel olan alanları: `apps/web/lib/site.ts` içindeki `LEGAL_ENTITY_FIELDS`'in
- * `required: true` VE `fallback`'i olmayan alanlarının ortam değişkenleri. (Marka e-postası `LEGAL_SUPPORT_EMAIL`
- * zorunlu ama sabit bir yedeği var, yani hiç boş kalmaz; bu yüzden listede yoktur.)
+ * `required: true` VE `fallback`'i olmayan alanlarının ortam değişkenleri, aynı sırada. (Marka e-postası
+ * `LEGAL_SUPPORT_EMAIL` zorunlu ama sabit bir yedeği var, yani hiç boş kalmaz; bu yüzden listede yoktur.) KEP her türde
+ * zorunludur (08 §4.7; 00 §12a madde 11 hukuki araştırması, 11.12.2026).
  * apps/api, apps/web'i içe aktaramaz (ayrı paket); sapmayı `apps/api/test/legal-gate.test.ts` yakalar.
  */
 export const REQUIRED_LEGAL_ENTITY_ENVS = [
-  'LEGAL_ENTITY_NAME',
-  'LEGAL_ENTITY_TYPE',
-  'LEGAL_ENTITY_ADDRESS',
   'LEGAL_ENTITY_PHONE',
-  'LEGAL_ENTITY_TAX_OFFICE',
+  'LEGAL_ENTITY_KEP',
+  'LEGAL_ENTITY_NAME',
   'LEGAL_ENTITY_TAX_NO',
+  'LEGAL_ENTITY_TAX_OFFICE',
+  'LEGAL_ENTITY_ADDRESS',
+  'LEGAL_ENTITY_TYPE',
 ] as const;
+
+/**
+ * Yalnız tacirde zorunlu alanlar (`site.ts` `required: 'merchant'`): tacirin künyesinde MERSİS no bulunur, esnaf/şahısta
+ * bulunmayabilir. Tür `LEGAL_ENTITY_TYPE`'tan `legalEntityKindOf` ile okunur (web künyesiyle aynı fonksiyon).
+ */
+export const MERCHANT_REQUIRED_LEGAL_ENTITY_ENVS = ['LEGAL_ENTITY_MERSIS'] as const;
 
 /**
  * Metin sürümüyle birlikte dondurulan içerik özeti (08 §7.5). `scripts/check-legal.ts` içindeki
@@ -36,9 +44,13 @@ export const REQUIRED_LEGAL_ENTITY_ENVS = [
  * karşılaştırır (metin değişip sürüm aynı kalırsa CI kırmızı yanar), buradaki kopya ise aynı özeti çalışma zamanında
  * kabul kaydına yazmak için kullanılır. Sapmayı `apps/api/test/legal-gate.test.ts` yakalar.
  * Sürüm yükseltirken: `node --import tsx scripts/check-legal.ts --ozet` çıktısını İKİ yere de ekleyin.
+ * Eski sürümlerin satırları SİLİNMEZ ve DEĞİŞTİRİLMEZ: geçmiş kabul kayıtlarının (`legal_acceptances.text_digest`)
+ * içerik kanıtıdır. Yayımlanmış (dağıtılmış) bir sürümün özeti de bir daha yeniden sabitlenmez; metin değişirse yeni
+ * sürüm anahtarı açılır. Kilit: `apps/api/test/legal-gate.test.ts` "geçmiş sürümler".
  */
-const LEGAL_TEXT_DIGESTS: Record<string, string> = {
+export const LEGAL_TEXT_DIGESTS: Readonly<Record<string, string>> = {
   '2026-09-28-taslak': '0fb5c574496153a3a8855b79a3e1a15c7ac34b062e70c69c7153e05371c2d54f',
+  '2026-12-11-taslak': '9fd6f9df7dc0d0c13b01cd2e6bb5c7453d5c1bea66a98190ef8a7ec868ce541d',
 };
 
 /** Yürürlükteki sürümün içerik özeti; sabitlenmemişse null (kabul kaydı neyin kabul edildiğini kanıtlayamaz). */
@@ -47,13 +59,16 @@ export function legalTextDigest(version: string = LEGAL_DOCUMENT_VERSION): strin
 }
 
 /**
- * Künyenin eksik zorunlu alanlarının ortam değişkeni adları. Yalnız düz `LEGAL_*` adı sayılır; `NEXT_PUBLIC_LEGAL_*`
+ * Künyenin eksik zorunlu alanlarının ortam değişkeni adları (tacirde MERSİS dahil). Yalnız düz `LEGAL_*` adı sayılır; `NEXT_PUBLIC_LEGAL_*`
  * KABUL EDİLMEZ. Web künyeyi istek anında yalnız `LEGAL_*`'dan okur (`apps/web/lib/legal-entity-env.ts`; 15 §4):
  * kapı yedek adı kabul etseydi sipariş alınırken /kunye ve /yasal/* "Eksik yapılandırma" basabilirdi (6563 m.3).
  * "Kapı açık" ⇒ web de künyeyi görür; ayrışma yalnız fail-closed yönde olabilir (kapı kapalı).
  */
 export function missingLegalEntityEnvs(env: Record<string, string | undefined> = process.env): string[] {
-  return REQUIRED_LEGAL_ENTITY_ENVS.filter((name) => !env[name]?.trim());
+  const isEmpty = (name: string) => !env[name]?.trim();
+  const missing: string[] = REQUIRED_LEGAL_ENTITY_ENVS.filter(isEmpty);
+  if (legalEntityKindOf(env.LEGAL_ENTITY_TYPE) === 'merchant') missing.push(...MERCHANT_REQUIRED_LEGAL_ENTITY_ENVS.filter(isEmpty));
+  return missing;
 }
 
 /** Canlı dağıtım mı: gerçek işletmeler ve gerçek tüketiciler. Gizli staging (`DEPLOY_ENV=dev`) buna dahil DEĞİLDİR. */

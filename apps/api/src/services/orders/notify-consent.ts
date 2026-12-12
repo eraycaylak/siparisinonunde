@@ -15,7 +15,7 @@ export interface OrderSourceMeta {
   zoneDeclared?: boolean;
   /**
    * Müşterinin onayladığı yasal metnin kimliği (08 §7.5, denetim B2/B11): sürüm + metin içerik özeti.
-   * `legal_acceptances` tablosunda özet kolonu olana kadar kabulün içerik kanıtı burada durur.
+   * 0906'dan beri aynı özet `legal_acceptances.text_digest`'e de yazılır; bu kopya eski siparişlerle uyum için kalır.
    */
   legal?: { version: string; textDigest: string | null };
   [key: string]: unknown;

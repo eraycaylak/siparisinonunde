@@ -14,6 +14,8 @@ import { join, resolve } from 'node:path';
 import { LEGAL_DOCUMENT_VERSION, isDraftLegalVersion } from '@siparis/core';
 import { describe, expect, it } from 'vitest';
 import {
+  LEGAL_TEXT_DIGESTS,
+  MERCHANT_REQUIRED_LEGAL_ENTITY_ENVS,
   REQUIRED_LEGAL_ENTITY_ENVS,
   isLiveDeployment,
   legalGateAlertMessage,
@@ -46,6 +48,31 @@ describe('künye zorunlu alanları', () => {
       .filter((v): v is string => Boolean(v));
     expect(expected.length).toBeGreaterThan(0);
     expect([...REQUIRED_LEGAL_ENTITY_ENVS]).toEqual(expected);
+    // Yalnız tacirde zorunlu alanlar (`required: 'merchant'`)
+    const merchantOnly = block![1]!
+      .split('\n')
+      .filter((line) => /required: 'merchant'/.test(line))
+      .map((line) => /env: '([^']+)'/.exec(line)?.[1])
+      .filter((v): v is string => Boolean(v));
+    expect([...MERCHANT_REQUIRED_LEGAL_ENTITY_ENVS]).toEqual(merchantOnly);
+  });
+
+  it('KEP her türde zorunludur (08 §4.7; Yönetmelik m.5)', () => {
+    expect(REQUIRED_LEGAL_ENTITY_ENVS).toContain('LEGAL_ENTITY_KEP');
+    expect(missingLegalEntityEnvs({ ...FULL_ENTITY_ENV, LEGAL_ENTITY_KEP: '' })).toEqual(['LEGAL_ENTITY_KEP']);
+    expect(legalOrderingGate(LIVE, { ...FULL_ENTITY_ENV, LEGAL_ENTITY_KEP: ' ' }).reasons.join(' ')).toContain('LEGAL_ENTITY_KEP');
+  });
+
+  it('tacirde MERSİS de zorunludur; esnaf/şahısta değildir (web künyesiyle aynı tür okuması)', () => {
+    const merchant = { ...FULL_ENTITY_ENV, LEGAL_ENTITY_TYPE: 'Limited şirket' };
+    expect(missingLegalEntityEnvs(merchant)).toEqual(['LEGAL_ENTITY_MERSIS']);
+    expect(missingLegalEntityEnvs({ ...merchant, LEGAL_ENTITY_MERSIS: '0123456789012345' })).toEqual([]);
+    expect(missingLegalEntityEnvs({ ...FULL_ENTITY_ENV, LEGAL_ENTITY_TYPE: 'Şahıs şirketi (tacir)' })).toEqual(['LEGAL_ENTITY_MERSIS']);
+    expect(missingLegalEntityEnvs({ ...FULL_ENTITY_ENV, LEGAL_ENTITY_TYPE: 'Esnaf ve sanatkâr' })).toEqual([]);
+    expect(missingLegalEntityEnvs({ ...FULL_ENTITY_ENV, LEGAL_ENTITY_TYPE: 'Şahıs şirketi' })).toEqual([]);
+    // Noktasız "AŞ" tacirdir (MERSİS zorunlu); "tacir değil" yazan tür tacir sayılmaz
+    expect(missingLegalEntityEnvs({ ...FULL_ENTITY_ENV, LEGAL_ENTITY_TYPE: 'XYZ Gıda AŞ' })).toEqual(['LEGAL_ENTITY_MERSIS']);
+    expect(missingLegalEntityEnvs({ ...FULL_ENTITY_ENV, LEGAL_ENTITY_TYPE: 'Şahıs işletmesi (tacir değil)' })).toEqual([]);
   });
 
   it('boş, yalnız boşluk ve tanımsız değerler eksik sayılır', () => {
@@ -77,6 +104,26 @@ describe('yasal metin içerik özeti', () => {
 
   it('sabitlenmemiş sürümde null döner', () => {
     expect(legalTextDigest('2099-01-01')).toBeNull();
+  });
+
+  it('iki tablo BÜTÜN anahtarlarıyla aynı (yalnız yürürlükteki sürüm değil)', () => {
+    const src = read('scripts/check-legal.ts');
+    const block = /const PINNED_TEXT_DIGEST: Record<string, string> = \{([\s\S]*?)\n\};/.exec(src);
+    expect(block, 'check-legal.ts içinde PINNED_TEXT_DIGEST bloğu bulunamadı').toBeTruthy();
+    const pinned = Object.fromEntries([...block![1]!.matchAll(/'([^']+)':\s*'([0-9a-f]{64})'/g)].map((m) => [m[1], m[2]]));
+    expect(Object.keys(pinned).length).toBeGreaterThan(0);
+    expect(pinned).toEqual({ ...LEGAL_TEXT_DIGESTS });
+  });
+
+  it('geçmiş sürümler: eski anahtarlar silinmez ve özetleri değiştirilmez (geçmiş kabul kayıtlarının kanıtı)', () => {
+    // Bir sürüm dağıtıldıktan sonra buraya eklenir; satır bir daha değiştirilmez.
+    const HISTORICAL: Record<string, string> = {
+      '2026-09-28-taslak': '0fb5c574496153a3a8855b79a3e1a15c7ac34b062e70c69c7153e05371c2d54f',
+    };
+    for (const [version, digest] of Object.entries(HISTORICAL)) {
+      expect(legalTextDigest(version), version).toBe(digest);
+    }
+    expect(legalTextDigest(LEGAL_DOCUMENT_VERSION)).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 

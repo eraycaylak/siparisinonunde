@@ -293,6 +293,14 @@ export async function loadStorefront(
       address: tenant.address,
       phone: pub(tenant.phone),
       email: tenant.email,
+      // Künye (0907; 00 §9 "İşletme künyesi"): ETBİS'ten yalnız kimlik; bağlantıyı vitrin üretir (08 §4.3)
+      legalEntityKind: tenant.legalEntityKind ?? null,
+      mersisNo: tenant.mersisNo ?? null,
+      kepAddress: tenant.kepAddress ?? null,
+      professionalChamber: tenant.professionalChamber ?? null,
+      codeOfConductUrl: tenant.codeOfConductUrl ?? null,
+      etbisVerificationId: tenant.etbisVerificationId ?? null,
+      foodRegistrationNo: tenant.foodRegistrationNo ?? null,
     },
   };
 }

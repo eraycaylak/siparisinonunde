@@ -7,11 +7,13 @@ import type { MenuImportResponse, MenuImportRow } from '@siparis/core/menu/contr
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog } from '@/components/ui/dialog';
 import { TBody, TD, TH, THead, TR, Table } from '@/components/ui/table';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatMoney } from '@/lib/format';
+import { DRAFT_APPROVAL_LABEL, canPublishDraft, publishFailureKind, publishableCount } from './csv-import-model';
 import { EXPORT_CSV_URL, menuApi, useInvalidateMenu } from './menu-api';
 
 const ACTION_LABEL: Record<MenuImportRow['action'], string> = {
@@ -22,7 +24,10 @@ const ACTION_LABEL: Record<MenuImportRow['action'], string> = {
 };
 const ACTION_VARIANT = { create: 'info', update: 'warning', unchanged: 'neutral', error: 'danger' } as const;
 
-/** P-14 CSV içe aktarma (04 §6.6 Faz 1 temel): dosya → doğrulama önizlemesi → içe aktar. */
+/**
+ * P-14 CSV içe aktarma (04 §6.6 Faz 1 temel): dosya → TASLAK (doğrulama önizlemesi) → yetkilinin açık onayı → yayın.
+ * İçe aktarım menüye doğrudan yazmaz (00 §9 "Kırmızı çizgi korumaları" madde 1).
+ */
 export function CsvImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Menüyü CSV'den içe aktar" size="lg">
@@ -37,6 +42,7 @@ function ImportForm({ onClose }: { onClose: () => void }) {
   const [csv, setCsv] = useState<string | null>(null);
   const [fileName, setFileName] = useState('');
   const [preview, setPreview] = useState<MenuImportResponse | null>(null);
+  const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,13 +50,14 @@ function ImportForm({ onClose }: { onClose: () => void }) {
     if (!file) return;
     setError(null);
     setPreview(null);
+    setApproved(false);
     if (file.size > 1_400_000) return setError('Dosya çok büyük (en fazla ~1,4 MB).');
     const text = await file.text();
     setCsv(text);
     setFileName(file.name);
     setBusy(true);
     try {
-      setPreview(await menuApi.importCsv(text, true));
+      setPreview(await menuApi.previewCsv(text));
     } catch (err) {
       setError(errorMessage(err, 'Dosya okunamadı.'));
     } finally {
@@ -59,23 +66,32 @@ function ImportForm({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const apply = async () => {
-    if (!csv) return;
+  const publish = async () => {
+    if (!csv || !preview || !canPublishDraft(preview, approved)) return;
     setBusy(true);
     try {
-      const res = await menuApi.importCsv(csv, false);
+      const res = await menuApi.publishCsv(csv, preview.draftDigest);
       await invalidate();
-      toast.success(`İçe aktarıldı: ${res.summary.create} yeni, ${res.summary.update} güncellenen ürün.`);
+      toast.success(`Yayınlandı: ${res.summary.create} yeni, ${res.summary.update} güncellenen ürün.`);
       onClose();
     } catch (err) {
-      setError(errorMessage(err, 'İçe aktarılamadı.'));
+      if (publishFailureKind(err) === 'draft_changed') {
+        // Menü taslaktan sonra değişti: güncel taslağı göster, onayı yeniden iste
+        setApproved(false);
+        try {
+          setPreview(await menuApi.previewCsv(csv));
+        } catch {
+          setPreview(null);
+        }
+      }
+      setError(errorMessage(err, 'Yayınlanamadı.'));
     } finally {
       setBusy(false);
     }
   };
 
   const s = preview?.summary;
-  const actionable = s ? s.create + s.update : 0;
+  const actionable = publishableCount(preview);
 
   return (
     <div className="flex flex-col gap-4">
@@ -97,6 +113,9 @@ function ImportForm({ onClose }: { onClose: () => void }) {
       {error ? <Alert variant="danger">{error}</Alert> : null}
       {preview && s ? (
         <>
+          <Alert variant="info" title="Taslak: henüz menünüzde yayınlanmadı">
+            Satırları ve fiyatları kontrol edin. Ürünler yalnız siz onaylayınca menünüze eklenir ya da güncellenir.
+          </Alert>
           <div className="flex flex-wrap gap-2" role="status">
             <Badge variant="info">Yeni: {s.create}</Badge>
             <Badge variant="warning">Güncellenecek: {s.update}</Badge>
@@ -122,9 +141,14 @@ function ImportForm({ onClose }: { onClose: () => void }) {
                     <span className="block text-xs text-fg-muted">{r.category || '—'}</span>
                     <span className="font-semibold">{r.name || '—'}</span>
                     {r.error ? <span className="block text-sm font-semibold text-destructive">{r.error}</span> : null}
-                    {r.restrictedSuggested ? <span className="block text-sm text-warning">WhatsApp'ta satılamaz olarak eklenecek</span> : null}
+                    {r.restrictedSuggested ? <span className="block text-sm text-warning">Online satılamaz (alkol/tütün) olarak işaretlenecek</span> : null}
                   </TD>
-                  <TD className="text-end tabular-nums">{r.priceKurus !== null ? formatMoney(r.priceKurus) : '—'}</TD>
+                  <TD className="text-end tabular-nums">
+                    {r.action === 'update' && r.previousPriceKurus != null && r.previousPriceKurus !== r.priceKurus ? (
+                      <span className="block text-xs text-fg-muted line-through">{formatMoney(r.previousPriceKurus)}</span>
+                    ) : null}
+                    {r.priceKurus !== null ? formatMoney(r.priceKurus) : '—'}
+                  </TD>
                   <TD>
                     <Badge variant={ACTION_VARIANT[r.action]} size="sm">
                       {ACTION_LABEL[r.action]}
@@ -134,14 +158,17 @@ function ImportForm({ onClose }: { onClose: () => void }) {
               ))}
             </TBody>
           </Table>
+          {actionable ? (
+            <Checkbox checked={approved} onChange={(e) => setApproved(e.target.checked)} label={DRAFT_APPROVAL_LABEL} />
+          ) : null}
         </>
       ) : null}
       <div className="flex flex-wrap justify-end gap-3 border-t border-border pt-4">
         <Button variant="secondary" size="lg" onClick={onClose}>
           Vazgeç
         </Button>
-        <Button size="lg" disabled={!preview || actionable === 0} loading={busy && Boolean(preview)} onClick={() => void apply()}>
-          İçe aktar{actionable ? ` · ${actionable} ürün` : ''}
+        <Button size="lg" disabled={!canPublishDraft(preview, approved)} loading={busy && Boolean(preview)} onClick={() => void publish()}>
+          Onayla ve yayınla{actionable ? ` · ${actionable} ürün` : ''}
         </Button>
       </div>
     </div>

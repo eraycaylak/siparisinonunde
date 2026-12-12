@@ -589,7 +589,7 @@ function SharedQrCard({ shared, qrUrl }: { shared: SharedInfo; qrUrl: string | n
       <CardHeader>
         <CardTitle>QR kodunuz</CardTitle>
         <CardDescription>
-          PNG’yi matbaaya verebilir, SVG’yi tasarımcınıza gönderebilir ya da hazır masa kartını yazdırabilirsiniz. Afiş ve paket kartı için “QR ve afiş” sayfasına bakın.
+          PNG’yi matbaaya verebilir, SVG’yi tasarımcınıza gönderebilir ya da hazır masa kartını yazdırabilirsiniz. Afiş ve paket kartı için “QR ve paylaşım” sayfasına bakın.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">

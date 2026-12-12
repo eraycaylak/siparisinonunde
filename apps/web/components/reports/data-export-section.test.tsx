@@ -243,6 +243,21 @@ describe('DataExportSection', () => {
     screen.unmount();
   });
 
+  it('müşteri dosyası seçilince İYS uyarısı görünür; sipariş dosyasında görünmez', async () => {
+    const screen = renderForAudit(<DataExportSection />);
+    expect(screen.container.textContent).not.toContain('İleti Yönetim Sistemi');
+    await act(async () => {
+      q<HTMLInputElement>(screen.container, 'input[type="radio"][value="customers"]').click();
+    });
+    const text = screen.container.textContent ?? '';
+    expect(text).toContain('Ticari ileti ve İYS');
+    expect(text).toContain('pazarlama_onayi');
+    expect(text).toContain('önceden verdiği onay');
+    const violations = await auditA11y(screen.container);
+    expect(violations, formatViolations(violations)).toEqual([]);
+    screen.unmount();
+  });
+
   it('429: bekleme süresini içeren Türkçe hata gösterir (role="alert")', async () => {
     vi.stubGlobal(
       'fetch',

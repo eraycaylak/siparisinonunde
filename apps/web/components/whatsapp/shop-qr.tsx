@@ -3,7 +3,7 @@
 // Dükkan QR'ı: müşteri bağlantısı (kopyala), QR önizleme + PNG/SVG indirme ve masaya/tezgâha konan yazdırılabilir A5/A6
 // kart ("Sipariş vermek için okut", dükkan adı, QR kısa bağlantısı). QR içeriği API'nin ürettiği QR kısa bağlantısıdır
 // (APP_BASE_URL/q/<KOD> → işletmenin vitrini; 00 §12a madde 11, O4) — ortak numaranın wa.me bağlantısı DEĞİL; işletmenin
-// modu değişince yeniden basım gerekmez. Panel WhatsApp ayarları, kurulum sihirbazı ve "QR ve afiş" sayfası kullanır.
+// modu değişince yeniden basım gerekmez. Panel WhatsApp ayarları, kurulum sihirbazı ve "QR ve paylaşım" sayfası kullanır.
 
 import { useEffect, useState } from 'react';
 import { Copy, Download, ExternalLink, Printer } from 'lucide-react';

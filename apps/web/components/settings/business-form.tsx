@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { TriangleAlert } from 'lucide-react';
-import type { TenantPatch, TenantSettings } from '@siparis/core/settings/contracts';
+import { LEGAL_ENTITY_KINDS, type LegalEntityKind } from '@siparis/core/enums';
+import { LEGAL_ENTITY_KIND_LABELS } from '@siparis/core/settings/imprint';
+import Link from 'next/link';
 import { Alert } from '@/components/ui/alert';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -12,73 +14,22 @@ import { errorMessage } from '@/lib/api';
 import { logoBrandColor } from '@/lib/dominant-color';
 import { currentRole, useMe } from '@/lib/auth';
 import { cn } from '@/lib/cn';
+import { RadioGroup } from '@/components/ui/radio-group';
+import { imprintAlertModel } from '@/lib/imprint-panel';
 import { useTenantSettings, useUpdateTenant } from './api';
-import { commissionRateInput, parseCommissionRate } from './commission-rate';
+import { parseCommissionRate } from './commission-rate';
+import {
+  businessFormFromTenant as fromTenant,
+  businessFormPatch as toPatch,
+  imprintFieldLabels,
+  type BusinessFormState as FormState,
+} from './business-form-model';
 import { BrandColorPicker } from './brand-color-picker';
 import { ImageField } from './image-field';
 import { SaveBar, Section, SettingsError, SettingsLoading, issuesOf } from './settings-shell';
 import { publicStorefrontUrl } from './urls';
 
-interface FormState {
-  name: string;
-  phone: string;
-  email: string;
-  legalName: string;
-  taxNo: string;
-  taxOffice: string;
-  address: string;
-  brandColor: string | null;
-  logoUrl: string | null;
-  coverUrl: string | null;
-  slug: string;
-  commissionPct: string;
-}
-
 const COMMISSION_CHIPS = [15, 25, 35];
-
-function fromTenant(t: TenantSettings): FormState {
-  return {
-    name: t.name,
-    phone: t.phone ? t.phone.replace(/^\+90/, '0') : '',
-    email: t.email ?? '',
-    legalName: t.legalName ?? '',
-    taxNo: t.taxNo ?? '',
-    taxOffice: t.taxOffice ?? '',
-    address: t.address ?? '',
-    brandColor: t.brandColor,
-    logoUrl: t.logoUrl,
-    coverUrl: t.coverUrl,
-    slug: t.slug,
-    commissionPct: commissionRateInput(t.marketplaceCommissionBp),
-  };
-}
-
-const nullIfEmpty = (s: string) => (s.trim() === '' ? null : s.trim());
-
-function toPatch(f: FormState, t: TenantSettings): TenantPatch {
-  const patch: TenantPatch = {};
-  const str = (k: 'legalName' | 'taxOffice' | 'address', v: string) => {
-    const n = nullIfEmpty(v);
-    if (n !== (t[k] ?? null)) patch[k] = n;
-  };
-  if (f.name.trim() !== t.name) patch.name = f.name.trim();
-  const phone = nullIfEmpty(f.phone);
-  if (phone !== (t.phone ? t.phone.replace(/^\+90/, '0') : null)) patch.phone = phone;
-  const email = nullIfEmpty(f.email);
-  if (email !== (t.email ?? null)) patch.email = email;
-  str('legalName', f.legalName);
-  str('taxOffice', f.taxOffice);
-  str('address', f.address);
-  const taxNo = nullIfEmpty(f.taxNo.replace(/\s/g, ''));
-  if (taxNo !== (t.taxNo ?? null)) patch.taxNo = taxNo;
-  if ((f.brandColor ?? null) !== (t.brandColor ?? null)) patch.brandColor = f.brandColor;
-  if (f.logoUrl !== t.logoUrl) patch.logoUrl = f.logoUrl;
-  if (f.coverUrl !== t.coverUrl) patch.coverUrl = f.coverUrl;
-  if (f.slug.trim().toLowerCase() !== t.slug) patch.slug = f.slug.trim().toLowerCase();
-  const rate = parseCommissionRate(f.commissionPct);
-  if (rate.kind !== 'invalid' && rate.bp !== t.marketplaceCommissionBp) patch.marketplaceCommissionBp = rate.bp;
-  return patch;
-}
 
 /** İşletme bilgileri, marka görünümü, künye, mağaza adresi ve tasarruf oranı (04 §7.2, P-26). */
 export function BusinessForm({ embedded = false, onSaved }: { embedded?: boolean; onSaved?: () => void }) {
@@ -117,12 +68,14 @@ export function BusinessForm({ embedded = false, onSaved }: { embedded?: boolean
     }
   }
 
+  const labels = imprintFieldLabels(form.legalEntityKind);
+  const imprintAlert = imprintAlertModel(q.data);
   const slugChanged = form.slug.trim().toLowerCase() !== q.data.slug;
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-      {q.data.imprintMissing.length ? (
-        <Alert variant="warning" title="Künye eksik">
-          Künye tamamlanmadan mağazanız yayına alınmaz. Eksik: {q.data.imprintMissing.join(', ')}.
+      {imprintAlert ? (
+        <Alert variant={imprintAlert.variant} title={imprintAlert.title}>
+          {imprintAlert.message}
         </Alert>
       ) : null}
 
@@ -134,7 +87,7 @@ export function BusinessForm({ embedded = false, onSaved }: { embedded?: boolean
           <Field label="Müşteriye gösterilecek telefon" hint="Sabit hat ya da cep" error={errors.phone}>
             <Input value={form.phone} onChange={(e) => set('phone', e.target.value)} inputMode="tel" autoComplete="tel" placeholder="0354 212 00 00" />
           </Field>
-          <Field label="E-posta" error={errors.email} className="sm:col-span-2">
+          <Field label="E-posta" required hint="Künyede gösterilir; yasal olarak zorunludur." error={errors.email} className="sm:col-span-2">
             <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} autoComplete="email" />
           </Field>
         </div>
@@ -175,21 +128,57 @@ export function BusinessForm({ embedded = false, onSaved }: { embedded?: boolean
         </div>
       </Section>
 
-      <Section title="Künye" description="Mesafeli satış mevzuatı gereği mağazanızın altında gösterilir.">
+      <Section
+        title="Künye (İletişim)"
+        description="Satıcı sizsiniz: mesafeli satış mevzuatı (6563 s. Kanun m.3) gereği bu bilgiler mağazanızın altında “İletişim” başlığıyla gösterilir. Belgelerinizdeki bilgileri girin; zorunlu alanlar eksikken mağazanız yayına alınmaz."
+      >
+        <RadioGroup<LegalEntityKind>
+          legend="İşletme türü"
+          variant="chips"
+          options={LEGAL_ENTITY_KINDS.map((k) => ({ value: k, label: LEGAL_ENTITY_KIND_LABELS[k] }))}
+          value={form.legalEntityKind}
+          onValueChange={(v) => set('legalEntityKind', v)}
+          error={errors.legalEntityKind}
+        />
+        <p className="text-sm text-fg-muted">
+          Ticaret siciline kayıtlıysanız (şahıs tacir, Ltd, AŞ) “Tacir”i seçin: unvan ve MERSİS no gerekir. Esnaf ve sanatkârlar siciline
+          kayıtlıysanız “Esnaf”ı seçin: ad-soyad ve vergi kimlik no yeterlidir.
+        </p>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Unvan ya da ad-soyad" error={errors.legalName}>
+          <Field label={labels.name} required error={errors.legalName}>
             <Input value={form.legalName} onChange={(e) => set('legalName', e.target.value)} maxLength={160} />
           </Field>
-          <Field label="VKN / T.C. kimlik no" error={errors.taxNo}>
+          <Field label="VKN / T.C. kimlik no" required hint="Vergi kimlik no 10, T.C. kimlik no 11 hane" error={errors.taxNo}>
             <Input value={form.taxNo} onChange={(e) => set('taxNo', e.target.value.replace(/[^\d]/g, ''))} inputMode="numeric" maxLength={11} />
+          </Field>
+          <Field label="MERSİS no" required={labels.mersisRequired} hint={labels.mersisRequired ? '16 hane' : '16 hane; varsa girin'} error={errors.mersisNo}>
+            <Input value={form.mersisNo} onChange={(e) => set('mersisNo', e.target.value.replace(/[^\d]/g, ''))} inputMode="numeric" maxLength={16} />
           </Field>
           <Field label="Vergi dairesi" error={errors.taxOffice}>
             <Input value={form.taxOffice} onChange={(e) => set('taxOffice', e.target.value)} maxLength={80} />
           </Field>
-          <Field label="Adres" error={errors.address} className="sm:col-span-2">
+          <Field label="KEP adresi" required hint="Kayıtlı elektronik posta, ör. ad.soyad@hs01.kep.tr" error={errors.kepAddress}>
+            <Input type="email" value={form.kepAddress} onChange={(e) => set('kepAddress', e.target.value)} maxLength={254} spellCheck={false} />
+          </Field>
+          <Field label="Meslek odası" required hint="Kayıtlı olduğunuz oda, ör. Yozgat Ticaret ve Sanayi Odası" error={errors.professionalChamber}>
+            <Input value={form.professionalChamber} onChange={(e) => set('professionalChamber', e.target.value)} maxLength={160} />
+          </Field>
+          <Field label="Adres" required hint="Boş bırakırsanız şube adresi kullanılır." error={errors.address} className="sm:col-span-2">
             <Textarea value={form.address} onChange={(e) => set('address', e.target.value)} rows={2} maxLength={300} />
           </Field>
+          <Field label="Meslek ve davranış kuralları bağlantısı" hint="İsteğe bağlı; https:// ile başlamalı." error={errors.codeOfConductUrl}>
+            <Input type="url" value={form.codeOfConductUrl} onChange={(e) => set('codeOfConductUrl', e.target.value)} maxLength={300} spellCheck={false} />
+          </Field>
+          <Field label="Gıda işletmesi kayıt/onay no" hint="İsteğe bağlı." error={errors.foodRegistrationNo}>
+            <Input value={form.foodRegistrationNo} onChange={(e) => set('foodRegistrationNo', e.target.value)} maxLength={40} />
+          </Field>
         </div>
+        <p className="text-sm text-fg-muted">
+          Web siparişi aldığınız için ETBİS kaydı da yapmanız gerekir.{' '}
+          <Link href="/panel/ayarlar/etbis" className="font-semibold text-fg underline underline-offset-4">
+            ETBİS kaydı rehberi
+          </Link>
+        </p>
       </Section>
 
       <Section title="Mağaza adresi" description="Müşterilerin sipariş verdiği bağlantı.">

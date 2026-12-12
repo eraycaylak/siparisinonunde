@@ -2,7 +2,7 @@
 // kodda yer tutucu metin bulunmaz (08 §4.7; denetim B1, B12). Eksik değer uydurulmaz, açıkça "eksik yapılandırma"
 // durumu oluşur ve `scripts/check-legal.ts` dağıtımı durdurur.
 
-import { LEGAL_DOCUMENT_VERSION, isDraftLegalVersion } from '@siparis/core/enums';
+import { LEGAL_DOCUMENT_VERSION, type LegalEntityKind, isDraftLegalVersion, legalEntityKindOf } from '@siparis/core/enums';
 
 export const SITE_NAME = 'Yemek Gelsin';
 /** Alan adı (00 §12a madde 9). */
@@ -96,37 +96,51 @@ export const PILOT_AREA = { city: 'Yozgat', district: 'Merkez' } as const;
 interface LegalEntityFieldSpec {
   /** Değerin okunduğu ortam değişkeni. */
   env: string;
-  /** Künye tablosundaki etiket. */
+  /** Künye tablosundaki etiket (tacirde; esnaf/şahısta `tradesmanLabel` varsa o). */
   label: string;
-  /** 6563 m.3 zorunlu alanı mı (eksikse künye yayına hazır değildir). */
-  required: boolean;
+  /** Esnaf/şahıs künyesindeki etiket; yoksa `label`. */
+  tradesmanLabel?: string;
+  /**
+   * 6563 m.3 zorunlu alanı mı (eksikse künye yayına hazır değildir): `true` her türde, `'merchant'` yalnız tacirde
+   * (`legalEntityKindOf`, 08 §4.7: tacirde unvan + MERSİS, esnaf/şahısta ad-soyad + VKN).
+   */
+  required: boolean | LegalEntityKind;
   /** Ortam değişkeni boşsa kullanılacak değer; yalnız markada sabit olan alanlar için tanımlıdır. */
   fallback?: string;
 }
 
-/** Künye alanının geldiği ortam değişkeni ve zorunluluğu (08 §4.7). Değerler koda yazılmaz. */
+/**
+ * Künye alanının geldiği ortam değişkeni ve zorunluluğu (08 §4.7). Değerler koda yazılmaz. Sıra "İletişim" başlığının
+ * sırasıdır (e-posta, telefon, KEP, unvan ya da ad-soyad, MERSİS ya da VKN, adres). KEP her türde zorunludur
+ * (Yönetmelik m.5; 00 §12a madde 11 hukuki araştırması, 11.12.2026).
+ */
 const LEGAL_ENTITY_FIELDS = {
-  title: { env: 'LEGAL_ENTITY_NAME', label: 'Unvan', required: true },
-  type: { env: 'LEGAL_ENTITY_TYPE', label: 'Şirket türü', required: true },
-  address: { env: 'LEGAL_ENTITY_ADDRESS', label: 'Adres', required: true },
   // Marka e-postası 00 §12a madde 9 ile sabit; değişkenle değiştirilebilir ama hiç boş kalmaz.
   email: { env: 'LEGAL_SUPPORT_EMAIL', label: 'E-posta', required: true, fallback: SUPPORT_EMAIL },
   phone: { env: 'LEGAL_ENTITY_PHONE', label: 'Telefon', required: true },
-  taxOffice: { env: 'LEGAL_ENTITY_TAX_OFFICE', label: 'Vergi dairesi', required: true },
+  kep: { env: 'LEGAL_ENTITY_KEP', label: 'KEP adresi', required: true },
+  title: { env: 'LEGAL_ENTITY_NAME', label: 'Unvan', tradesmanLabel: 'Ad-soyad', required: true },
+  mersis: { env: 'LEGAL_ENTITY_MERSIS', label: 'MERSİS no', required: 'merchant' },
   taxNo: { env: 'LEGAL_ENTITY_TAX_NO', label: 'Vergi / T.C. kimlik no', required: true },
-  mersis: { env: 'LEGAL_ENTITY_MERSIS', label: 'MERSİS no', required: false },
+  taxOffice: { env: 'LEGAL_ENTITY_TAX_OFFICE', label: 'Vergi dairesi', required: true },
+  address: { env: 'LEGAL_ENTITY_ADDRESS', label: 'Adres', required: true },
+  type: { env: 'LEGAL_ENTITY_TYPE', label: 'İşletme türü', required: true },
   chamber: { env: 'LEGAL_ENTITY_CHAMBER', label: 'Meslek odası', required: false },
-  kep: { env: 'LEGAL_ENTITY_KEP', label: 'KEP adresi', required: false },
 } satisfies Record<string, LegalEntityFieldSpec>;
 
 export type LegalEntityField = keyof typeof LEGAL_ENTITY_FIELDS;
 
 export interface LegalEntity extends Record<LegalEntityField, string> {
+  /** Künye türü (`LEGAL_ENTITY_TYPE`'tan): tacir ya da esnaf/şahıs. Zorunlu alanlar ve etiketler buna göre değişir. */
+  kind: LegalEntityKind;
   /** Eksik zorunlu alanların ortam değişkeni adları (boşsa künye tam). */
   missing: string[];
   /** Zorunlu alanların hepsi dolu mu (6563 m.3 künye yayına hazır mı). */
   isConfigured: boolean;
 }
+
+/** Künyenin sitede gösterildiği başlık (08 §4.7): kapalı kutu değil, "İletişim" başlığı altında doğrudan görünür. */
+export const LEGAL_ENTITY_HEADING = 'İletişim';
 
 /** İsteğe bağlı alan boşsa gösterilen metin: yer tutucu değil, "bilgi yok" beyanı. */
 export const LEGAL_ENTITY_NOT_APPLICABLE = 'Yok';
@@ -141,6 +155,10 @@ const trimmed = (v: string | undefined): string | null => {
   return t ? t : null;
 };
 
+function isRequired(field: LegalEntityFieldSpec, kind: LegalEntityKind): boolean {
+  return field.required === true || field.required === kind;
+}
+
 /**
  * Ortam değişkenlerinden künye. `LEGAL_*` birincil addır (konteyner ortamı); `NEXT_PUBLIC_LEGAL_*` yalnız değerin
  * istemci paketine de gömülmesi gerektiğinde kullanılır. Web imajı derleme anında okur (NEXT_PUBLIC_* ile aynı kural,
@@ -149,24 +167,26 @@ const trimmed = (v: string | undefined): string | null => {
 function legalEntityEnv(): Record<LegalEntityField, string | undefined> {
   const e = process.env;
   return {
-    title: e.LEGAL_ENTITY_NAME ?? e.NEXT_PUBLIC_LEGAL_ENTITY_NAME,
-    type: e.LEGAL_ENTITY_TYPE ?? e.NEXT_PUBLIC_LEGAL_ENTITY_TYPE,
-    address: e.LEGAL_ENTITY_ADDRESS ?? e.NEXT_PUBLIC_LEGAL_ENTITY_ADDRESS,
     email: e.LEGAL_SUPPORT_EMAIL ?? e.NEXT_PUBLIC_LEGAL_SUPPORT_EMAIL,
     phone: e.LEGAL_ENTITY_PHONE ?? e.NEXT_PUBLIC_LEGAL_ENTITY_PHONE,
-    taxOffice: e.LEGAL_ENTITY_TAX_OFFICE ?? e.NEXT_PUBLIC_LEGAL_ENTITY_TAX_OFFICE,
-    taxNo: e.LEGAL_ENTITY_TAX_NO ?? e.NEXT_PUBLIC_LEGAL_ENTITY_TAX_NO,
-    mersis: e.LEGAL_ENTITY_MERSIS ?? e.NEXT_PUBLIC_LEGAL_ENTITY_MERSIS,
-    chamber: e.LEGAL_ENTITY_CHAMBER ?? e.NEXT_PUBLIC_LEGAL_ENTITY_CHAMBER,
     kep: e.LEGAL_ENTITY_KEP ?? e.NEXT_PUBLIC_LEGAL_ENTITY_KEP,
+    title: e.LEGAL_ENTITY_NAME ?? e.NEXT_PUBLIC_LEGAL_ENTITY_NAME,
+    mersis: e.LEGAL_ENTITY_MERSIS ?? e.NEXT_PUBLIC_LEGAL_ENTITY_MERSIS,
+    taxNo: e.LEGAL_ENTITY_TAX_NO ?? e.NEXT_PUBLIC_LEGAL_ENTITY_TAX_NO,
+    taxOffice: e.LEGAL_ENTITY_TAX_OFFICE ?? e.NEXT_PUBLIC_LEGAL_ENTITY_TAX_OFFICE,
+    address: e.LEGAL_ENTITY_ADDRESS ?? e.NEXT_PUBLIC_LEGAL_ENTITY_ADDRESS,
+    type: e.LEGAL_ENTITY_TYPE ?? e.NEXT_PUBLIC_LEGAL_ENTITY_TYPE,
+    chamber: e.LEGAL_ENTITY_CHAMBER ?? e.NEXT_PUBLIC_LEGAL_ENTITY_CHAMBER,
   };
 }
 
 /**
  * Künyeyi çözer: eksik zorunlu alan için yer tutucu metin değil, hangi değişkenin eksik olduğunu söyleyen açık bir
- * "eksik yapılandırma" durumu üretir. Yalnız `fallback`'i tanımlı alanlar (marka e-postası) boş kalmaz.
+ * "eksik yapılandırma" durumu üretir. Yalnız `fallback`'i tanımlı alanlar (marka e-postası) boş kalmaz. Hangi alanın
+ * zorunlu olduğu türe bağlıdır (`legalEntityKindOf`): tacirde MERSİS de zorunludur.
  */
 export function resolveLegalEntity(raw: Partial<Record<LegalEntityField, string | undefined>> = legalEntityEnv()): LegalEntity {
+  const kind = legalEntityKindOf(trimmed(raw.type));
   const missing: string[] = [];
   const values = {} as Record<LegalEntityField, string>;
   for (const key of Object.keys(LEGAL_ENTITY_FIELDS) as LegalEntityField[]) {
@@ -176,22 +196,46 @@ export function resolveLegalEntity(raw: Partial<Record<LegalEntityField, string 
       values[key] = value;
       continue;
     }
-    if (field.required) {
+    if (isRequired(field, kind)) {
       missing.push(field.env);
       values[key] = legalEntityMissingText(field.env);
     } else {
       values[key] = LEGAL_ENTITY_NOT_APPLICABLE;
     }
   }
-  return { ...values, missing, isConfigured: missing.length === 0 };
+  return { ...values, kind, missing, isConfigured: missing.length === 0 };
+}
+
+/**
+ * Künye satırlarının türe göre sırası: tacirde unvanın ardından MERSİS, esnaf/şahısta ad-soyadın ardından vergi
+ * kimlik no gelir (08 §4.7). Her iki sırada da bütün alanlar bulunur.
+ */
+const LEGAL_ENTITY_ROW_ORDER: Record<LegalEntityKind, LegalEntityField[]> = {
+  merchant: ['email', 'phone', 'kep', 'title', 'mersis', 'taxNo', 'taxOffice', 'address', 'type', 'chamber'],
+  tradesman: ['email', 'phone', 'kep', 'title', 'taxNo', 'taxOffice', 'mersis', 'address', 'type', 'chamber'],
+};
+
+/** "İletişim" özetinin alanları (ana sayfa altbilgisi): e-posta, telefon, KEP, unvan/ad-soyad, MERSİS/VKN, adres. */
+const LEGAL_ENTITY_CONTACT_FIELDS: Record<LegalEntityKind, LegalEntityField[]> = {
+  merchant: ['email', 'phone', 'kep', 'title', 'mersis', 'address'],
+  tradesman: ['email', 'phone', 'kep', 'title', 'taxNo', 'address'],
+};
+
+function rowsOf(entity: LegalEntity, keys: LegalEntityField[]): Array<{ label: string; value: string }> {
+  return keys.map((key) => {
+    const field: LegalEntityFieldSpec = LEGAL_ENTITY_FIELDS[key];
+    return { label: entity.kind === 'tradesman' && field.tradesmanLabel ? field.tradesmanLabel : field.label, value: entity[key] };
+  });
 }
 
 /** Künye satırları (etiket + değer) künye sayfası ve DPA için tek sırada. */
 export function legalEntityRows(entity: LegalEntity = LEGAL_ENTITY): Array<{ label: string; value: string }> {
-  return (Object.keys(LEGAL_ENTITY_FIELDS) as LegalEntityField[]).map((key) => ({
-    label: LEGAL_ENTITY_FIELDS[key].label,
-    value: entity[key],
-  }));
+  return rowsOf(entity, LEGAL_ENTITY_ROW_ORDER[entity.kind]);
+}
+
+/** Ana sayfadaki "İletişim" özetinin satırları (08 §4.7): künyenin tamamı `/kunye` sayfasındadır. */
+export function legalEntityContactRows(entity: LegalEntity): Array<{ label: string; value: string }> {
+  return rowsOf(entity, LEGAL_ENTITY_CONTACT_FIELDS[entity.kind]);
 }
 
 /** Künye (6563 m.3). Değerler ortam değişkenlerinden gelir; eksikse `missing` doludur ve sayfa uyarı gösterir. */
@@ -232,5 +276,6 @@ export const LEGAL_NAV = [
   { href: '/yasal/mesafeli-satis-sablonu', label: 'Mesafeli satış şablonu' },
   { href: '/yasal/dpa', label: 'Veri işleme sözleşmesi' },
   { href: '/yasal/alt-isleyenler', label: 'Alt işleyenler' },
-  { href: '/kunye', label: 'Künye' },
+  { href: '/yasal/islem-rehberi', label: 'İşlem rehberi' },
+  { href: '/kunye', label: 'İletişim ve künye' },
 ] as const;

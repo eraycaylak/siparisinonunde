@@ -64,7 +64,7 @@ const FEATURES = [
 
 const TRUST = [
   { text: 'Resmi WhatsApp Business Platform altyapısı', Icon: ShieldCheck },
-  { text: 'Numara bağlamadan başla: ortak WhatsApp hattı hazır', Icon: Smartphone },
+  { text: 'Numara bağlamadan başla: sipariş sayfan, bağlantın ve QR’ın hazır', Icon: Smartphone },
   // Barındırma Cloudflare'de, yurt dışında (00 §12a madde 10): "verilerin Türkiye'de" denmez (08 §2.11)
   { text: 'Müşteri verin senin; başka işletmeyle paylaşılmaz', Icon: Server },
 ];
@@ -178,18 +178,18 @@ export default function HomePage() {
         </ul>
       </Section>
 
-      {/* Ortak numara (00 §12a madde 8) */}
-      <Section id="whatsapp-hatti" eyebrow="WhatsApp hattı" title={`Numara bağlamadan başlarsın: siparişler ortak ${SITE_NAME} numarasından gelir.`}>
+      {/* Link modeli varsayılan (00 §12a madde 11); ortak numara yalnız geçiş dönemi */}
+      <Section id="whatsapp-hatti" eyebrow="WhatsApp hattı" title="Kendi WhatsApp’ından paylaşırsın: siparişler senin sipariş sayfana gelir.">
         <div className="grid gap-6 md:grid-cols-2">
           <p className="text-lg leading-8 text-fg-muted">
-            Her dükkanın kendi kodu ve QR’ı vardır. Müşterin QR’ını okutunca sohbet senin dükkanınla açılır; her mesaj dükkanının adıyla
-            başlar, siparişler yalnız senin paneline düşer. Müşteri listen ve siparişlerin başka dükkanlarla paylaşılmaz. Telefonundaki
-            WhatsApp’a dokunulmaz.
+            Her dükkanın kendi sipariş sayfası, bağlantısı ve QR’ı vardır. Bağlantını kendi WhatsApp Business’ının karşılama mesajına,
+            hızlı yanıtlarına ve Instagram’ına koyarsın; müşterin menünü açar, siparişini senin sayfandan verir, sipariş yalnız senin
+            paneline düşer. Müşteri listen ve siparişlerin başka dükkanlarla paylaşılmaz. Telefonundaki WhatsApp’a dokunulmaz.
           </p>
           <p className="text-lg leading-8 text-fg-muted">
-            Resmi WhatsApp Business Platform altyapısını kullanırız; resmi olmayan araçlar kullanmayız. İstersen kendi WhatsApp numaranı da
-            bağlayabiliriz (isteğe bağlı). WhatsApp’ta bir arıza olursa web siparişleri SMS doğrulamasıyla kendiliğinden devam eder; siparişin
-            durmaz.
+            Müşteri doğrulaması SMS koduyla yapılır, sipariş durumu takip sayfasında görünür. Üst pakette kendi WhatsApp numaranı resmi
+            WhatsApp Business Platform’a bağlayabiliriz; resmi olmayan araçlar kullanmayız. Geçiş döneminde bazı dükkanlar ortak{' '}
+            {SITE_NAME} numarasını kullanmaya devam eder.
           </p>
         </div>
       </Section>
@@ -209,8 +209,8 @@ export default function HomePage() {
           ))}
         </div>
         <p className="mt-5 text-base text-fg-muted">
-          Ortak numarada ayrı bir Meta hesabı ya da kart gerekmez. Kendi numaranı bağlarsan WhatsApp (Meta) mesaj ücretleri abonelik fiyatına
-          dahil değildir; kendi Meta hesabından tahsil edilir.
+          Varsayılan kullanımda kendi WhatsApp Business uygulamanı kullanırsın; ayrı bir Meta hesabı ya da kart gerekmez. Kendi numaranı resmi
+          API’ye bağlarsan WhatsApp (Meta) mesaj ücretleri abonelik fiyatına dahil değildir; kendi Meta hesabından tahsil edilir.
         </p>
         <Link href="/fiyatlar" className={cn(buttonVariants({ variant: 'secondary' }), 'mt-6')}>
           Tüm fiyatlar ve paketler

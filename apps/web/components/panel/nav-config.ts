@@ -25,6 +25,7 @@ import {
   UsersRound,
   UtensilsCrossed,
   type LucideIcon,
+  Landmark,
 } from 'lucide-react';
 import type { TenantRole } from '@siparis/core/enums';
 
@@ -58,6 +59,7 @@ export const PANEL_NAV: readonly PanelNavItem[] = [
 
 export const SETTINGS_NAV: readonly PanelNavItem[] = [
   { href: '/panel/ayarlar/isletme', label: 'İşletme bilgileri', description: 'Ad, künye, marka rengi, logo', icon: Store, roles: OM },
+  { href: '/panel/ayarlar/etbis', label: 'ETBİS kaydı', description: 'Web satışı için Bakanlık kaydı rehberi', icon: Landmark, roles: OM },
   { href: '/panel/ayarlar/sube', label: 'Şube ve sipariş durumu', description: 'Adres, hazırlık süresi, yoğun ve durdur', icon: Building2, roles: OM },
   { href: '/panel/ayarlar/saatler', label: 'Çalışma saatleri', description: 'Haftalık saatler ve özel günler', icon: Clock, roles: OM },
   { href: '/panel/ayarlar/bolgeler', label: 'Teslimat bölgeleri', description: 'Mahalleler, harita, ücret ve min. sepet', icon: MapPin, roles: OM },
@@ -77,7 +79,7 @@ export const SETTINGS_NAV: readonly PanelNavItem[] = [
   { href: '/panel/ayarlar/whatsapp', label: 'WhatsApp', description: 'Dükkan kodu, QR, müşteri bağlantısı, numara', icon: MessageCircle, roles: ['owner'] },
   { href: '/panel/ayarlar/personel', label: 'Personel', description: 'Kullanıcılar, roller, kurye giriş linki', icon: UserCog, roles: OM },
   { href: '/panel/ayarlar/fis', label: 'Fiş', description: 'Mutfak ve paket fişi ayarları', icon: Receipt, roles: OM },
-  { href: '/panel/ayarlar/qr', label: 'QR ve afiş', description: 'QR kod ve A5 afiş yazdırma', icon: QrCode, roles: OM },
+  { href: '/panel/ayarlar/qr', label: 'QR ve paylaşım', description: 'QR kod, afiş ve menü linkini paylaşma rehberi', icon: QrCode, roles: OM },
   // Kendi hesabının iki adımlı doğrulaması (00 §12a madde 7): kişisel hesabı olan herkes; sahibe önerilir.
   { href: '/panel/ayarlar/guvenlik', label: 'Güvenlik', description: 'İki adımlı doğrulama (hesabınız için)', icon: ShieldCheck, roles: PERSONAL },
 ];

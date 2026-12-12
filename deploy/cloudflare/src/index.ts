@@ -22,6 +22,10 @@
 //   - Gelen webhook'u container alamazsa (dağıtım, yeniden başlatma, çökme) ham isteği R2 tamponuna yazar ve sağlayıcıya
 //     200 döner; container ayağa kalkınca kayıtlar sırayla geri verilir (src/webhook-spool.ts). Twilio gelen mesaj
 //     webhook'unu yeniden teslim etmediği için bu tampon olmadan o mesaj kalıcı olarak kayboluyordu.
+//   - 5651 ERİŞİM (TRAFİK) KAYDI (yalnız canlı ortam): her isteğin asgari kaydını (UTC zaman, IP, yöntem, host,
+//     belirteçleri maskeli ve sorgusuz yol, durum, kısaltılmış user-agent, Ray ID) yanıttan SONRA bir Durable Object
+//     tamponuna (`ErisimKaydiTamponu`) verir; tampon dakikada bir R2'ye toplu yazar (e<dönem>/erisim-kaydi/…), 03:00
+//     UTC cron turu 2 yıldan eskisini siler. Gerekçe ve kurallar src/erisim-kaydi.ts; IP günlüğe basılmaz.
 //   - 5 dakikalık cron turunda container'ı uyanık tutar, YEDEK YAŞINI yoklar (eskidiyse `yedek_eskidi` uyarısı; saatte
 //     bir, damga Durable Object deposunda) ve webhook tamponunu boşaltır (aşağıda `scheduled`).
 //   - Aynı turda SÜRÜM EŞİTLER: çalışan container'ın sürümü (`/api/v1/health` version + imaja gömülü imageVersion)
@@ -34,6 +38,7 @@
 // taklit (mock), yani çalışan WhatsApp yok (vitrinde ve QR'da WhatsApp bağlantısı gösterilmez). SMS her zaman mock.
 
 import { Container, ContainerProxy, getContainer, switchPort } from '@cloudflare/containers';
+import { DurableObject } from 'cloudflare:workers';
 import {
   BACKUP_TUR_HEADER,
   backupLatestKey,
@@ -56,6 +61,17 @@ import {
   yedekUyariAyrinti,
   yedekUyarisiGerekir,
 } from './alert';
+import {
+  BOSALTMA_ARALIGI_MS,
+  TAMPON_ADI,
+  bekleyenSonrasi,
+  erisimKaydiOlustur,
+  erkenBosaltmaAlarmi,
+  erisimKaydiniTemizle,
+  tamponuBosalt,
+  temizlikZamaniMi,
+  type TamponDeposu,
+} from './erisim-kaydi';
 import { containerEnv, modeSettings, type ModeSettings } from './mode';
 import { applySecurityHeaders, type SecurityHeaderOptions } from './security-headers';
 import {
@@ -86,6 +102,8 @@ export { ContainerProxy };
 
 interface Env {
   APP: DurableObjectNamespace<AppContainer>;
+  /** 5651 erişim kaydı tamponu (tek örnek, ad TAMPON_ADI; src/erisim-kaydi.ts) */
+  ERISIM_KAYDI: DurableObjectNamespace<ErisimKaydiTamponu>;
   BACKUPS: R2Bucket;
   /** Sitenin kanonik adresi (https://yemekgelsin.net); scripts/prepare-config.mjs iş akışının SITE_URL'sinden yazar */
   APP_BASE_URL: string;
@@ -427,6 +445,110 @@ AppContainer.outboundByHost = {
   'yedek.internal': (request: Request, env: Env) => handleBackup(request, env),
 };
 
+// --- 5651 erişim kaydı tamponu --------------------------------------------------------------------------
+
+/**
+ * Erişim kaydı tamponu (tek örnek, ad "erisim"): Worker her istekten sonra `ekle` ile bir NDJSON satırı verir; satır
+ * DO'nun SQLite deposuna yazılır (DO bellekten atılsa da kaybolmaz) ve bir alarm kurulur. Alarm dakikada bir tamponu
+ * R2'ye toplu yazar (src/erisim-kaydi.ts tamponuBosalt). Alarm turları birbiriyle çakışmaz; tur sürerken gelen satırlar
+ * daha büyük id alır ve silinmez (silme yalnız okunan son id'ye kadardır).
+ *
+ * KİŞİSEL VERİ: satırlar tam IP taşır. Buradaki hiçbir günlük satırı satır içeriğini, IP'yi ya da yolu YAZMAZ; yalnız
+ * sayı ve hata türü. Okuma ucu YOKTUR (RPC'de de yok): kayıt yalnız R2 konsolundan, adli/idari talepte okunur.
+ */
+export class ErisimKaydiTamponu extends DurableObject<Env> {
+  #tabloHazir = false;
+  /** Bellekteki ipucu: alarm kurulu mu (her `ekle`de depoya sormamak için). DO yeniden yüklenince false olur. */
+  #alarmKurulu = false;
+  /** Bellekteki yaklaşık bekleyen satır sayısı (erken boşaltma kararı için); DO yüklenince bir kez COUNT ile dolar. */
+  #bekleyen: number | null = null;
+  /** Son başarısız boşaltmanın zamanı: geri çekilme (erken boşaltma alarmı 1 dk dolmadan öne çekilmez). */
+  #sonHataMs: number | null = null;
+
+  #sql(): SqlStorage {
+    const sql = this.ctx.storage.sql;
+    if (!this.#tabloHazir) {
+      sql.exec('CREATE TABLE IF NOT EXISTS kayitlar (id INTEGER PRIMARY KEY AUTOINCREMENT, satir TEXT NOT NULL)');
+      this.#tabloHazir = true;
+    }
+    return sql;
+  }
+
+  #say(): number {
+    const satir = this.#sql().exec<{ n: number }>('SELECT COUNT(*) AS n FROM kayitlar').one();
+    return Number(satir.n) || 0;
+  }
+
+  #depo(): TamponDeposu {
+    const sql = this.#sql();
+    return {
+      oku: (limit) =>
+        sql
+          .exec<{ id: number; satir: string }>('SELECT id, satir FROM kayitlar ORDER BY id LIMIT ?', limit)
+          .toArray()
+          .map((r) => ({ id: Number(r.id), satir: String(r.satir) })),
+      sil: (sonId) => {
+        sql.exec('DELETE FROM kayitlar WHERE id <= ?', sonId);
+      },
+    };
+  }
+
+  /** Bir kayıt satırı (JSON) ekler. Hata atarsa çağıran yalnız günlüğe yazar; istek etkilenmez. */
+  async ekle(satir: string): Promise<void> {
+    this.#sql().exec('INSERT INTO kayitlar (satir) VALUES (?)', satir);
+    this.#bekleyen = (this.#bekleyen ?? this.#say() - 1) + 1;
+    const erken = erkenBosaltmaAlarmi({ bekleyen: this.#bekleyen, sonHataMs: this.#sonHataMs, simdi: Date.now() });
+    if (erken !== null) {
+      // Dakika dolmadan boşalt: alarmı hemen çalışacak şekilde öne çek (boşaltma tek yoldan, alarmdan yürür)
+      await this.ctx.storage.setAlarm(erken);
+      this.#alarmKurulu = true;
+      return;
+    }
+    if (!this.#alarmKurulu) {
+      if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + BOSALTMA_ARALIGI_MS);
+      this.#alarmKurulu = true;
+    }
+  }
+
+  override async alarm(): Promise<void> {
+    this.#alarmKurulu = false;
+    if (this.#bekleyen === null) this.#bekleyen = this.#say();
+    try {
+      const ozet = await tamponuBosalt(this.#depo(), {
+        kova: this.env.BACKUPS,
+        epoch: safeEpoch(this.env.DATA_EPOCH),
+        simdi: () => Date.now(),
+      });
+      this.#sonHataMs = null;
+      // Tur sırasında `ekle` ile gelen satırlar sayaca zaten eklendi; yazılıp silinenler düşülür (COUNT taraması yok)
+      this.#bekleyen = bekleyenSonrasi(this.#bekleyen ?? 0, ozet.satir);
+      if (ozet.satir > 0) console.log(`erişim kaydı: ${ozet.satir} satır, ${ozet.nesne} nesne R2'ye yazıldı`);
+    } catch (err) {
+      // Satırlar tamponda kalır; 1 dk sonra yeniden denenir (geri çekilme: `ekle` bu sürede alarmı öne çekmez).
+      // Yarıda kalan turda silinmiş satırlar olabilir; sayaç bir sonraki DO yüklenişinde COUNT ile düzelir.
+      this.#sonHataMs = Date.now();
+      // Hata metni yalnız tür/ileti (satır içeriği değil).
+      console.error(`erişim kaydı: R2'ye yazılamadı, satırlar tamponda bekliyor (${String(err).slice(0, 200)})`);
+    }
+    if ((this.#bekleyen ?? 0) > 0 && (await this.ctx.storage.getAlarm()) === null) {
+      await this.ctx.storage.setAlarm(Date.now() + BOSALTMA_ARALIGI_MS);
+      this.#alarmKurulu = true;
+    }
+  }
+}
+
+/**
+ * İsteğin erişim kaydını tampona verir (yalnız ctx.waitUntil ile; yanıtı bekletmez). Hata atmaz: kayıt yazılamazsa
+ * istek etkilenmez, günlüğe yalnız hata iletisi düşer (IP ve yol ASLA basılmaz).
+ */
+async function erisimKaydiniTamponaVer(env: Env, satir: string): Promise<void> {
+  try {
+    await env.ERISIM_KAYDI.get(env.ERISIM_KAYDI.idFromName(TAMPON_ADI)).ekle(satir);
+  } catch (err) {
+    console.error(`erişim kaydı tampona yazılamadı (${String(err).slice(0, 200)})`);
+  }
+}
+
 // --- Worker -------------------------------------------------------------------------------------------
 
 function timingSafeEqual(a: string, b: string): boolean {
@@ -539,107 +661,128 @@ async function uyandirVeBosalt(app: DurableObjectStub<AppContainer>): Promise<vo
   }
 }
 
+/**
+ * İsteğin asıl işleyicisi (yönlendirme, parola, container'a aktarma, webhook tamponu). `fetch` bunu sarar ve canlı
+ * ortamda yanıtın durum koduyla 5651 erişim kaydını yazar.
+ */
+async function istegiIsle(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const url = new URL(request.url);
+  const accept = request.headers.get('accept');
+  const navigation = isNavigation(request.method, accept);
+  const mode = normalizeDeployMode(env.DEPLOY_MODE);
+  const settings = modeSettings(mode);
+  const guvenlik: SecurityHeaderOptions = {
+    https: url.protocol === 'https:',
+    cspReportOnly: (env.CSP_REPORT_ONLY ?? '').trim() === '1',
+  };
+
+  // Tamponu boşaltma ucu: paylaşılan sırla korunur, container'a hiç gitmez (yönlendirme ve parola kapısından önce)
+  if (url.pathname === DRAIN_PATH) return withEnvHeaders(await handleDrain(request, env), settings, guvenlik);
+
+  // www → kök alan adı (301); workers.dev'deki sayfa gezinmeleri → özel alan adı (302). Container gerekmez.
+  const redirect = redirectFor(url, request.method, accept, env.APP_BASE_URL);
+  if (redirect) {
+    return withEnvHeaders(new Response(null, { status: redirect.status, headers: { location: redirect.location } }), settings, guvenlik);
+  }
+  // Canlı ortamda geliştirici araçları 404; gizli staging'de sağlık uçları dışında her yol parolalı
+  if (settings.blockDevTools && isDevToolsPath(url.pathname)) return withEnvHeaders(devToolsNotFound(), settings, guvenlik);
+  if (requiresAuth(url.pathname, mode) && !authorized(request, env)) return withEnvHeaders(unauthorized(), settings, guvenlik);
+
+  // Gelen webhook (POST): gövde belleğe alınır ki container alamazsa R2 tamponuna yazılabilsin (denetim 1.7).
+  // Yalnız webhook yolları; GET /webhooks/* (Meta doğrulaması) canlı yanıt ister, tamponlanmaz.
+  const webhookPost = request.method === 'POST' && isWebhookPath(url.pathname);
+  const govde = webhookPost ? await request.arrayBuffer() : null;
+
+  const app = getContainer(env.APP, INSTANCE);
+  const state = await app.getState();
+  let yenidenAyaktaMi = false;
+  if (state.status !== 'healthy') {
+    if (navigation) {
+      // Uyuyan container'ı arka planda uyandır; kullanıcı bekleme sayfası görür
+      ctx.waitUntil(app.ensureReady());
+      return withEnvHeaders(
+        new Response(STARTING_PAGE, {
+          status: 503,
+          headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': '5', 'cache-control': 'no-store' },
+        }),
+        settings,
+        guvenlik,
+      );
+    }
+    // Gelen webhook: container'ın AÇILMASINI BEKLEMEDEN tampona yazılır ve sağlayıcıya 200 dönülür. Beklemek üç
+    // şeyi birden bozuyordu: (1) ensureReady 150 sn'ye kadar sürer, Twilio 15 sn'de keser; (2) istemci koparsa
+    // Worker iptal edilebilir ve kayıt hiç yazılmaz — tam da önlenmek istenen kayıp; (3) bekleyen isteklerin
+    // tampon zaman damgası geliş sırasını değil bekleyişin bittiği anı gösterir, yani mesaj SIRASI bozulur
+    // (sohbet durumu sıraya duyarlı). Container arka planda uyandırılır, hemen ardından tampon sırayla boşaltılır.
+    if (govde) {
+      const yanit = await tamponaAl(env, ctx, request, url, govde, 'container_hazir_degil');
+      if (yanit.ok) {
+        ctx.waitUntil(uyandirVeBosalt(app));
+        return withEnvHeaders(yanit, settings, guvenlik);
+      }
+      // Tampona yazılamadı (R2 erişilemez; uyarı tamponaAl içinde verildi): container'ı bekleyip isteği doğrudan
+      // iletmeyi dene — 200 dönmek kaydı olmayan bir kayba onay vermek olurdu.
+    }
+    if (!(await app.ensureReady())) {
+      // Uyarı burada gönderilmez: container düştüğünde her istek bir uyarı üretir ve kanalı boğar. Uyarıyı 5
+      // dakikalık uyanık tutma turu verir (aşağıdaki scheduled); webhook yolu ise her hâlde uyarı üretir.
+      console.error('container başlatılamadı (istek 503)');
+      return withEnvHeaders(new Response('Sistem başlatılamadı, biraz sonra tekrar deneyin.', { status: 503 }), settings, guvenlik);
+    }
+    yenidenAyaktaMi = true;
+  }
+
+  // Container yeni ayağa kalktı: tamponda bekleyen kayıt olabilir, sırayla geri verilir (yanıtı bekletmez).
+  if (yenidenAyaktaMi) {
+    ctx.waitUntil(app.drainWebhooks().then(() => undefined, (err) => console.error('webhook drain başlatılamadı', err)));
+  }
+
+  // Uygulama gerçek istemci IP'sini X-Forwarded-For'dan okur (Fastify trustProxy); Basic parola (staging) içeriye iletilmez
+  const headers = new Headers(request.headers);
+  headers.delete('authorization');
+  const ip = request.headers.get('cf-connecting-ip');
+  if (ip) headers.set('x-forwarded-for', ip);
+  headers.set('x-forwarded-proto', 'https');
+  headers.set('x-forwarded-host', url.host);
+  // Webhook gövdesi okunduğu için istek yeniden kurulur (okunmuş gövdeli istek aktarılamaz). Gövdenin KOPYASI
+  // verilir: container yanıtı 5xx gelirse tampona yazılacak baytlar her durumda elimizde kalsın.
+  const forwarded = govde
+    ? new Request(url.toString(), { method: request.method, headers, body: govde.slice(0) })
+    : new Request(request, { headers });
+
+  const port = url.pathname.startsWith('/api/') ? API_PORT : WEB_PORT;
+  try {
+    const res = await app.fetch(switchPort(forwarded, port));
+    // Container isteği aldı ama sunucu hatası döndü (DB düştü, süreç çöktü): webhook'u kaybetme, tampona al.
+    // 401/404 gibi geçerli retler olduğu gibi sağlayıcıya döner (shouldSpool).
+    if (govde && shouldSpool(res.status)) {
+      return withEnvHeaders(await tamponaAl(env, ctx, request, url, govde, `container_${res.status}`), settings, guvenlik);
+    }
+    return withEnvHeaders(res, settings, guvenlik);
+  } catch (err) {
+    if (govde) {
+      console.error('webhook container\'a iletilemedi', err);
+      return withEnvHeaders(await tamponaAl(env, ctx, request, url, govde, 'container_hatasi'), settings, guvenlik);
+    }
+    throw err;
+  }
+}
+
 export default {
+  /**
+   * Canlı ortamda HER isteğin (yönlendirme, 401, 404 ve hata dahil) erişim kaydı yanıt belirlendikten sonra
+   * ctx.waitUntil ile tampona verilir. İşleyici hata atarsa durum 500 yazılır (istemci 5xx alır). Gizli staging'de
+   * kayıt yoktur (src/mode.ts erisimKaydi).
+   */
   async fetch(request, env, ctx): Promise<Response> {
-    const url = new URL(request.url);
-    const accept = request.headers.get('accept');
-    const navigation = isNavigation(request.method, accept);
-    const mode = normalizeDeployMode(env.DEPLOY_MODE);
-    const settings = modeSettings(mode);
-    const guvenlik: SecurityHeaderOptions = {
-      https: url.protocol === 'https:',
-      cspReportOnly: (env.CSP_REPORT_ONLY ?? '').trim() === '1',
-    };
-
-    // Tamponu boşaltma ucu: paylaşılan sırla korunur, container'a hiç gitmez (yönlendirme ve parola kapısından önce)
-    if (url.pathname === DRAIN_PATH) return withEnvHeaders(await handleDrain(request, env), settings, guvenlik);
-
-    // www → kök alan adı (301); workers.dev'deki sayfa gezinmeleri → özel alan adı (302). Container gerekmez.
-    const redirect = redirectFor(url, request.method, accept, env.APP_BASE_URL);
-    if (redirect) {
-      return withEnvHeaders(new Response(null, { status: redirect.status, headers: { location: redirect.location } }), settings, guvenlik);
-    }
-    // Canlı ortamda geliştirici araçları 404; gizli staging'de sağlık uçları dışında her yol parolalı
-    if (settings.blockDevTools && isDevToolsPath(url.pathname)) return withEnvHeaders(devToolsNotFound(), settings, guvenlik);
-    if (requiresAuth(url.pathname, mode) && !authorized(request, env)) return withEnvHeaders(unauthorized(), settings, guvenlik);
-
-    // Gelen webhook (POST): gövde belleğe alınır ki container alamazsa R2 tamponuna yazılabilsin (denetim 1.7).
-    // Yalnız webhook yolları; GET /webhooks/* (Meta doğrulaması) canlı yanıt ister, tamponlanmaz.
-    const webhookPost = request.method === 'POST' && isWebhookPath(url.pathname);
-    const govde = webhookPost ? await request.arrayBuffer() : null;
-
-    const app = getContainer(env.APP, INSTANCE);
-    const state = await app.getState();
-    let yenidenAyaktaMi = false;
-    if (state.status !== 'healthy') {
-      if (navigation) {
-        // Uyuyan container'ı arka planda uyandır; kullanıcı bekleme sayfası görür
-        ctx.waitUntil(app.ensureReady());
-        return withEnvHeaders(
-          new Response(STARTING_PAGE, {
-            status: 503,
-            headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': '5', 'cache-control': 'no-store' },
-          }),
-          settings,
-          guvenlik,
-        );
-      }
-      // Gelen webhook: container'ın AÇILMASINI BEKLEMEDEN tampona yazılır ve sağlayıcıya 200 dönülür. Beklemek üç
-      // şeyi birden bozuyordu: (1) ensureReady 150 sn'ye kadar sürer, Twilio 15 sn'de keser; (2) istemci koparsa
-      // Worker iptal edilebilir ve kayıt hiç yazılmaz — tam da önlenmek istenen kayıp; (3) bekleyen isteklerin
-      // tampon zaman damgası geliş sırasını değil bekleyişin bittiği anı gösterir, yani mesaj SIRASI bozulur
-      // (sohbet durumu sıraya duyarlı). Container arka planda uyandırılır, hemen ardından tampon sırayla boşaltılır.
-      if (govde) {
-        const yanit = await tamponaAl(env, ctx, request, url, govde, 'container_hazir_degil');
-        if (yanit.ok) {
-          ctx.waitUntil(uyandirVeBosalt(app));
-          return withEnvHeaders(yanit, settings, guvenlik);
-        }
-        // Tampona yazılamadı (R2 erişilemez; uyarı tamponaAl içinde verildi): container'ı bekleyip isteği doğrudan
-        // iletmeyi dene — 200 dönmek kaydı olmayan bir kayba onay vermek olurdu.
-      }
-      if (!(await app.ensureReady())) {
-        // Uyarı burada gönderilmez: container düştüğünde her istek bir uyarı üretir ve kanalı boğar. Uyarıyı 5
-        // dakikalık uyanık tutma turu verir (aşağıdaki scheduled); webhook yolu ise her hâlde uyarı üretir.
-        console.error('container başlatılamadı (istek 503)');
-        return withEnvHeaders(new Response('Sistem başlatılamadı, biraz sonra tekrar deneyin.', { status: 503 }), settings, guvenlik);
-      }
-      yenidenAyaktaMi = true;
-    }
-
-    // Container yeni ayağa kalktı: tamponda bekleyen kayıt olabilir, sırayla geri verilir (yanıtı bekletmez).
-    if (yenidenAyaktaMi) {
-      ctx.waitUntil(app.drainWebhooks().then(() => undefined, (err) => console.error('webhook drain başlatılamadı', err)));
-    }
-
-    // Uygulama gerçek istemci IP'sini X-Forwarded-For'dan okur (Fastify trustProxy); Basic parola (staging) içeriye iletilmez
-    const headers = new Headers(request.headers);
-    headers.delete('authorization');
-    const ip = request.headers.get('cf-connecting-ip');
-    if (ip) headers.set('x-forwarded-for', ip);
-    headers.set('x-forwarded-proto', 'https');
-    headers.set('x-forwarded-host', url.host);
-    // Webhook gövdesi okunduğu için istek yeniden kurulur (okunmuş gövdeli istek aktarılamaz). Gövdenin KOPYASI
-    // verilir: container yanıtı 5xx gelirse tampona yazılacak baytlar her durumda elimizde kalsın.
-    const forwarded = govde
-      ? new Request(url.toString(), { method: request.method, headers, body: govde.slice(0) })
-      : new Request(request, { headers });
-
-    const port = url.pathname.startsWith('/api/') ? API_PORT : WEB_PORT;
+    if (!modeSettings(normalizeDeployMode(env.DEPLOY_MODE)).erisimKaydi) return istegiIsle(request, env, ctx);
+    let durum = 500;
     try {
-      const res = await app.fetch(switchPort(forwarded, port));
-      // Container isteği aldı ama sunucu hatası döndü (DB düştü, süreç çöktü): webhook'u kaybetme, tampona al.
-      // 401/404 gibi geçerli retler olduğu gibi sağlayıcıya döner (shouldSpool).
-      if (govde && shouldSpool(res.status)) {
-        return withEnvHeaders(await tamponaAl(env, ctx, request, url, govde, `container_${res.status}`), settings, guvenlik);
-      }
-      return withEnvHeaders(res, settings, guvenlik);
-    } catch (err) {
-      if (govde) {
-        console.error('webhook container\'a iletilemedi', err);
-        return withEnvHeaders(await tamponaAl(env, ctx, request, url, govde, 'container_hatasi'), settings, guvenlik);
-      }
-      throw err;
+      const yanit = await istegiIsle(request, env, ctx);
+      durum = yanit.status;
+      return yanit;
+    } finally {
+      ctx.waitUntil(erisimKaydiniTamponaVer(env, JSON.stringify(erisimKaydiOlustur(request, durum, Date.now()))));
     }
   },
 
@@ -662,8 +805,24 @@ export default {
    *      Varsa `HEALTH_METRICS_TOKEN` başlığıyla sorar: uyarı gövdesine yaş ve eşik de girsin (bulgu A-2).
    *   3. Webhook tamponunu boşaltma (denetim 1.7).
    */
-  async scheduled(_controller, env, ctx): Promise<void> {
-    if (normalizeDeployMode(env.DEPLOY_MODE) !== 'domain') return;
+  async scheduled(controller, env, ctx): Promise<void> {
+    const mode = normalizeDeployMode(env.DEPLOY_MODE);
+    // 5651 erişim kaydının 2 yıllık saklaması: günde bir (03:00 UTC turu), container'dan BAĞIMSIZ (container düşse de
+    // süresi dolan kayıt silinir). Silme idempotenttir: kaçan tur ertesi gün telafi edilir. KİPTEN BAĞIMSIZDIR: aynı
+    // Worker gizli staging'e geçse (kayıt tutmayı bırakır) de canlı dönemde yazılmış kayıtlar paylaşılan kovada süresiz
+    // kalmasın (KVKK m.7). Silme yalnız `erisim-kaydi/` öneklerine dokunur; staging verisine zarar vermez.
+    if (temizlikZamaniMi(controller.scheduledTime)) {
+      ctx.waitUntil(
+        erisimKaydiniTemizle(env.BACKUPS, controller.scheduledTime).then(
+          (ozet) => console.log(`erişim kaydı saklama: ${ozet.gun} gün, ${ozet.nesne} nesne silindi${ozet.yarim ? ' (kalan yarın)' : ''}`),
+          async (err) => {
+            console.error('erişim kaydı saklama temizliği başarısız', err);
+            await uyariGonder(env.ALERT_WEBHOOK_URL, 'erisim_kaydi_temizlenemedi', { hata: String(err).slice(0, 200) });
+          },
+        ),
+      );
+    }
+    if (mode !== 'domain') return;
     ctx.waitUntil(
       (async () => {
         const app = getContainer(env.APP, INSTANCE);

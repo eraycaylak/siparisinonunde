@@ -264,7 +264,10 @@ function MenuStep({ status, onRefresh }: { status: OnboardingStatus; onRefresh: 
           Kontrol et
         </Button>
       </div>
-      <p className="text-sm text-fg-muted">Menünüz kalabalıksa fotoğrafını ekibimize gönderin; biz hazırlayalım, siz fiyatları onaylayın.</p>
+      <p className="text-sm text-fg-muted">
+        Menünüz kalabalıksa fotoğrafını ekibimize gönderin; taslağını dosya olarak hazırlayalım. Dosyayı Menü sayfasındaki “İçe aktar” ile yükler,
+        ürünleri ve fiyatları kontrol edip siz onaylarsınız.
+      </p>
     </Section>
   );
 }
@@ -385,7 +388,7 @@ function SharedWhatsappReady({ code, displayPhone, isOwner }: { code: string | n
             <QrDownloadLinks />
             <Link href={isOwner ? '/panel/ayarlar/whatsapp' : '/panel/ayarlar/qr'} className={buttonVariants({ variant: 'ghost' })}>
               <QrCode aria-hidden />
-              {isOwner ? 'Bağlantı ve masa kartı' : 'QR ve afiş'}
+              {isOwner ? 'Bağlantı ve masa kartı' : 'QR ve paylaşım'}
             </Link>
           </div>
         </div>

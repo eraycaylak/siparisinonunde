@@ -273,7 +273,8 @@ describe('CSV', () => {
   });
 
   it('uygula: kategoriler ve ürünler oluşur/güncellenir, hatalı satırlar atlanır, audit', async () => {
-    const res = await post('/menu/import.csv', a.ownerCookie, { csv, preview: false });
+    const draft = (await post('/menu/import.csv', a.ownerCookie, { csv, preview: true })).json<MenuImportResponse>();
+    const res = await post('/menu/import.csv', a.ownerCookie, { csv, preview: false, approve: true, draftDigest: draft.draftDigest });
     expect(res.statusCode, res.body).toBe(200);
     const body = res.json() as MenuImportResponse;
     expect(body.preview).toBe(false);

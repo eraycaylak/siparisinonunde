@@ -16,7 +16,8 @@ export default function KvkkPage() {
       intro={
         <p>
           6698 sayılı Kişisel Verilerin Korunması Kanunu’nun 10. maddesi uyarınca, {SITE_NAME} internet sitesi ziyaretçileri, demo talep
-          edenler ve işletme panelini kullanan yetkililer bilgilendirilir. Bu metin bir rıza metni değildir.
+          edenler, işletme panelini kullanan yetkililer ve internet trafik kaydı bakımından işletme vitrinlerini ziyaret edenler
+          bilgilendirilir. Bu metin bir rıza metni değildir ve onay istenmez; işletme hesabı açılırken okunduğu kayda geçer.
         </p>
       }
       sections={[
@@ -36,6 +37,11 @@ export default function KvkkPage() {
               <li>İşletme bilgileri (işletme adı, il/ilçe, işletme türü): hizmete uygunluğun değerlendirilmesi ve teklif hazırlanması.</li>
               <li>İşlem güvenliği (oturum, IP, cihaz bilgisi, denetim kayıtları): hesabın ve hizmetin güvenliğinin sağlanması.</li>
               <li>Abonelik ve fatura bilgileri: sözleşmenin kurulması ve ifası, yasal yükümlülüklerin yerine getirilmesi.</li>
+              <li>
+                İnternet trafik kaydı (IP adresi, bağlantı zamanı, istenen adres, tarayıcı bilgisi): 5651 sayılı Kanun kapsamında yer
+                sağlayıcı olarak trafik bilgisi saklama yükümlülüğünün yerine getirilmesi ve yetkili mercilerin taleplerinin karşılanması. Bu
+                sitenin ve işletme vitrinlerinin ziyaretçilerini kapsar; bu kayıtlar bakımından veri sorumlusu {SITE_NAME}’dir.
+              </li>
             </ul>
           ),
         },
@@ -61,11 +67,26 @@ export default function KvkkPage() {
         {
           title: 'Yurt dışına aktarım',
           body: (
+            <>
+              <p>
+                Verileriniz Cloudflare, Inc. altyapısında işlendiği ve saklandığı için başta ABD ve Avrupa Birliği olmak üzere Türkiye
+                dışındaki veri merkezlerine aktarılır. Aktarımın dayanağı, KVKK m.9 uyarınca Kişisel Verileri Koruma Kurulu’nun ilan ettiği
+                standart sözleşmedir (veri sorumlusundan veri işleyene modülü); Kurum’a bildirimi {SITE_NAME} imzadan itibaren 5 iş günü
+                içinde yapar. Standart sözleşmenin imzası ve bildirim hazırlanıyor, henüz tamamlanmadı. WhatsApp mesajlarının iletiminde Meta
+                Platforms’a ve iş çözümü sağlayıcısına (Twilio Inc. ya da 360dialog GmbH) yapılan aktarım da aynı madde kapsamındadır.
+              </p>
+              <p>
+                İnternet trafik kayıtları Cloudflare R2’de (yurt dışı) aynı kurallarla tutulur.
+              </p>
+            </>
+          ),
+        },
+        {
+          title: 'Saklama süresi',
+          body: (
             <p>
-              Verileriniz Cloudflare, Inc. altyapısında işlendiği ve saklandığı için başta ABD ve Avrupa Birliği olmak üzere Türkiye dışındaki
-              veri merkezlerine aktarılır. Aktarım, KVKK m.9 uyarınca Kişisel Verileri Koruma Kurulu’nun ilan ettiği standart sözleşmeye
-              dayanılarak yapılır ve standart sözleşme imzadan itibaren 5 iş günü içinde Kurum’a bildirilir. WhatsApp mesajlarının iletiminde
-              Meta Platforms’a ve iş çözümü sağlayıcısına (Twilio Inc. ya da 360dialog GmbH) yapılan aktarım da aynı madde kapsamındadır.
+              Veriler işleme amacının gerektirdiği süre kadar saklanır, sonra silinir ya da anonim hâle getirilir. İnternet trafik kayıtları
+              2 yıl saklanır, sonra silinir; bu kayıt düzeni kurulma aşamasındadır.
             </p>
           ),
         },
@@ -88,7 +109,10 @@ export default function KvkkPage() {
           body: (
             <p>
               İşletmelerin web menüsünden veya WhatsApp üzerinden sipariş veren müşteriler için veri sorumlusu siparişi verdikleri işletmedir.
-              Bu kişilere yönelik aydınlatma metni, ilgili işletmenin sipariş sayfasında işletme bilgileriyle birlikte yayımlanır.
+              Bu kişilere yönelik aydınlatma metni, ilgili işletmenin sipariş sayfasında işletme bilgileriyle birlikte yayımlanır. İşletmenin
+              menü bağlantısını paylaştığı ve müşterileriyle yazıştığı WhatsApp hesabı işletmenin kendi kanalıdır: bu yazışmalar işletme ile
+              Meta (WhatsApp) arasındadır ve Meta, bu kullanımda {SITE_NAME}’in alt işleyeni değildir. Vitrin ziyaretlerinin internet trafik
+              kaydı ise yukarıda yazıldığı gibi {SITE_NAME}’in sorumluluğundadır.
             </p>
           ),
         },

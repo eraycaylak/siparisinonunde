@@ -5,7 +5,8 @@ import { getStorefront } from '@/components/storefront/data';
 import { StoreLegalDocumentView } from '@/components/storefront/legal/store-legal-document';
 import { STORE_LEGAL_TITLES, buildStoreLegalDocument, isStoreLegalDoc } from '@/components/storefront/legal/store-legal';
 
-// S-10 Yasal metinler (03 §4.8; 08 §2.4-B, §4.4): /s/{slug}/yasal/{aydinlatma | on-bilgilendirme | mesafeli-satis}.
+// S-10 Yasal metinler (03 §4.8; 08 §2.4-B, §4.4): /s/{slug}/yasal/{aydinlatma | on-bilgilendirme | mesafeli-satis | islem-rehberi}.
+// İşlem rehberi (00 §9 "İşletme künyesi" madde 4) bilgilendirmedir; kabul kaydına girmez.
 // Son müşteri için veri sorumlusu ve satıcı işletmedir; metinler işletme künyesiyle (GET /store/:slug `legal`) dolar.
 // Arama motorlarına kapalı; marka paleti ve altbilgi storefront düzeninden gelir.
 

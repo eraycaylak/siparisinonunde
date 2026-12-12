@@ -406,7 +406,7 @@ describe('kayıt: dükkan kodu ve ortak numara satırı', () => {
         method: 'POST',
         url: '/api/v1/auth/signup',
         headers: { 'x-forwarded-for': `10.77.0.${seq++ % 250}` },
-        body: { businessName: 'Sorgun Kebap', ownerName: 'Ali Usta', phone, email, password: 'sorgun1234', acceptTerms: true },
+        body: { businessName: 'Sorgun Kebap', ownerName: 'Ali Usta', phone, email, password: 'sorgun1234', acceptTerms: true, acceptDpa: true },
       });
     const r1 = await signup('ali1@sorgun.test', '0532 111 22 01');
     const r2 = await signup('ali2@sorgun.test', '0532 111 22 02');
@@ -426,7 +426,7 @@ describe('kayıt: dükkan kodu ve ortak numara satırı', () => {
       method: 'POST',
       url: '/api/v1/auth/signup',
       headers: { 'x-forwarded-for': `10.78.0.${seq++ % 250}` },
-      body: { businessName: '1453 Kebap', ownerName: 'Fatih Usta', phone: '0532 111 22 03', email: 'fatih@1453.test', password: 'kebap1453', acceptTerms: true },
+      body: { businessName: '1453 Kebap', ownerName: 'Fatih Usta', phone: '0532 111 22 03', email: 'fatih@1453.test', password: 'kebap1453', acceptTerms: true, acceptDpa: true },
     });
     expect(r.statusCode, r.body).toBe(201);
     const [t] = await ctx.db.select().from(tenants).where(eq(tenants.id, r.json().tenant.id));

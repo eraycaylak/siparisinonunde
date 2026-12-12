@@ -46,11 +46,18 @@ export default function PrivacyPage() {
         {
           title: 'Son müşteri verileri',
           body: (
-            <p>
-              İşletmelerin müşterilerine ait sipariş, adres ve iletişim verileri bakımından veri sorumlusu ilgili işletmedir. {SITE_NAME} bu
-              verileri yalnız hizmeti sağlamak için ve işletmenin talimatıyla işler; başka işletmelerle paylaşmaz, bu kişilere kendi adına
-              pazarlama yapmaz.
-            </p>
+            <>
+              <p>
+                İşletmelerin müşterilerine ait sipariş, adres ve iletişim verileri bakımından veri sorumlusu ilgili işletmedir. {SITE_NAME} bu
+                verileri yalnız hizmeti sağlamak için ve işletmenin talimatıyla işler; başka işletmelerle paylaşmaz, bu kişilere kendi adına
+                pazarlama yapmaz.
+              </p>
+              <p>
+                İşletmenin menü bağlantısını paylaştığı ve müşterileriyle yazıştığı WhatsApp hesabı işletmenin kendi kanalıdır: bu
+                yazışmalar işletme ile Meta (WhatsApp) arasındadır ve Meta, bu kullanımda {SITE_NAME}’in alt işleyeni değildir.{' '}
+                {SITE_NAME} bu yazışmaları, kişi listesini ya da sohbet dökümlerini almaz.
+              </p>
+            </>
           ),
         },
         {
@@ -65,11 +72,28 @@ export default function PrivacyPage() {
               </p>
               <p>
                 Yurt dışına aktarım, 6698 sayılı KVKK’nın 9. maddesi uyarınca Kişisel Verileri Koruma Kurulu’nun ilan ettiği standart sözleşmeye
-                dayanılarak yapılır; standart sözleşme imzalandıktan sonra 5 iş günü içinde Kurum’a bildirilir. WhatsApp mesajlarının iletimi
-                için Meta Platforms ve WhatsApp iş çözümü sağlayıcıları Twilio Inc. (ABD) ile 360dialog GmbH (Almanya) (yurt dışı), SMS gönderimi için yurt içi SMS sağlayıcısı kullanılır. Güncel alt
-                işleyen listesi yayımlanacaktır.
+                dayanır; Kurum’a bildirimi {SITE_NAME} imzadan itibaren 5 iş günü içinde yapar. Standart sözleşmenin imzası ve bildirim
+                hazırlanıyor, henüz tamamlanmadı; tamamlandığında tarihleri{' '}
+                <Link href="/yasal/alt-isleyenler" className="font-semibold underline underline-offset-4">
+                  alt işleyen listesinde
+                </Link>{' '}
+                yayımlanır. Platformun bildirim ve destek WhatsApp numarası için Meta Platforms ve WhatsApp iş çözümü sağlayıcıları Twilio
+                Inc. (ABD) ile 360dialog GmbH (Almanya) (yurt dışı), SMS gönderimi için yurt içi SMS sağlayıcısı kullanılır.
               </p>
             </>
+          ),
+        },
+        {
+          title: 'İnternet trafik kaydı (5651)',
+          body: (
+            <p>
+              {SITE_NAME} işletmelerin menü ve görsellerini barındırdığı için 5651 sayılı Kanun kapsamında yer sağlayıcı sayılabilir ve bu
+              sıfatla bu sitenin ve işletme vitrinlerinin erişim kayıtlarını (IP adresi, bağlantı zamanı, istenen adres, tarayıcı bilgisi)
+              tutar. Bu kayıtlar bakımından veri sorumlusu {SITE_NAME}’dir. Amaç, kanundan doğan trafik bilgisi saklama yükümlülüğünün yerine
+              getirilmesi ve yetkili mercilerin taleplerinin karşılanmasıdır (KVKK m.5/2-ç). Kayıtlar 2 yıl saklanır, sonra silinir;
+              Cloudflare R2’de (yurt dışı) tutulur ve yukarıdaki yurt dışına aktarım kuralları uygulanır. Bu kayıt düzeni kurulma
+              aşamasındadır.
+            </p>
           ),
         },
         {

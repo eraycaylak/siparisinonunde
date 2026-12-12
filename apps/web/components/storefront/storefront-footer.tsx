@@ -2,12 +2,13 @@ import { MessageCircle, Phone } from 'lucide-react';
 import type { StorefrontView } from '@siparis/core/menu/contracts';
 import { formatPhone } from '@/lib/format';
 import { storefrontWaHref } from '@/lib/wa-links';
-import { availableImprintRows } from './legal/store-legal';
-import { ImprintDetails, StoreLegalLinks } from './legal/store-legal-links';
+import { availableImprintRows, complaintContact, imprintEtbisUrl } from './legal/store-legal';
+import { ImprintSection, StoreLegalLinks } from './legal/store-legal-links';
 
 /**
  * Storefront altbilgisi (03 §4.0): her sayfada aynı yerde "WhatsApp'tan yaz" / "İşletmeyi ara" (tutarlı yardım, WCAG 3.2.6),
- * işletme künyesi (6563 m.3 / 03 §4.9) ve işletmenin yasal metinleri (S-10: aydınlatma, ön bilgilendirme, mesafeli satış).
+ * işletme künyesi "İletişim" başlığıyla açık (6563 m.3 / 03 §4.9; 00 §9 "İşletme künyesi") ve işletmenin yasal metinleri
+ * (S-10: aydınlatma, ön bilgilendirme, mesafeli satış, işlem rehberi).
  * İşletmeci beyanı (00 §7, §12a madde 11) StorefrontShell'de ayrıca durur.
  */
 export function StorefrontFooter({ store }: { store: StorefrontView }) {
@@ -39,7 +40,11 @@ export function StorefrontFooter({ store }: { store: StorefrontView }) {
           </a>
         ) : null}
       </div>
-      <ImprintDetails rows={rows} />
+      <ImprintSection
+        rows={rows}
+        etbisUrl={imprintEtbisUrl(store.legal)}
+        complaint={complaintContact({ name: store.tenant.name, legal: store.legal, phone })}
+      />
       <StoreLegalLinks slug={store.tenant.slug} />
     </div>
   );

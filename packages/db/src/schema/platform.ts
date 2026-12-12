@@ -4,6 +4,7 @@ import {
   FEATURE_FLAG_KINDS,
   LEAD_STATUSES,
   LEGAL_DOCUMENTS,
+  LEGAL_ENTITY_KINDS,
   LIFECYCLE_STAGES,
   PAYMENT_METHODS,
   PLAN_CODES,
@@ -16,6 +17,7 @@ import {
   type FeatureFlagKind,
   type LeadStatus,
   type LegalDocument,
+  type LegalEntityKind,
   type LifecycleStage,
   type MealCardBrand,
   type PaymentMethod,
@@ -103,6 +105,23 @@ export const tenants = pgTable(
     email: text('email'),
     /** Künye adresi */
     address: text('address'),
+    /**
+     * Künye (0907; 00 §9 "İşletme künyesi", 08 §4.7): tür `merchant` (tacir: unvan + MERSİS) | `tradesman` (esnaf:
+     * ad-soyad + VKN/TCKN). Zorunlu alanların tamlığı Kapı 1 ölçütüdür (`tenantImprintMissing`, packages/core).
+     */
+    legalEntityKind: text('legal_entity_kind').$type<LegalEntityKind>(),
+    /** MERSİS no (16 hane; tacirde zorunlu) */
+    mersisNo: text('mersis_no'),
+    /** KEP adresi (küçük harf, `…@….kep.tr`) */
+    kepAddress: text('kep_address'),
+    /** Kayıtlı olunan meslek odası */
+    professionalChamber: text('professional_chamber'),
+    /** Meslek/davranış kuralları bağlantısı (isteğe bağlı, https) */
+    codeOfConductUrl: text('code_of_conduct_url'),
+    /** ETBİS doğrulama kimliği (isteğe bağlı). ETBİS'in HTML parçası SAKLANMAZ; bağlantıyı vitrin üretir (08 §4.3). */
+    etbisVerificationId: text('etbis_verification_id'),
+    /** Gıda işletmesi kayıt/onay no (isteğe bağlı) */
+    foodRegistrationNo: text('food_registration_no'),
     lifecycleStage: text('lifecycle_stage').$type<LifecycleStage>().notNull().default('trial'),
     suspensionReason: text('suspension_reason').$type<SuspensionReason>(),
     orderingEnabled: boolean('ordering_enabled').notNull().default(true),
@@ -143,6 +162,12 @@ export const tenants = pgTable(
     enumCheck('tenants_plan_code_ck', t.planCode, PLAN_CODES),
     check('tenants_slug_format_ck', sql`${t.slug} ~ '^[a-z0-9](-?[a-z0-9]){2,39}$'`),
     check('tenants_brand_color_ck', sql`${t.brandColor} is null or ${t.brandColor} ~ '^#[0-9A-Fa-f]{6}$'`),
+    // 0907: künye biçimleri (Zod kurallarının ikinci savunma hattı)
+    enumCheck('tenants_legal_entity_kind_ck', t.legalEntityKind, LEGAL_ENTITY_KINDS),
+    check('tenants_mersis_no_ck', sql`${t.mersisNo} is null or ${t.mersisNo} ~ '^[0-9]{16}$'`),
+    check('tenants_kep_address_ck', sql`${t.kepAddress} is null or ${t.kepAddress} ~ '^[a-z0-9._%+-]+@([a-z0-9-]+[.])*kep[.]tr$'`),
+    check('tenants_code_of_conduct_url_ck', sql`${t.codeOfConductUrl} is null or ${t.codeOfConductUrl} ~ '^https://[^[:space:]<>"]+$'`),
+    check('tenants_etbis_verification_id_ck', sql`${t.etbisVerificationId} is null or ${t.etbisVerificationId} ~ '^[A-Za-z0-9]{6,40}$'`),
   ],
 );
 
@@ -410,12 +435,19 @@ export const legalAcceptances = pgTable(
     orderId: uuid('order_id'),
     document: text('document').$type<LegalDocument>().notNull(),
     version: text('version').notNull(),
+    /**
+     * Kabul edilen metnin içerik özeti (sha256; 08 §7.5, `scripts/check-legal.ts --ozet`). Sürüm + özet, kabulün hangi
+     * metne yapıldığının kanıtıdır. 0906 öncesi satırlarda boştur (özet o zaman `orders.source_meta.legal`'a yazılırdı).
+     */
+    textDigest: text('text_digest'),
     acceptedAt: tstz('accepted_at').notNull().defaultNow(),
     ip: text('ip'),
     userAgent: text('user_agent'),
   },
   (t) => [
     index('legal_acceptances_tenant_idx').on(t.tenantId),
+    // İşletmenin belge durumu (DPA bandı, admin detayı): tenant + belge + en yeni kabul
+    index('legal_acceptances_tenant_document_idx').on(t.tenantId, t.document, t.acceptedAt),
     index('legal_acceptances_order_idx').on(t.orderId),
     enumCheck('legal_acceptances_document_ck', t.document, LEGAL_DOCUMENTS),
     check('legal_acceptances_subject_ck', sql`${t.userId} is not null or ${t.orderId} is not null or ${t.tenantId} is not null`),

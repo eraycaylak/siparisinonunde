@@ -3,6 +3,7 @@
 
 import {
   LEGAL_DOCUMENT_VERSION,
+  TENANT_CONTRACT_DOCUMENTS,
   courierExchangeRequestSchema,
   isValidSlug,
   loginRequestSchema,
@@ -25,7 +26,6 @@ import {
 import {
   branches,
   courierLoginLinks,
-  legalAcceptances,
   memberships,
   openingHours,
   sessions,
@@ -71,6 +71,7 @@ import {
   verifyTotpLogin,
   type UserRow,
 } from '../services/auth/totp';
+import { recordTenantAcceptances } from '../services/legal/acceptances';
 import { ensureSharedWaAccount, generateWaCode } from '../services/messaging/shared';
 import { courierLinkAllowed } from '../services/staff/index';
 
@@ -184,23 +185,19 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
             .returning();
           await tx.insert(memberships).values({ tenantId: tenant!.id, userId: user!.id, role: 'owner' });
           await tx.insert(subscriptions).values({ tenantId: tenant!.id, planCode: 'pro', status: 'trialing', trialEndsAt });
-          await tx.insert(legalAcceptances).values(
-            (['abonelik', 'kvkk_aydinlatma'] as const).map((document) => ({
-              userId: user!.id,
-              tenantId: tenant!.id,
-              document,
-              version: LEGAL_DOCUMENT_VERSION,
-              ip,
-              userAgent: userAgent?.slice(0, 300) ?? null,
-            })),
-          );
+          // Kullanım koşulları/abonelik ve DPA AYRI onay kutularıyla kabul edilir (şema ikisini de `true` ister);
+          // aydınlatma metni onay değil "okundu" kaydıdır (00 §9). Her satır sürüm + içerik özetiyle yazılır.
+          await recordTenantAcceptances(tx, { tenantId: tenant!.id, userId: user!.id, ip, userAgent }, [
+            ...TENANT_CONTRACT_DOCUMENTS,
+            'kvkk_aydinlatma',
+          ]);
           await audit(tx, {
             tenantId: tenant!.id,
             actorUserId: user!.id,
             action: 'tenant.signup',
             entityType: 'tenant',
             entityId: tenant!.id,
-            data: { slug, city: body.city ?? 'Yozgat', waCode },
+            data: { slug, city: body.city ?? 'Yozgat', waCode, legalVersion: LEGAL_DOCUMENT_VERSION, documents: [...TENANT_CONTRACT_DOCUMENTS] },
             ip,
           });
           return { tenant: tenant!, branch: branch!, user: user! };

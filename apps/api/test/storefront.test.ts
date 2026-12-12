@@ -58,6 +58,14 @@ describe('GET /store/:slug — menü', () => {
       address: 'Lise Cd. 1',
       phone: '+903542120000',
       email: 'a@b.local',
+      // Künye (0907): girilmemiş alanlar null; ETBİS'ten yalnız kimlik (HTML yok)
+      legalEntityKind: null,
+      mersisNo: null,
+      kepAddress: null,
+      professionalChamber: null,
+      codeOfConductUrl: null,
+      etbisVerificationId: null,
+      foodRegistrationNo: null,
     });
   });
 

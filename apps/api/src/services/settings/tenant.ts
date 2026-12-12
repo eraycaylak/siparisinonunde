@@ -2,6 +2,7 @@
 
 import { isValidSlug, normalizePhone, RESERVED_SLUGS, SLUG_PATTERN, type TenantRole } from '@siparis/core';
 import type { TenantPatch, TenantSettings } from '@siparis/core/settings/contracts';
+import { tenantImprintMissing } from '@siparis/core/settings/imprint';
 import { tenants, type Database } from '@siparis/db';
 import { and, eq, ne } from 'drizzle-orm';
 import { conflict, forbidden, notFound } from '../../lib/errors';
@@ -9,15 +10,31 @@ import { isoOrNull, isUniqueViolation, validationError } from './common';
 
 export type TenantRow = typeof tenants.$inferSelect;
 
-/** Künye (6563 m.3; 08 §4.7) eksik alanları: storefront yayını için gerekli. */
-export function imprintMissing(t: Pick<TenantRow, 'name' | 'legalName' | 'taxNo' | 'phone' | 'address'>, branchAddress?: string | null): string[] {
-  const missing: string[] = [];
-  if (!t.legalName) missing.push('Unvan ya da ad-soyad');
-  if (!t.taxNo) missing.push('VKN/TCKN');
-  if (!t.phone) missing.push('Telefon');
-  if (!t.address && !branchAddress) missing.push('Adres');
-  return missing;
+/**
+ * Künye (6563 m.3; 08 §4.7; 00 §9 "İşletme künyesi") eksik ZORUNLU alanları: vitrinin yayına açılması (Kapı 1) için
+ * gerekli. Kural tek yerde, `@siparis/core/settings/imprint` → `tenantImprintMissing` (panel ve vitrin aynısını kullanır).
+ */
+export function imprintMissing(t: TenantImprintRow, branchAddress?: string | null): string[] {
+  return tenantImprintMissing(
+    {
+      legalEntityKind: t.legalEntityKind ?? null,
+      legalName: t.legalName ?? null,
+      taxNo: t.taxNo ?? null,
+      phone: t.phone ?? null,
+      email: t.email ?? null,
+      address: t.address ?? null,
+      mersisNo: t.mersisNo ?? null,
+      kepAddress: t.kepAddress ?? null,
+      professionalChamber: t.professionalChamber ?? null,
+    },
+    branchAddress,
+  );
 }
+
+export type TenantImprintRow = Pick<
+  TenantRow,
+  'legalEntityKind' | 'legalName' | 'taxNo' | 'phone' | 'email' | 'address' | 'mersisNo' | 'kepAddress' | 'professionalChamber'
+>;
 
 export function toTenantSettings(t: TenantRow, branchAddress?: string | null): TenantSettings {
   return {
@@ -30,6 +47,13 @@ export function toTenantSettings(t: TenantRow, branchAddress?: string | null): T
     phone: t.phone ?? null,
     email: t.email ?? null,
     address: t.address ?? null,
+    legalEntityKind: t.legalEntityKind ?? null,
+    mersisNo: t.mersisNo ?? null,
+    kepAddress: t.kepAddress ?? null,
+    professionalChamber: t.professionalChamber ?? null,
+    codeOfConductUrl: t.codeOfConductUrl ?? null,
+    etbisVerificationId: t.etbisVerificationId ?? null,
+    foodRegistrationNo: t.foodRegistrationNo ?? null,
     brandColor: t.brandColor ?? null,
     logoUrl: t.logoUrl ?? null,
     coverUrl: t.coverUrl ?? null,
@@ -82,6 +106,14 @@ export async function patchTenant(tx: Database, tenantId: string, role: TenantRo
   if (body.taxNo !== undefined) patch.taxNo = body.taxNo;
   if (body.taxOffice !== undefined) patch.taxOffice = body.taxOffice;
   if (body.address !== undefined) patch.address = body.address;
+  // Künye (0907): biçimler Zod'da doğrulandı (MERSİS 16 hane, KEP …kep.tr, ETBİS yalnız kimlik)
+  if (body.legalEntityKind !== undefined) patch.legalEntityKind = body.legalEntityKind;
+  if (body.mersisNo !== undefined) patch.mersisNo = body.mersisNo;
+  if (body.kepAddress !== undefined) patch.kepAddress = body.kepAddress;
+  if (body.professionalChamber !== undefined) patch.professionalChamber = body.professionalChamber;
+  if (body.codeOfConductUrl !== undefined) patch.codeOfConductUrl = body.codeOfConductUrl;
+  if (body.etbisVerificationId !== undefined) patch.etbisVerificationId = body.etbisVerificationId;
+  if (body.foodRegistrationNo !== undefined) patch.foodRegistrationNo = body.foodRegistrationNo;
   if (body.brandColor !== undefined) patch.brandColor = body.brandColor ? body.brandColor.toUpperCase() : null;
   if (body.logoUrl !== undefined) patch.logoUrl = body.logoUrl;
   if (body.coverUrl !== undefined) patch.coverUrl = body.coverUrl;

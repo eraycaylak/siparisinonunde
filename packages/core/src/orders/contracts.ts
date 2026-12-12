@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { idSchema, kurusSchema, nonNegativeKurusSchema } from '../contracts/common';
 import { cancelOrderRequestSchema, orderDetailSchema, orderSummarySchema, rejectOrderRequestSchema, assignCourierRequestSchema } from '../contracts/orders';
-import { cartItemSchema, trackResponseSchema } from '../contracts/store';
+import { cartItemSchema, storeLegalSchema, trackResponseSchema } from '../contracts/store';
 import { TENANT_CANCEL_REASONS, courierCollectedPaymentMethodSchema, deliveryZoneKindSchema, mealCardBrandSchema, paymentMethodSchema } from '../enums';
 import { DELIVERY_FAILURE_NOTE_MAX, deliveryFailureReasonSchema } from './delivery';
 
@@ -523,15 +523,7 @@ export const trackResponseExtSchema = trackResponseSchema.extend({
      * Satıcı künyesi (6563 s. K. m.3; 03 §4.4 S-10): takip sayfasındaki ön bilgilendirme ve mesafeli satış
      * belgeleri sipariş verisiyle birlikte bununla doldurulur.
      */
-    legal: z
-      .object({
-        legalName: z.string().nullable(),
-        taxNo: z.string().nullable(),
-        taxOffice: z.string().nullable(),
-        address: z.string().nullable(),
-        email: z.string().nullable(),
-      })
-      .optional(),
+    legal: storeLegalSchema.omit({ phone: true }).optional(),
   }),
 });
 export type TrackResponseExt = z.infer<typeof trackResponseExtSchema>;

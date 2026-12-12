@@ -19,7 +19,6 @@ import {
 import { buttonVariants } from '@/components/ui/button';
 import { CtaBand } from '@/components/marketing/cta-band';
 import { Section } from '@/components/marketing/section';
-import { SITE_NAME } from '@/lib/site';
 
 export const metadata: Metadata = pageMetadata({
   title: 'Nasıl çalışır',
@@ -30,7 +29,7 @@ export const metadata: Metadata = pageMetadata({
 const STEPS = [
   {
     title: 'Müşterin QR’ını okutur',
-    text: `Paketteki QR’ını okutur ya da bağlantına dokunur; WhatsApp’ta ortak ${SITE_NAME} numarasında senin dükkanının adıyla karşılanır. Menü linki saniyeler içinde gelir.`,
+    text: 'Paketteki QR’ını okutur ya da WhatsApp Business’ından paylaştığın bağlantına dokunur; senin dükkanının sipariş sayfası açılır.',
     Icon: MessageCircle,
   },
   {
@@ -47,10 +46,14 @@ const STEPS = [
 
 const SETUP = [
   { title: 'Hesabını aç', text: 'İşletme adın, telefonun ve e-postanla birkaç dakikada.', Icon: Store },
-  { title: 'Menünü ekle ya da biz ekleyelim', text: 'Kategoriler, ürünler, porsiyon ve ekstralar. İstersen menünü biz gireriz.', Icon: UtensilsCrossed },
+  {
+    title: 'Menünü ekle ya da taslağını biz hazırlayalım',
+    text: 'Kategoriler, ürünler, porsiyon ve ekstralar. İstersen menünün taslağını biz hazırlarız; sen panelde kontrol edip onaylarsın.',
+    Icon: UtensilsCrossed,
+  },
   {
     title: 'QR’ını al',
-    text: 'Dükkan kodun, müşteri bağlantın ve QR’ın hazır; ortak WhatsApp numarası için bağlantı kurman gerekmez. İstersen kendi numaranı da bağlarız.',
+    text: 'Sipariş sayfan, müşteri bağlantın ve QR’ın hazır; numara bağlaman gerekmez. Bağlantını WhatsApp Business karşılama mesajına koyarsın. Üst pakette kendi numaranı resmi API’ye de bağlarız.',
     Icon: QrCode,
   },
   { title: 'Deneme siparişi ver', text: 'Kendi telefonundan sipariş ver, panelde sesi duy, onayla. Hazırsın.', Icon: PackageCheck },

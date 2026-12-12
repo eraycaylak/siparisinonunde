@@ -10,6 +10,7 @@ import {
   JOB_STATUSES,
   LEAD_SOURCES,
   LEAD_STATUSES,
+  LEGAL_ENTITY_KINDS,
   LIFECYCLE_STAGES,
   ORDER_CHANNELS,
   ORDER_STATUSES,
@@ -25,6 +26,7 @@ import {
   WA_MODES,
   WA_PROVIDERS,
 } from '../enums';
+import { dpaStatusSchema } from '../contracts/legal';
 import { SUPPORT_NOTE_TAGS } from './support-tags';
 
 const id = z.uuid();
@@ -159,6 +161,11 @@ export const adminTenantListItemSchema = z.object({
   onboardingStuck: z.boolean(),
   /** Son hareket: son (test olmayan) sipariş ya da son üye girişi; hiç yoksa null. */
   lastActivityAt: isoOrNull,
+  /**
+   * Künyede eksik zorunlu alan var mı (00 §9 "İşletme künyesi"; `tenantImprintMissing`). Vitrini zaten açık
+   * işletmede sipariş kesilmez; admin listesinde işaret, panelde kırmızı uyarı gösterilir.
+   */
+  imprintIncomplete: z.boolean(),
 });
 export type AdminTenantListItem = z.infer<typeof adminTenantListItemSchema>;
 
@@ -461,6 +468,16 @@ export const adminTenantDetailSchema = z.object({
     phone: z.string().nullable(),
     email: z.string().nullable(),
     address: z.string().nullable(),
+    /** Künye (00 §9 "İşletme künyesi"; 08 §4.7): tür, MERSİS, KEP, meslek odası ve isteğe bağlı alanlar. */
+    legalEntityKind: z.enum(LEGAL_ENTITY_KINDS).nullable(),
+    mersisNo: z.string().nullable(),
+    kepAddress: z.string().nullable(),
+    professionalChamber: z.string().nullable(),
+    codeOfConductUrl: z.string().nullable(),
+    etbisVerificationId: z.string().nullable(),
+    foodRegistrationNo: z.string().nullable(),
+    /** Eksik zorunlu künye alanları (boşsa tam). */
+    imprintMissing: z.array(z.string()),
     lifecycleStage: z.enum(LIFECYCLE_STAGES),
     suspensionReason: z.enum(SUSPENSION_REASONS).nullable(),
     orderingEnabled: z.boolean(),
@@ -525,6 +542,8 @@ export const adminTenantDetailSchema = z.object({
   notes: z.array(adminNoteSchema),
   activeImpersonations: z.array(z.object({ sessionId: id, impersonatorName: z.string().nullable(), expiresAt: iso })),
   allowedLifecycleTransitions: z.array(z.enum(LIFECYCLE_STAGES)),
+  /** Veri işleme sözleşmesi (DPA) kabul durumu (00 §9 "DPA kabul kaydı"). IP ve tarayıcı bilgisi gösterilmez. */
+  dpa: dpaStatusSchema,
 });
 export type AdminTenantDetail = z.infer<typeof adminTenantDetailSchema>;
 

@@ -26,6 +26,11 @@ export type UyariOlayi =
   /** Son başarılı veritabanı yedeği eşikten eski: yedek zinciri kopmuş olabilir (aşağıdaki "Yedek gözcüsü") */
   | 'yedek_eskidi'
   /**
+   * 5651 erişim kaydının günlük saklama temizliği (2 yıldan eski günler) başarısız oldu: süresi dolan kayıt silinmedi
+   * (src/erisim-kaydi.ts). Ertesi gün kendiliğinden yeniden denenir; tekrar ediyorsa elle bakılır. Gövdede IP yok.
+   */
+  | 'erisim_kaydi_temizlenemedi'
+  /**
    * Bilgi: çalışan container eski sürümdeydi; Worker onu SIGTERM ile durdurup yeni sürümle (ortam VE imaj) başlattı
    * (src/surum-yenileme.ts). Her dağıtımda bir kez gelir. `kapanisYedegi`: goruldu | belirsiz | gorulmedi | bilinmiyor
    * — goruldu dışındakilerde elle bakın (docs/17 §2.5 madde 4).

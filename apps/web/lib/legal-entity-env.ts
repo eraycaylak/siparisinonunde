@@ -16,16 +16,16 @@ import type { LegalEntityField } from './site';
  * (o dosya yasal metin içerik özetine girdiği için eşleme orada dışa açılmadı; sapmayı `legal-entity.test.ts` yakalar).
  */
 export const LEGAL_ENTITY_ENV = {
-  title: 'LEGAL_ENTITY_NAME',
-  type: 'LEGAL_ENTITY_TYPE',
-  address: 'LEGAL_ENTITY_ADDRESS',
   email: 'LEGAL_SUPPORT_EMAIL',
   phone: 'LEGAL_ENTITY_PHONE',
-  taxOffice: 'LEGAL_ENTITY_TAX_OFFICE',
-  taxNo: 'LEGAL_ENTITY_TAX_NO',
-  mersis: 'LEGAL_ENTITY_MERSIS',
-  chamber: 'LEGAL_ENTITY_CHAMBER',
   kep: 'LEGAL_ENTITY_KEP',
+  title: 'LEGAL_ENTITY_NAME',
+  mersis: 'LEGAL_ENTITY_MERSIS',
+  taxNo: 'LEGAL_ENTITY_TAX_NO',
+  taxOffice: 'LEGAL_ENTITY_TAX_OFFICE',
+  address: 'LEGAL_ENTITY_ADDRESS',
+  type: 'LEGAL_ENTITY_TYPE',
+  chamber: 'LEGAL_ENTITY_CHAMBER',
 } as const satisfies Record<LegalEntityField, string>;
 
 /** Çağrı anındaki ortamdan ham künye (yalnız `LEGAL_*`). Boşluk kırpma ve eksik denetimi `resolveLegalEntity`'dedir. */

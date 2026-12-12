@@ -3,7 +3,13 @@
 //   POST /panel/menu/bulk-price/:batchId/revert                                  (24 sa içinde geri al)
 //   POST /panel/uploads (multipart, ≤ 5 MB, JPEG/PNG/WebP) → { url: '/api/v1/uploads/<ad>' }
 //        Sunucuda EXIF temizlenir + 320/640/1080 px WebP varyant üretilir (Faz 3.9; services/menu/uploads.ts)
-//   GET  /panel/menu/export.csv · POST /panel/menu/import.csv {csv, preview}      (04 §6.6)
+//   GET  /panel/menu/export.csv · POST /panel/menu/import.csv {csv, preview, approve?, draftDigest?} (04 §6.6)
+//
+// İçe aktarım yalnız TASLAK üretir (00 §9 "Kırmızı çizgi korumaları" madde 1; 08 §4.2): `preview: true` veritabanına
+// dokunmaz, satır satır planı ve planın SHA-256 özetini (`draftDigest`) döner. Yayın (`preview: false`) işletme
+// yetkilisinin (owner/manager, kişisel oturum — menuEditGuard) açık onayını (`approve: true`) ve aynı özeti ister;
+// sunucu planı yeniden hesaplar, menü taslaktan sonra değiştiyse 409 `import_draft_changed`. Onay, onaylayanla
+// ve ürün başına eski/yeni fiyatla `menu.csv_import` denetim kaydına yazılır.
 
 import multipart from '@fastify/multipart';
 import {
@@ -13,12 +19,13 @@ import {
   bulkPriceRevertResponseSchema,
   menuImportRequestSchema,
   menuImportResponseSchema,
-  suggestRestricted,
+  resolveRestriction,
   uploadResponseSchema,
   type MenuImportRow,
 } from '@siparis/core/menu/contracts';
-import { categories, priceChangeBatches, products, tenants } from '@siparis/db';
+import { auditLog, categories, priceChangeBatches, products, tenants, type Database } from '@siparis/db';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { alert } from '../../lib/alert';
@@ -33,9 +40,116 @@ import { MENU_EDIT_ROLES, menuEditGuard } from './menu-guards';
 const REVERT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_IMPORT_ROWS = 2000;
 
+/**
+ * Taslak planın özeti: satır eylemleri, fiyatlar, açıklamalar, eşleşen ürün ve onun şu anki fiyatı, bayrak önerisi,
+ * yeni kategoriler. Aynı dosya + aynı menü → aynı özet; arada menü değişirse özet değişir.
+ */
+export function menuImportDraftDigest(tenantId: string, rows: readonly MenuImportRow[], newCategories: readonly string[]): string {
+  const canonical = JSON.stringify({
+    v: 1,
+    tenantId,
+    rows: rows.map((r) => [
+      r.line,
+      r.action,
+      r.category,
+      r.name,
+      r.description ?? null,
+      r.priceKurus ?? null,
+      r.productId ?? null,
+      r.previousPriceKurus ?? null,
+      r.restrictedSuggested === true,
+    ]),
+    newCategories,
+  });
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
 function isFileTooLarge(err: unknown): boolean {
   const code = (err as { code?: string } | null)?.code;
   return code === 'FST_REQ_FILE_TOO_LARGE' || code === 'FST_PARTS_LIMIT' || code === 'FST_FILES_LIMIT';
+}
+
+function importDraftChanged(): AppError {
+  return conflict('import_draft_changed', 'Menünüz taslak hazırlandıktan sonra değişti. Dosyayı yeniden yükleyip güncel taslağı kontrol edin.');
+}
+
+/**
+ * İçe aktarma planı (taslak): satır satır yeni/güncellenecek ürün, "satılamaz" önerisi ve planın içerik özeti.
+ * `lock` true iken (yayın transaction'ı) işletmenin kategori ve ürün satırları `FOR UPDATE` ile kilitlenir.
+ */
+async function buildImportPlan(db: Database, t: string, parsed: ReturnType<typeof parseMenuCsv>, lock: boolean) {
+  const catQ = db.select().from(categories).where(and(eq(categories.tenantId, t), isNull(categories.deletedAt)));
+  const prodQ = db.select().from(products).where(and(eq(products.tenantId, t), isNull(products.deletedAt)));
+  const [catRows, prodRows] = lock ? [await catQ.for('update'), await prodQ.for('update')] : await Promise.all([catQ, prodQ]);
+  const catByKey = new Map(catRows.map((c) => [nameKey(c.name), c]));
+  const prodByKey = new Map(prodRows.map((p) => [`${p.categoryId}|${nameKey(p.name)}`, p]));
+
+  // İşletme yetkilisinin sebep yazarak bayraksız bıraktığı ürünler (son kayıt `to: false`): CSV bunları yeniden
+  // bayraklamaz (00 §9 "Kırmızı çizgi korumaları" madde 4). Yalnız bu işletmenin denetim kayıtları okunur.
+  const ownerCleared = new Set<string>();
+  const unflaggedIds = prodRows.filter((p) => !p.waRestricted).map((p) => p.id);
+  if (unflaggedIds.length) {
+    const decisions = await db
+      .select({ entityId: auditLog.entityId, data: auditLog.data })
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.tenantId, t),
+          eq(auditLog.action, 'menu.product_restriction_change'),
+          inArray(auditLog.entityId, unflaggedIds),
+        ),
+      )
+      .orderBy(asc(auditLog.createdAt), asc(auditLog.id));
+    for (const d of decisions) {
+      if (!d.entityId) continue;
+      if (d.data?.to === false) ownerCleared.add(d.entityId);
+      else ownerCleared.delete(d.entityId);
+    }
+  }
+
+  const seen = new Map<string, number>();
+  const newCategories = new Map<string, string>();
+  const rows: MenuImportRow[] = parsed.map((r) => {
+    const base = { line: r.line, category: r.category, name: r.name, description: r.description, priceKurus: r.priceKurus };
+    if (r.error) return { ...base, action: 'error' as const, error: r.error };
+    const key = `${nameKey(r.category)}|${nameKey(r.name)}`;
+    const prevLine = seen.get(key);
+    if (prevLine !== undefined) return { ...base, action: 'error' as const, error: `Bu ürün dosyada daha önce geçti (satır ${prevLine}).` };
+    seen.set(key, r.line);
+    const cat = catByKey.get(nameKey(r.category));
+    if (!cat && !newCategories.has(nameKey(r.category))) newCategories.set(nameKey(r.category), r.category);
+    const existing = cat ? prodByKey.get(`${cat.id}|${nameKey(r.name)}`) : undefined;
+    // "Satılamaz" bayrağı: içe aktarım bayrağı yalnız KOYAR, hiçbir zaman kaldırmaz (00 §9 madde 4). Kategori adı da sayılır.
+    const descChanged = !existing || (existing.description ?? null) !== r.description;
+    const restriction = resolveRestriction({
+      requested: undefined,
+      previous: existing?.waRestricted,
+      name: r.name,
+      description: r.description,
+      categoryName: r.category,
+      textChanged: descChanged && !(existing && ownerCleared.has(existing.id)),
+      reason: null,
+    });
+    const flag = restriction.ok && restriction.autoFlagged ? { restrictedSuggested: true } : {};
+    if (!existing) return { ...base, action: 'create' as const, ...flag };
+    const changed = existing.priceKurus !== r.priceKurus || descChanged;
+    return {
+      ...base,
+      action: changed ? ('update' as const) : ('unchanged' as const),
+      productId: existing.id,
+      previousPriceKurus: existing.priceKurus,
+      ...(changed ? flag : {}),
+    };
+  });
+
+  const summary = {
+    create: rows.filter((r) => r.action === 'create').length,
+    update: rows.filter((r) => r.action === 'update').length,
+    unchanged: rows.filter((r) => r.action === 'unchanged').length,
+    error: rows.filter((r) => r.action === 'error').length,
+    newCategories: [...newCategories.values()],
+  };
+  return { rows, summary, draftDigest: menuImportDraftDigest(t, rows, summary.newCategories), catByKey, newCategories, prodRows };
 }
 
 const menuToolsRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -247,40 +361,25 @@ const menuToolsRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!parsed.length) throw badRequest('Dosyada ürün satırı bulunamadı. Biçim: kategori;ürün;açıklama;fiyat', undefined, 'csv_empty');
       if (parsed.length > MAX_IMPORT_ROWS) throw badRequest(`En çok ${MAX_IMPORT_ROWS} satır içe aktarılabilir.`, undefined, 'csv_too_large');
 
-      const [catRows, prodRows] = await Promise.all([
-        app.db.select().from(categories).where(and(eq(categories.tenantId, t), isNull(categories.deletedAt))),
-        app.db.select().from(products).where(and(eq(products.tenantId, t), isNull(products.deletedAt))),
-      ]);
-      const catByKey = new Map(catRows.map((c) => [nameKey(c.name), c]));
-      const prodByKey = new Map(prodRows.map((p) => [`${p.categoryId}|${nameKey(p.name)}`, p]));
+      const draft = await buildImportPlan(app.db, t, parsed, false);
+      if (request.body.preview) return { preview: true, draftDigest: draft.draftDigest, rows: draft.rows, summary: draft.summary };
 
-      const seen = new Map<string, number>();
-      const newCategories = new Map<string, string>();
-      const rows: MenuImportRow[] = parsed.map((r) => {
-        const base = { line: r.line, category: r.category, name: r.name, description: r.description, priceKurus: r.priceKurus };
-        if (r.error) return { ...base, action: 'error' as const, error: r.error };
-        const key = `${nameKey(r.category)}|${nameKey(r.name)}`;
-        const prevLine = seen.get(key);
-        if (prevLine !== undefined) return { ...base, action: 'error' as const, error: `Bu ürün dosyada daha önce geçti (satır ${prevLine}).` };
-        seen.set(key, r.line);
-        const cat = catByKey.get(nameKey(r.category));
-        if (!cat && !newCategories.has(nameKey(r.category))) newCategories.set(nameKey(r.category), r.category);
-        const existing = cat ? prodByKey.get(`${cat.id}|${nameKey(r.name)}`) : undefined;
-        if (!existing) return { ...base, action: 'create' as const, ...(suggestRestricted(r.name, r.description) ? { restrictedSuggested: true } : {}) };
-        const changed = existing.priceKurus !== r.priceKurus || (existing.description ?? null) !== r.description;
-        return { ...base, action: changed ? ('update' as const) : ('unchanged' as const), productId: existing.id };
-      });
-
-      const summary = {
-        create: rows.filter((r) => r.action === 'create').length,
-        update: rows.filter((r) => r.action === 'update').length,
-        unchanged: rows.filter((r) => r.action === 'unchanged').length,
-        error: rows.filter((r) => r.action === 'error').length,
-        newCategories: [...newCategories.values()],
-      };
-      if (request.body.preview) return { preview: true, rows, summary };
+      // Yayın: açık onay + gösterilen taslağın özeti
+      if (request.body.approve !== true || !request.body.draftDigest) {
+        throw badRequest(
+          'Taslağı yayınlamak için önce önizlemeyi gözden geçirip onay kutusunu işaretleyin ve "Onayla ve yayınla" düğmesine basın.',
+          undefined,
+          'import_approval_required',
+        );
+      }
+      if (request.body.draftDigest !== draft.draftDigest) throw importDraftChanged();
 
       const applied = await app.db.transaction(async (tx) => {
+        // Taslak özeti transaction İÇİNDE, menü satırları `FOR UPDATE` ile kilitlenerek yeniden hesaplanır: önizleme ile
+        // yazım arasında başka bir sekmeden yapılan fiyat değişikliği onaylanmamış biçimde ezilemez (409).
+        const plan = await buildImportPlan(tx, t, parsed, true);
+        if (request.body.draftDigest !== plan.draftDigest) throw importDraftChanged();
+        const { rows, summary, draftDigest, catByKey, newCategories, prodRows } = plan;
         const [maxCat] = await tx
           .select({ m: sql<number | null>`max(${categories.sort})` })
           .from(categories)
@@ -316,22 +415,40 @@ const menuToolsRoutes: FastifyPluginAsyncZod = async (app) => {
           } else if (row.action === 'update' && row.productId) {
             await tx
               .update(products)
-              .set({ priceKurus: row.priceKurus ?? 0, description: row.description, version: sql`${products.version} + 1` })
+              .set({
+                priceKurus: row.priceKurus ?? 0,
+                description: row.description,
+                ...(row.restrictedSuggested ? { waRestricted: true } : {}),
+                version: sql`${products.version} + 1`,
+              })
               .where(and(eq(products.id, row.productId), eq(products.tenantId, t)));
             out.push(row);
           } else {
             out.push(row);
           }
         }
+        // Onay kaydı: kim (auditActor), hangi taslak, hangi fiyatlar (00 §9 "Kırmızı çizgi korumaları" madde 1)
         await audit(tx, {
           ...auditActor(request),
           action: 'menu.csv_import',
           entityType: 'menu',
-          data: { ...summary },
+          data: {
+            ...summary,
+            source: 'csv',
+            approved: true,
+            approvedByRole: auth.role,
+            draftDigest,
+            prices: Object.fromEntries(
+              out
+                .filter((r) => (r.action === 'create' || r.action === 'update') && r.productId)
+                .map((r) => [r.productId!, [r.previousPriceKurus ?? null, r.priceKurus ?? 0]]),
+            ),
+            restrictedFlagged: out.filter((r) => r.restrictedSuggested && (r.action === 'create' || r.action === 'update')).length,
+          },
         });
-        return out;
+        return { rows: out, summary };
       });
-      return { preview: false, rows: applied, summary };
+      return { preview: false, draftDigest: draft.draftDigest, rows: applied.rows, summary: applied.summary };
     },
   );
 };

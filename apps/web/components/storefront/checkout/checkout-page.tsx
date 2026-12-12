@@ -634,6 +634,9 @@ export function CheckoutPage({ slug, store }: { slug: string; store: StorefrontV
             <a href={storeLegalHref(slug, 'aydinlatma')} target="_blank" rel="noopener" className="inline-flex min-h-hit items-center font-semibold underline underline-offset-4">
               Aydınlatma metni
             </a>
+            <a href={storeLegalHref(slug, 'islem-rehberi')} target="_blank" rel="noopener" className="inline-flex min-h-hit items-center font-semibold underline underline-offset-4">
+              İşlem rehberi
+            </a>
           </p>
         </div>
         {!flowA ? (

@@ -22,13 +22,18 @@ export interface ModeSettings {
   noindex: boolean;
   /** Geliştirici araçları yolları (/dev/*, /api/v1/dev/*) Worker'da doğrudan 404 mü (container'a gitmez) */
   blockDevTools: boolean;
+  /**
+   * 5651 erişim (trafik) kaydı tutulur mu (src/erisim-kaydi.ts; 08 §2.8 satır 10). Yalnız canlı ortamda: gizli staging
+   * demo verilidir ve yer sağlayıcı trafiği taşımaz, ziyaretçisinin IP'si de toplanmaz.
+   */
+  erisimKaydi: boolean;
 }
 
 export function modeSettings(mode: DeployMode): ModeSettings {
   if (mode === 'staging') {
-    return { deployEnv: 'dev', devTools: '1', adminTotpRequired: 'false', publicLeads: '1', noindex: true, blockDevTools: false };
+    return { deployEnv: 'dev', devTools: '1', adminTotpRequired: 'false', publicLeads: '1', noindex: true, blockDevTools: false, erisimKaydi: false };
   }
-  return { deployEnv: 'production', devTools: '0', adminTotpRequired: 'true', publicLeads: '1', noindex: false, blockDevTools: true };
+  return { deployEnv: 'production', devTools: '0', adminTotpRequired: 'true', publicLeads: '1', noindex: false, blockDevTools: true, erisimKaydi: true };
 }
 
 /** Container ortamının girdileri (Worker'ın vars ve secret'ları; DATA_EPOCH doğrulanmış). */
@@ -59,7 +64,8 @@ export interface ContainerInputs {
   // Adlar apps/web/lib/site.ts LEGAL_ENTITY_FIELDS ve apps/api/src/services/orders/legal-gate.ts
   // REQUIRED_LEGAL_ENTITY_ENVS ile BİREBİR aynıdır; sapmayı scripts/mode.test.mjs "beyaz liste kapısı" yakalar.
   // GİZLİ DEĞİLLER (kanunen kamuya açık) → Worker secret'ı değil wrangler.jsonc vars.
-  // Zorunlu altısı eksikken canlı dağıtımda (DEPLOY_ENV=production) sipariş ucu KALICI 503 döner (fail-closed).
+  // Zorunlu yedisi (KEP dahil; tacirde MERSİS de) eksikken canlı dağıtımda (DEPLOY_ENV=production) sipariş ucu KALICI
+  // 503 döner (fail-closed).
   // Web de (/kunye, /yasal/*, altbilgi) aynı değeri buradan, istek anında okur (apps/web/lib/legal-entity.ts):
   // imaja derleme argümanı olarak GİRMEZ, tek kaynak bu container ortamıdır (15 §4).
   /** Künye unvanı; şirket belgesindeki unvanla birebir aynı (tahminle doldurulmaz). */
@@ -74,11 +80,11 @@ export interface ContainerInputs {
   LEGAL_ENTITY_TAX_OFFICE?: string;
   /** VKN ya da TCKN. */
   LEGAL_ENTITY_TAX_NO?: string;
-  /** MERSİS no — isteğe bağlı (şahıs şirketinde yoksa boş; künyede "Yok" yazar). */
+  /** MERSİS no — tacirde zorunlu (LEGAL_ENTITY_TYPE'tan okunur); esnaf/şahısta yoksa boş, künyede "Yok" yazar. */
   LEGAL_ENTITY_MERSIS?: string;
   /** Üye olunan meslek odası — isteğe bağlı. */
   LEGAL_ENTITY_CHAMBER?: string;
-  /** KEP adresi — isteğe bağlı. */
+  /** KEP adresi — zorunlu (Yönetmelik m.5; docs/00 §9, 11.12.2026). */
   LEGAL_ENTITY_KEP?: string;
   /** Künyede ve KVKK başvurusunda gösterilen e-posta; boşsa marka adresi kullanılır (site.ts fallback). */
   LEGAL_SUPPORT_EMAIL?: string;

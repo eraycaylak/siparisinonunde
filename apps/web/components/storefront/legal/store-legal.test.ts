@@ -32,11 +32,22 @@ const FULL_LEGAL = {
   address: 'Lise Caddesi No: 12, Merkez / Yozgat',
   phone: '+903542120000',
   email: 'iletisim@bozokpide.example',
+  legalEntityKind: 'merchant' as const,
+  mersisNo: '0123456789012345',
+  kepAddress: 'bozokpide@hs01.kep.tr',
+  professionalChamber: 'Yozgat Ticaret ve Sanayi Odası',
 };
 
-function store(opts: { legal?: Partial<StorefrontView['legal']>; branch?: Partial<StorefrontView['branch']>; zones?: StorefrontView['zones'] } = {}): StorefrontView {
+function store(
+  opts: {
+    legal?: Partial<StorefrontView['legal']>;
+    branch?: Partial<StorefrontView['branch']>;
+    zones?: StorefrontView['zones'];
+    tenant?: Partial<StorefrontView['tenant']>;
+  } = {},
+): StorefrontView {
   return {
-    tenant: { name: 'Bozok Pide', slug: 'bozok-pide', brandColor: null, logoUrl: null, coverUrl: null, phone: '+903542120000' },
+    tenant: { name: 'Bozok Pide', slug: 'bozok-pide', brandColor: null, logoUrl: null, coverUrl: null, phone: '+903542120000', ...opts.tenant },
     branch: {
       id: ID,
       name: 'Merkez',
@@ -78,8 +89,8 @@ function allText(d: StoreLegalDocument): string {
 }
 
 describe('belge adları ve bağlantılar', () => {
-  it('yalnız üç belge geçerli', () => {
-    expect(STORE_LEGAL_DOCS).toEqual(['aydinlatma', 'on-bilgilendirme', 'mesafeli-satis']);
+  it('yalnız dört belge geçerli (dördüncüsü işlem rehberi)', () => {
+    expect(STORE_LEGAL_DOCS).toEqual(['aydinlatma', 'on-bilgilendirme', 'mesafeli-satis', 'islem-rehberi']);
     for (const d of STORE_LEGAL_DOCS) expect(isStoreLegalDoc(d)).toBe(true);
     expect(isStoreLegalDoc('kvkk-aydinlatma')).toBe(false);
     expect(isStoreLegalDoc('cerez')).toBe(false);
@@ -99,7 +110,19 @@ describe('künye', () => {
     expect(i.legalName).toBe(FULL_LEGAL.legalName);
     expect(i.phone).toBe('0 (354) 212 00 00');
     expect(i.email).toBe(FULL_LEGAL.email);
-    expect(imprintRows(i).map((r) => r.label)).toEqual(['Unvan', 'İşletme adı', 'Adres', 'Telefon', 'E-posta', 'Vergi dairesi', 'Vergi kimlik no']);
+    expect(imprintRows(i).map((r) => r.label)).toEqual([
+      'Unvan',
+      'İşletme adı',
+      'İşletme türü',
+      'MERSİS no',
+      'Vergi dairesi',
+      'Vergi kimlik no',
+      'Adres',
+      'Telefon',
+      'E-posta',
+      'KEP adresi',
+      'Meslek odası',
+    ]);
   });
 
   it('boş zorunlu alanlar köşeli parantezli yer tutucu; isteğe bağlı alanlar hiç gösterilmez', () => {
@@ -109,10 +132,26 @@ describe('künye', () => {
     expect(i.address).toBe('[İşletme adresi]');
     expect(i.phone).toBe('[İşletme telefonu]');
     expect(i.taxNo).toBe('[Vergi kimlik no]');
-    expect(i.missing).toEqual(['Unvan', 'Adres', 'Telefon', 'Vergi kimlik no']);
+    expect(i.email).toBe('[İşletme e-posta adresi]');
+    expect(i.kepAddress).toBe('[İşletme KEP adresi]');
+    expect(i.professionalChamber).toBe('[Meslek odası]');
+    expect(i.missing).toEqual([
+      'İşletme türü (tacir ya da esnaf)',
+      'Unvan ya da ad-soyad',
+      'VKN/TCKN',
+      'Telefon',
+      'E-posta',
+      'KEP adresi',
+      'Meslek odası',
+      'Adres',
+    ]);
     const labels = imprintRows(i).map((r) => r.label);
-    expect(labels).not.toContain('E-posta');
+    // E-posta ve KEP zorunlu: yer tutucuyla gösterilir; isteğe bağlılar (vergi dairesi, MERSİS esnafta) gösterilmez
+    expect(labels).toContain('E-posta');
+    expect(labels).toContain('KEP adresi');
     expect(labels).not.toContain('Vergi dairesi');
+    expect(labels).not.toContain('MERSİS no');
+    expect(labels).not.toContain('İşletme türü');
   });
 
   it('künye adresi/telefonu yoksa şube adresi ve telefonu kullanılır', () => {
@@ -122,13 +161,58 @@ describe('künye', () => {
     expect(i.missing).toEqual([]);
   });
 
-  it('altbilgi/takip kutusu yalnız dolu alanları gösterir; unvan yoksa ticari ad', () => {
-    expect(availableImprintRows({ name: 'Bozok Pide', legal: {} })).toEqual([{ label: 'Unvan', value: 'Bozok Pide' }]);
+  it('altbilgi/takip kutusu yalnız dolu alanları gösterir; unvan yoksa ticari ad "İşletme adı" etiketiyle', () => {
+    expect(availableImprintRows({ name: 'Bozok Pide', legal: {} })).toEqual([{ label: 'İşletme adı', value: 'Bozok Pide' }]);
+    // Esnafta da tabela adı "Ad-soyad" diye basılmaz (6563 m.3)
+    const esnaf = availableImprintRows({ name: 'Ali Usta Döner', legal: { legalEntityKind: 'tradesman', legalName: null } });
+    expect(esnaf[0]).toEqual({ label: 'İşletme adı', value: 'Ali Usta Döner' });
+    expect(esnaf.map((r) => r.label)).not.toContain('Ad-soyad');
+    expect(esnaf.map((r) => r.label)).not.toContain('Unvan');
     const rows = availableImprintRows({ name: 'Bozok Pide', legal: { ...FULL_LEGAL, email: null }, phone: '+905321112233' });
-    expect(rows.map((r) => r.label)).toEqual(['Unvan', 'Adres', 'Telefon', 'Vergi dairesi', 'Vergi kimlik no']);
+    expect(rows.map((r) => r.label)).toEqual([
+      'Unvan',
+      'İşletme türü',
+      'MERSİS no',
+      'Vergi dairesi',
+      'Vergi kimlik no',
+      'Adres',
+      'Telefon',
+      'KEP adresi',
+      'Meslek odası',
+    ]);
     // Künye telefonu şube telefonundan önce gelir
     expect(rows.find((r) => r.label === 'Telefon')!.value).toBe('0 (354) 212 00 00');
     expect(availableImprintRows({ name: 'X', legal: {}, phone: '+905321112233' }).find((r) => r.label === 'Telefon')!.value).toBe('0 (532) 111 22 33');
+  });
+});
+
+describe('aydınlatma metni: WhatsApp kipine göre alıcılar (00 §9 "Platform künyesi…" madde 6)', () => {
+  const textFor = (whatsappMode: 'shared' | 'own' | null) => allText(buildStoreLegalDocument('aydinlatma', store({ tenant: { whatsappMode } })));
+
+  it('link modelinde Meta ve iş çözümü sağlayıcısı alıcı değildir; işletmenin kendi kanalı ayrı paragrafta', () => {
+    const text = textFor(null);
+    expect(text).not.toContain('Twilio');
+    expect(text).not.toContain('360dialog');
+    expect(text).not.toContain('WhatsApp sipariş hattı Yemek Gelsin');
+    expect(text).toContain('Bu hesap işletmemizin kendi kanalıdır; Yemek Gelsin bu yazışmaları görmez ve işlemez');
+    expect(text).toContain('Sipariş sayfası ve sipariş takip sayfası Yemek Gelsin yazılım altyapısıyla çalışır');
+    expect(text).not.toContain('DUR yazabilirsiniz');
+    expect(text).not.toContain('WhatsApp mesaj içerikleri: 6 ay');
+  });
+
+  it('ortak numarada Meta ve iş çözümü sağlayıcısı alıcıdır; aktarım durumu "hazırlanıyor"', () => {
+    const text = textFor('shared');
+    expect(text).toMatch(/Meta Platforms \(WhatsApp\)[^\n]*Twilio Inc\.[^\n]*ortak WhatsApp numarası[^\n]*hazırlanıyor, henüz tamamlanmadı/);
+    expect(text).not.toContain('işletmemizin kendi kanalıdır');
+    expect(text).toContain('DUR yazabilirsiniz');
+    expect(text).toContain('WhatsApp mesaj içerikleri: 6 ay');
+  });
+
+  it('kendi numarası resmi API\'ye bağlı işletmede Meta alıcıdır; dayanak tamamlanmış gibi yazılmaz', () => {
+    const text = textFor('own');
+    expect(text).toMatch(/Meta Platforms \(WhatsApp\)[^\n]*resmi WhatsApp Business Platform[^\n]*hazırlanıyor, henüz tamamlanmadı/);
+    expect(text).not.toContain('Twilio');
+    expect(text).not.toMatch(/\bvb\.|\bgibi\b/i);
   });
 });
 
@@ -153,6 +237,7 @@ describe('aydınlatma metni (08 §2.4-B)', () => {
       'İşleme amaçları ve hukuki sebepler',
       'Toplama yöntemi',
       'Aktarılan taraflar ve aktarım amacı',
+      'İnternet trafik kaydı (5651)',
       'Saklama süreleri',
       'Haklarınız (KVKK m.11)',
     ]);
@@ -166,7 +251,11 @@ describe('aydınlatma metni (08 §2.4-B)', () => {
     expect(text).toContain('Cloudflare, Inc.');
     expect(text).toMatch(/Cloudflare, Inc\.[^.]*yurt dışı/);
     expect(text).toContain('ABD ve Avrupa Birliği');
-    expect(text).toContain("KVKK m.9 uyarınca Kişisel Verileri Koruma Kurulu'nun ilan ettiği standart sözleşmeye dayanır");
+    // İmza ve bildirim tamamlanmadı: platform sayfalarıyla aynı "hazırlanıyor" dili (00 §9 madde 4)
+    expect(text).toContain("KVKK m.9 uyarınca Kişisel Verileri Koruma Kurulu'nun ilan ettiği standart sözleşmedir");
+    expect(text).toContain('Standart sözleşmenin imzası ve bildirim hazırlanıyor, henüz tamamlanmadı');
+    expect(text).not.toContain('standart sözleşmeye dayanır');
+    expect(text).not.toContain('KVKK m.9 hükümlerine uygun olarak yapılır');
     // Artık doğru olmayan "Türkiye'de barındırılır" ifadesi yok
     expect(text).not.toMatch(/Türkiye'de(ki sunucularda)? barındırıl/);
     expect(text).not.toContain("Türkiye'deki barındırma");
@@ -176,10 +265,21 @@ describe('aydınlatma metni (08 §2.4-B)', () => {
     expect(text).toContain('35 gün');
   });
 
+  it('5651 trafik kaydı: veri sorumlusu Yemek Gelsin, 2 yıl, platform aydınlatmasına bağlantı', () => {
+    const section = d.sections.find((s) => s.title === 'İnternet trafik kaydı (5651)')!;
+    const para = section.blocks.map((b) => (b.kind === 'p' ? b.text : '')).join(' ');
+    expect(para).toContain("veri sorumlusu Yemek Gelsin'dir");
+    expect(para).toContain('2 yıl');
+    expect(para).toContain('https://yemekgelsin.net/yasal/kvkk-aydinlatma');
+    expect(para).toContain('kurulma aşamasındadır');
+    // İşletmenin kendi işlem güvenliği kaydı ayrı yazılır (1 yıl), trafik kaydıyla karışmaz
+    expect(text).toContain('Siparişi onayladığınız andaki işlem güvenliği kaydı');
+  });
+
   it('başvuru yazılı: künye adresi ve e-postası; telefon bilgi için', () => {
     const rights = d.sections.at(-1)!;
     const para = rights.blocks.filter((b) => b.kind === 'p').map((b) => (b.kind === 'p' ? b.text : '')).join(' ');
-    expect(para).toContain(`${FULL_LEGAL.address} adresine ya da ${FULL_LEGAL.email} e-posta adresine`);
+    expect(para).toContain(`${FULL_LEGAL.address} adresine, ${FULL_LEGAL.email} e-posta adresine ya da ${FULL_LEGAL.kepAddress} KEP adresine`);
     expect(para).toContain('0 (354) 212 00 00 numaralı telefondan');
     expect(para).toContain('30 gün');
   });
@@ -190,10 +290,10 @@ describe('aydınlatma metni (08 §2.4-B)', () => {
   });
 
   it('künye eksikse yer tutucularla üretilir', () => {
-    const empty = buildStoreLegalDocument('aydinlatma', store({ legal: { legalName: null, taxNo: null, address: null, phone: null, email: null }, branch: { address: null, phone: null } }));
+    const empty = buildStoreLegalDocument('aydinlatma', store({ legal: { legalName: null, taxNo: null, address: null, phone: null, email: null, kepAddress: null }, branch: { address: null, phone: null } }));
     expect(empty.imprint.missing.length).toBeGreaterThan(0);
     expect(allText(empty)).toContain('[İşletme unvanı]');
-    expect(allText(empty)).toContain('[İşletme adresi] adresine iletebilirsiniz');
+    expect(allText(empty)).toContain('[İşletme adresi] adresine, [İşletme e-posta adresi] e-posta adresine ya da [İşletme KEP adresi] KEP adresine');
   });
 });
 
@@ -298,5 +398,110 @@ describe('işletmeci beyanı ile platform rolü hizalı', () => {
     expect(text).toContain(`${STOREFRONT_SIGNATURE.platform} yazılım altyapısıyla çalışır`);
     expect(text).toContain('veri işleyendir');
     expect(text).not.toMatch(/Altyapı: Yemek Gelsin/);
+  });
+});
+
+describe('vitrin künyesi: tacir ve esnaf (00 §9 "İşletme künyesi")', () => {
+  const tradesman = {
+    ...FULL_LEGAL,
+    legalEntityKind: 'tradesman' as const,
+    legalName: 'Mehmet Yılmaz',
+    mersisNo: null,
+    professionalChamber: 'Yozgat Esnaf ve Sanatkârlar Odası',
+  };
+
+  it('tacir: unvanın ardından MERSİS; MERSİS boşsa yer tutucu ve eksik', () => {
+    const rows = imprintRows(storeImprint(store()));
+    expect(rows[0]).toEqual({ label: 'Unvan', value: FULL_LEGAL.legalName });
+    expect(rows.findIndex((r) => r.label === 'MERSİS no')).toBeLessThan(rows.findIndex((r) => r.label === 'Vergi kimlik no'));
+    expect(rows.find((r) => r.label === 'İşletme türü')!.value).toBe('Tacir (ticaret siciline kayıtlı)');
+    const noMersis = storeImprint(store({ legal: { mersisNo: null } }));
+    expect(noMersis.mersisNo).toBe('[MERSİS no]');
+    expect(noMersis.missing).toEqual(['MERSİS no']);
+  });
+
+  it('esnaf: "Ad-soyad" etiketi, ardından VKN; MERSİS istenmez', () => {
+    const i = storeImprint(store({ legal: tradesman }));
+    expect(i.missing).toEqual([]);
+    const rows = imprintRows(i);
+    expect(rows[0]).toEqual({ label: 'Ad-soyad', value: 'Mehmet Yılmaz' });
+    expect(rows.map((r) => r.label)).not.toContain('MERSİS no');
+    expect(rows.find((r) => r.label === 'İşletme türü')!.value).toBe('Esnaf ve sanatkâr');
+    const avail = availableImprintRows({ name: 'Bozok Pide', legal: tradesman });
+    expect(avail.map((r) => r.label).slice(0, 4)).toEqual(['Ad-soyad', 'İşletme türü', 'Vergi dairesi', 'Vergi kimlik no']);
+  });
+
+  it('esnafta girilmiş MERSİS VKN\'den sonra gösterilir', () => {
+    const rows = availableImprintRows({ name: 'X', legal: { ...tradesman, mersisNo: '0123456789012345' } });
+    expect(rows.findIndex((r) => r.label === 'MERSİS no')).toBeGreaterThan(rows.findIndex((r) => r.label === 'Vergi kimlik no'));
+  });
+
+  it('isteğe bağlı alanlar: davranış kuralları yalnız https bağlantı, gıda kayıt no, ETBİS bağlantısı kimlikten', () => {
+    const i = storeImprint(
+      store({ legal: { codeOfConductUrl: 'https://www.tobb.org.tr/kurallar', foodRegistrationNo: 'TR-66-K-000123', etbisVerificationId: 'ABC123DEF456' } }),
+    );
+    const rows = imprintRows(i);
+    expect(rows.find((r) => r.label === 'Meslek ve davranış kuralları')).toEqual({
+      label: 'Meslek ve davranış kuralları',
+      value: 'https://www.tobb.org.tr/kurallar',
+      href: 'https://www.tobb.org.tr/kurallar',
+    });
+    expect(rows.find((r) => r.label === 'Gıda işletmesi kayıt/onay no')!.value).toBe('TR-66-K-000123');
+    expect(rows.find((r) => r.label === 'ETBİS kaydı')!.href).toBe('https://etbis.eticaret.gov.tr/sitedogrulama/ABC123DEF456');
+  });
+
+  it('enjeksiyon: geçersiz ETBİS kimliği ve https olmayan bağlantı hiç basılmaz', () => {
+    const i = storeImprint(
+      store({ legal: { codeOfConductUrl: 'javascript:alert(1)', etbisVerificationId: '"><script>alert(1)</script>' } }),
+    );
+    expect(i.codeOfConductUrl).toBeNull();
+    expect(i.etbisUrl).toBeNull();
+    const text = JSON.stringify(imprintRows(i));
+    expect(text).not.toContain('script');
+    expect(text).not.toContain('javascript');
+  });
+});
+
+describe('işlem rehberi (vitrinin dördüncü yasal sayfası)', () => {
+  const d = buildStoreLegalDocument('islem-rehberi', store());
+  const text = allText(d);
+
+  it('işletme verisinden üretilir: adımlar, saklama, düzeltme, iletişim', () => {
+    expect(d.title).toBe('İşlem rehberi');
+    expect(d.version).toBe(LEGAL_DOCUMENT_VERSION);
+    expect(d.sections.map((s) => s.title)).toEqual([
+      'Sipariş adımları',
+      'Sözleşmenin saklanması ve erişim',
+      'Giriş hatalarının düzeltilmesi',
+      'Satıcı ve iletişim',
+    ]);
+    expect(d.intro[0]).toContain('Bozok Pide sipariş sayfasından');
+    expect(text).toContain('paket servis ya da gel-al');
+    expect(text).toContain('"Siparişi onayla"ya bastığınızda sözleşme kurulur');
+    expect(text).toContain('/s/bozok-pide/yasal/mesafeli-satis');
+    expect(text).toContain('/s/bozok-pide/yasal/on-bilgilendirme');
+    expect(text).toContain('Takip sayfası sipariş tamamlandıktan sonra 7 gün açık kalır');
+    expect(text).toContain('Sepette ürün adedini değiştirebilir');
+    expect(text).toContain('"Siparişi tamamla" sayfasında');
+    expect(text).toContain(FULL_LEGAL.kepAddress);
+    expect(text).toContain('Yemek Gelsin satıcı ya da aracı değildir');
+  });
+
+  it('yalnız gel-al alan işletmede teslim türü yalnız gel-al', () => {
+    const pickup = allText(buildStoreLegalDocument('islem-rehberi', store({ branch: { acceptsDelivery: false } })));
+    expect(pickup).toContain('teslim türünü (gel-al)');
+    expect(pickup).not.toContain('paket servis ya da gel-al');
+  });
+
+  it('ETBİS bölümü yalnız doğrulama kimliği varsa ve bağlantıyı biz üretiriz', () => {
+    expect(text).not.toContain('ETBİS');
+    const withEtbis = buildStoreLegalDocument('islem-rehberi', store({ legal: { etbisVerificationId: 'ABC123DEF456' } }));
+    expect(withEtbis.sections.map((s) => s.title)).toContain('Elektronik Ticaret Bilgi Sistemi (ETBİS)');
+    expect(allText(withEtbis)).toContain('https://etbis.eticaret.gov.tr/sitedogrulama/ABC123DEF456');
+  });
+
+  it('düz metin özeti üretilebilir ve belirsiz ifade yok', () => {
+    expect(legalDocumentPlainText(d)).toContain('belge: islem-rehberi');
+    expect(text).not.toMatch(/\bvb\.|\bvs\./i);
   });
 });

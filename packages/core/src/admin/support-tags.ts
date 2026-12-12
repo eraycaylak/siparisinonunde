@@ -24,6 +24,9 @@ export const SUPPORT_TOPIC_TAGS = [
   'training',
   'feature_request',
   'bug',
+  // Son müşteri şikâyeti Yemek Gelsin'e geldi ve işletmeye (künyedeki e-posta/KEP) iletildi; satıcı adına yanıt verilmez
+  // (00 §9 "Kırmızı çizgi korumaları" madde 5). Notta sipariş no ve tarih yazılır; müşterinin telefonu ve adresi yazılmaz.
+  'complaint_forwarded',
 ] as const;
 
 /** Kök neden (root_cause). */
@@ -89,6 +92,7 @@ export const SUPPORT_TAG_LABELS: Record<string, string> = {
   training: 'Eğitim',
   feature_request: 'Özellik isteği',
   bug: 'Hata',
+  complaint_forwarded: 'Müşteri şikâyeti işletmeye iletildi',
   p1_line: 'P1 hattı',
   whatsapp: 'WhatsApp',
   panel_form: 'Panel formu',

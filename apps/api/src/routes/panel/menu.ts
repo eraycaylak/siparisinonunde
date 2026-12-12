@@ -27,6 +27,8 @@ import {
   productOptionGroupsSchema,
   productUpdateSchema,
   reorderRequestSchema,
+  resolveRestriction,
+  type RestrictionDecision,
   soldOutRequestSchema,
   soldOutResponseSchema,
 } from '@siparis/core/menu/contracts';
@@ -39,7 +41,7 @@ import { badRequest, conflict, notFound } from '../../lib/errors';
 import { requireTenantRole, tenantAuth } from '../../plugins/auth';
 import { soldOutUntilFor } from '../../services/menu/sold-out';
 import { loadOptionGroupDto, loadPanelMenu, productGroupIds, toPanelProduct } from '../../services/menu/tree';
-import { MENU_EDIT_ROLES, MENU_READ_ROLES, menuEditGuard } from './menu-guards';
+import { MENU_READ_ROLES, canEditMenu, menuEditGuard } from './menu-guards';
 import menuToolsRoutes from './menu-tools';
 
 const idParams = z.object({ id: z.uuid() });
@@ -67,6 +69,18 @@ async function findProduct(db: Database, tenantId: string, id: string) {
     .from(products)
     .where(and(eq(products.id, id), eq(products.tenantId, tenantId), isNull(products.deletedAt)));
   return p ?? null;
+}
+
+/** "Satılamaz" bayrağı kararı; sebepsiz kaldırma 400 (00 §9 "Kırmızı çizgi korumaları" madde 4). */
+function restrictionOrThrow(decision: RestrictionDecision): Extract<RestrictionDecision, { ok: true }> {
+  if (!decision.ok) {
+    throw badRequest(
+      'Bu ürün alkol/tütün gibi online satılamayan ürünlere benziyor. Bayrağı kaldırmak için sebebini yazın.',
+      { field: 'waRestrictedReason' },
+      'restriction_reason_required',
+    );
+  }
+  return decision;
 }
 
 async function findGroup(db: Database, tenantId: string, id: string) {
@@ -141,7 +155,7 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = tenantAuth(request);
       return loadPanelMenu(app.db, auth.tenantId, {
         showPrices: auth.role !== 'kitchen',
-        canEdit: MENU_EDIT_ROLES.includes(auth.role) && !auth.readOnly,
+        canEdit: canEditMenu(auth),
       });
     },
   );
@@ -240,6 +254,17 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
       const category = await findCategory(app.db, auth.tenantId, body.categoryId);
       if (!category) throw categoryNotFound();
       const groupIds = await assertGroups(app.db, auth.tenantId, body.optionGroupIds ?? []);
+      const restriction = restrictionOrThrow(
+        resolveRestriction({
+          requested: body.waRestricted,
+          previous: undefined,
+          name: body.name,
+          description: body.description ?? null,
+          categoryName: category.name,
+          textChanged: true,
+          reason: body.waRestrictedReason,
+        }),
+      );
       const row = await app.db.transaction(async (tx) => {
         const sort = await nextProductSort(tx, auth.tenantId, category.id);
         const [p] = await tx
@@ -252,7 +277,7 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
             priceKurus: body.priceKurus,
             imageUrl: body.imageUrl ?? null,
             isActive: body.isActive ?? true,
-            waRestricted: body.waRestricted ?? false,
+            waRestricted: restriction.restricted,
             sort,
           })
           .returning();
@@ -262,8 +287,25 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
           action: 'menu.product_create',
           entityType: 'product',
           entityId: p!.id,
-          data: { name: p!.name, categoryId: category.id, priceKurus: p!.priceKurus, waRestricted: p!.waRestricted, optionGroupIds: groupIds },
+          data: {
+            name: p!.name,
+            categoryId: category.id,
+            priceKurus: p!.priceKurus,
+            waRestricted: p!.waRestricted,
+            optionGroupIds: groupIds,
+            ...(restriction.autoFlagged ? { restrictionAutoFlagged: true } : {}),
+          },
         });
+        if (restriction.overridden) {
+          // Anahtar kelimeye uyan ürün sebeple bayraksız eklendi (04 §6.8)
+          await audit(tx, {
+            ...auditActor(request),
+            action: 'menu.product_restriction_change',
+            entityType: 'product',
+            entityId: p!.id,
+            data: { from: true, to: false, reason: restriction.reason, override: 'keyword' },
+          });
+        }
         return p!;
       });
       reply.status(201);
@@ -280,12 +322,26 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!existing) throw productNotFound();
       const body = request.body;
       let categoryId = existing.categoryId;
+      let category = await findCategory(app.db, auth.tenantId, existing.categoryId);
       if (body.categoryId && body.categoryId !== existing.categoryId) {
-        const category = await findCategory(app.db, auth.tenantId, body.categoryId);
+        category = await findCategory(app.db, auth.tenantId, body.categoryId);
         if (!category) throw categoryNotFound();
         categoryId = category.id;
       }
       const groupIds = body.optionGroupIds ? await assertGroups(app.db, auth.tenantId, body.optionGroupIds) : null;
+      const nextName = body.name ?? existing.name;
+      const nextDescription = body.description !== undefined ? body.description : existing.description;
+      const restriction = restrictionOrThrow(
+        resolveRestriction({
+          requested: body.waRestricted,
+          previous: existing.waRestricted,
+          name: nextName,
+          description: nextDescription,
+          categoryName: category?.name ?? null,
+          textChanged: nextName !== existing.name || (nextDescription ?? null) !== (existing.description ?? null) || categoryId !== existing.categoryId,
+          reason: body.waRestrictedReason,
+        }),
+      );
 
       const row = await app.db.transaction(async (tx) => {
         const sort = categoryId !== existing.categoryId ? await nextProductSort(tx, auth.tenantId, categoryId) : existing.sort;
@@ -299,7 +355,7 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
             ...(body.priceKurus !== undefined ? { priceKurus: body.priceKurus } : {}),
             ...(body.imageUrl !== undefined ? { imageUrl: body.imageUrl } : {}),
             ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
-            ...(body.waRestricted !== undefined ? { waRestricted: body.waRestricted } : {}),
+            waRestricted: restriction.restricted,
             version: sql`${products.version} + 1`,
           })
           .where(and(eq(products.id, existing.id), eq(products.tenantId, auth.tenantId)))
@@ -323,14 +379,20 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
           entityId: existing.id,
           data: { changes, ...(groupIds ? { optionGroupIds: groupIds } : {}) },
         });
-        if (body.waRestricted !== undefined && body.waRestricted !== existing.waRestricted) {
-          // "WhatsApp'ta satılamaz" bayrağı değişimi ayrıca kayda geçer (04 §6.8)
+        if (restriction.restricted !== existing.waRestricted || restriction.overridden) {
+          // "WhatsApp'ta satılamaz" bayrağı değişimi (otomatik bayrak ve sebepli kaldırma dahil) ayrıca kayda geçer (04 §6.8)
           await audit(tx, {
             ...auditActor(request),
             action: 'menu.product_restriction_change',
             entityType: 'product',
             entityId: existing.id,
-            data: { from: existing.waRestricted, to: body.waRestricted, reason: body.waRestrictedReason ?? null },
+            data: {
+              from: existing.waRestricted,
+              to: restriction.restricted,
+              reason: restriction.reason,
+              ...(restriction.autoFlagged ? { auto: true } : {}),
+              ...(restriction.overridden && !existing.waRestricted ? { override: 'keyword' } : {}),
+            },
           });
         }
         return p!;

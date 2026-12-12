@@ -1,7 +1,8 @@
 // SSS (05 C.3.4; kısa cevaplar). Hitap "sen" (05 C.3). "Aynı numarada başka dükkanlar" sorusu O2 ile kaldırıldı
-// (00 §12a madde 11: tek numarada çok dükkan izlenimi dizin/pazaryeri görünümüdür). AÇIK NOT (O7, kapsam dışı): aşağıdaki
-// "numara-gerekir-mi", "meta-ucreti" ve "kart-ekleme" cevapları hâlâ madde 8'in "varsayılan ortak numara" modelini
-// anlatır; link modeli ve fiyat/SMS kotası kararından (00 §13 madde 17) sonra O7'de yeniden yazılır.
+// (00 §12a madde 11: tek numarada çok dükkan izlenimi dizin/pazaryeri görünümüdür). 12.12.2026: "meta-ucreti",
+// "kart-ekleme" ve "kurulum-suresi" cevapları link modelini varsayılan, ortak numarayı geçiş dönemi olarak anlatır; menüyü
+// ekip girmez, taslağını hazırlar (00 §9 "Platform künyesi…" madde 8). Fiyat/SMS kotası kararından (00 §13 madde 17)
+// sonra O7'de bütünüyle yeniden yazılır.
 
 export interface FaqItem {
   id: string;
@@ -28,12 +29,12 @@ export const FAQ: readonly FaqItem[] = [
   {
     id: 'meta-ucreti',
     q: 'WhatsApp mesaj ücreti var mı, kim öder?',
-    a: 'Var. Meta, işletmelerin gönderdiği WhatsApp mesajları için küçük bir ücret alır. Varsayılan ortak numarada mesajlar platform hesabından gider; ayrı bir Meta hesabı ya da kart tanımlaman gerekmez. Bu ücretin pakete yansıtılıp yansıtılmayacağı henüz kesinleşmedi; değişirse önceden bildiririz. Kendi numaranı bağlarsan ücret senin Meta hesabından çekilir ve aboneliğe dahil değildir; her numarada ayda ilk 1.000 servis mesajı ücretsizdir.',
+    a: 'Varsayılan kullanımda menü bağlantını kendi WhatsApp Business uygulamandan paylaşırsın; bunun için Meta’ya ayrı bir ücret ödemezsin ve kart tanımlaman gerekmez. Kendi numaranı üst pakette resmi API’ye bağlarsan Meta, gönderilen mesajlar için küçük bir ücret alır; ücret senin Meta hesabından çekilir ve aboneliğe dahil değildir, her numarada ayda ilk 1.000 servis mesajı ücretsizdir. Geçiş döneminde ortak numarayı kullanan dükkanlarda bu ücretin pakete yansıtılıp yansıtılmayacağı henüz kesinleşmedi; değişirse önceden bildiririz.',
   },
   {
     id: 'kart-ekleme',
     q: 'WhatsApp için kart tanımlamam gerekiyor mu?',
-    a: 'Ortak numarada hayır. Kendi numaranı bağlarsan evet: Meta, müşterilerine kendi numarasından WhatsApp mesajı gönderen her işletmeden kendi hesabına ödeme yöntemi tanımlamasını ister. Kartı sen tanımlarsın; biz görmeyiz, bize kart vermezsin.',
+    a: 'Varsayılan kullanımda hayır. Kendi numaranı resmi API’ye bağlarsan evet: Meta, müşterilerine kendi numarasından WhatsApp mesajı gönderen her işletmeden kendi hesabına ödeme yöntemi tanımlamasını ister. Kartı sen tanımlarsın; biz görmeyiz, bize kart vermezsin.',
   },
   {
     id: 'uygulama',
@@ -68,7 +69,7 @@ export const FAQ: readonly FaqItem[] = [
   {
     id: 'kurulum-suresi',
     q: 'Kurulum ne kadar sürer?',
-    a: 'Ortak numara hazır olduğu için WhatsApp tarafında beklemen gerekmez; asıl süreyi menünün büyüklüğü belirler. İstersen menünü de biz gireriz.',
+    a: 'Sipariş sayfan ve QR’ın hesabı açınca hazırdır, WhatsApp tarafında beklemen gerekmez; asıl süreyi menünün büyüklüğü belirler. İstersen menünün taslağını biz hazırlarız; sen panelde kontrol edip onaylarsın.',
   },
   {
     id: 'taahhut',

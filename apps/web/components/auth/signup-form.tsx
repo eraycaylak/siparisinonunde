@@ -25,6 +25,7 @@ interface Values {
   password: string;
   city: string;
   acceptTerms: boolean;
+  acceptDpa: boolean;
   commercePolicy: boolean;
 }
 
@@ -38,6 +39,7 @@ const INITIAL: Values = {
   password: '',
   city: PILOT_AREA.city,
   acceptTerms: false,
+  acceptDpa: false,
   commercePolicy: false,
 };
 
@@ -51,6 +53,7 @@ function validate(v: Values): Errors {
   if (v.password.length < 8) e.password = 'Parola en az 8 karakter olmalı.';
   if (v.city.trim().length < 2) e.city = 'İli yazın.';
   if (!v.acceptTerms) e.acceptTerms = 'Devam etmek için kullanım koşullarını kabul edin.';
+  if (!v.acceptDpa) e.acceptDpa = 'Devam etmek için veri işleme sözleşmesini kabul edin.';
   if (!v.commercePolicy) e.commercePolicy = 'Devam etmek için bu beyanı onaylayın.';
   return e;
 }
@@ -87,6 +90,7 @@ export function SignupForm() {
         password: values.password,
         city: values.city.trim(),
         acceptTerms: true,
+        acceptDpa: true,
       });
       router.push('/panel/kurulum');
     } catch (err) {
@@ -183,6 +187,21 @@ export function SignupForm() {
             </>
           }
         />
+        {/* DPA kullanım koşullarından AYRI onay kutusudur ve ayrı kabul kaydı yazar (00 §9 "DPA kabul kaydı") */}
+        <Checkbox
+          name="acceptDpa"
+          checked={values.acceptDpa}
+          onChange={(e) => set('acceptDpa', e.target.checked)}
+          error={errors.acceptDpa}
+          label={
+            <>
+              <Link href="/yasal/dpa" target="_blank" className="font-semibold underline underline-offset-4">
+                Veri işleme sözleşmesini (DPA)
+              </Link>{' '}
+              okudum, müşterilerimin kişisel verileri için kabul ediyorum.
+            </>
+          }
+        />
         <Checkbox
           name="commercePolicy"
           checked={values.commercePolicy}
@@ -197,6 +216,14 @@ export function SignupForm() {
             KVKK aydınlatma metnine
           </Link>{' '}
           uygun olarak işlenir.
+        </p>
+        {/* İşlem rehberi (08 §4.7): sözleşmenin adımları, saklanması ve hataların düzeltilmesi */}
+        <p className="text-sm text-fg-muted">
+          Sözleşmenin adımları, saklanması ve bilgileri düzeltme yolları{' '}
+          <Link href="/yasal/islem-rehberi" target="_blank" className="font-semibold text-fg underline underline-offset-4">
+            işlem rehberinde
+          </Link>{' '}
+          anlatılır.
         </p>
       </div>
       <Button type="submit" size="lg" block loading={signup.isPending}>

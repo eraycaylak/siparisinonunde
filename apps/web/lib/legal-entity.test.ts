@@ -56,6 +56,7 @@ function setFullEntity(title: string): void {
   process.env.LEGAL_ENTITY_PHONE = '+903540000000';
   process.env.LEGAL_ENTITY_TAX_OFFICE = 'Yozgat';
   process.env.LEGAL_ENTITY_TAX_NO = '1234567890';
+  process.env.LEGAL_ENTITY_KEP = 'ornek@hs01.kep.tr';
 }
 
 describe('getLegalEntity: künye istek anında okunur (15 §4)', () => {
@@ -79,16 +80,17 @@ describe('getLegalEntity: künye istek anında okunur (15 §4)', () => {
     expect(calls).toEqual(['connection', 'connection']);
   });
 
-  it('künye boşsa uydurulmaz: eksik değişkenin adı yazar, isteğe bağlılar "Yok", e-posta marka adresi', async () => {
+  it('künye boşsa uydurulmaz: eksik değişkenin (KEP dahil) adı yazar, isteğe bağlılar "Yok", e-posta marka adresi', async () => {
     const entity = await getLegalEntity();
     expect(entity.isConfigured).toBe(false);
     expect(entity.missing).toEqual([
-      'LEGAL_ENTITY_NAME',
-      'LEGAL_ENTITY_TYPE',
-      'LEGAL_ENTITY_ADDRESS',
       'LEGAL_ENTITY_PHONE',
-      'LEGAL_ENTITY_TAX_OFFICE',
+      'LEGAL_ENTITY_KEP',
+      'LEGAL_ENTITY_NAME',
       'LEGAL_ENTITY_TAX_NO',
+      'LEGAL_ENTITY_TAX_OFFICE',
+      'LEGAL_ENTITY_ADDRESS',
+      'LEGAL_ENTITY_TYPE',
     ]);
     expect(entity.title).toBe('Eksik yapılandırma: LEGAL_ENTITY_NAME');
     expect(entity.mersis).toBe('Yok');
@@ -101,10 +103,11 @@ describe('geçerli ad yalnız LEGAL_* (API kapısıyla aynı anlam)', () => {
     setFullEntity('Düz Ad');
     delete process.env.LEGAL_ENTITY_TAX_NO;
     process.env.NEXT_PUBLIC_LEGAL_ENTITY_TAX_NO = '1234567890';
+    delete process.env.LEGAL_ENTITY_KEP;
     process.env.NEXT_PUBLIC_LEGAL_ENTITY_KEP = 'ornek@hs01.kep.tr';
     const entity = await getLegalEntity();
-    expect(entity.missing).toEqual(['LEGAL_ENTITY_TAX_NO']);
-    expect(entity.kep).toBe('Yok');
+    expect(entity.missing).toEqual(['LEGAL_ENTITY_KEP', 'LEGAL_ENTITY_TAX_NO']);
+    expect(entity.kep).toBe('Eksik yapılandırma: LEGAL_ENTITY_KEP');
   });
 
   // Compose `web.environment` LEGAL_X'i her zaman yazar (.env'de yoksa ""): bu vaka eskiden web'de "eksik", API

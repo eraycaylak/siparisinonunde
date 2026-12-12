@@ -20,8 +20,8 @@ import { cn } from '@/lib/cn';
 import { formatMoney, formatTime } from '@/lib/format';
 import { storefrontHref } from '@/lib/storefront-url';
 import { VerificationScreen } from './verification-screen';
-import { availableImprintRows } from '@/components/storefront/legal/store-legal';
-import { ImprintDetails, StoreLegalLinks } from '@/components/storefront/legal/store-legal-links';
+import { availableImprintRows, complaintContact, imprintEtbisUrl } from '@/components/storefront/legal/store-legal';
+import { ImprintSection, StoreLegalLinks } from '@/components/storefront/legal/store-legal-links';
 import { PlatformSignature } from '@/components/storefront/platform-signature';
 import { orderWaHref, reorderWaHref } from '@/lib/wa-links';
 import { changeText, paymentShort, telHref } from './labels';
@@ -331,8 +331,10 @@ function TrackingView({ token, data, refetch }: { token: string; data: TrackResp
       ) : null}
 
       <footer className="flex flex-col items-center gap-1 border-t border-border pt-3 text-center">
-        <ImprintDetails
+        <ImprintSection
           rows={availableImprintRows({ name: data.business.name, legal: data.business.legal ?? {}, phone: data.business.phone })}
+          etbisUrl={imprintEtbisUrl(data.business.legal ?? {})}
+          complaint={complaintContact({ name: data.business.name, legal: data.business.legal ?? {}, phone: data.business.phone })}
         />
         <StoreLegalLinks slug={data.business.slug} label="Satıcının yasal metinleri" />
         <PlatformSignature businessName={data.business.name} />

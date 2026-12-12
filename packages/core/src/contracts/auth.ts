@@ -49,7 +49,10 @@ export const signupRequestSchema = z.object({
   email: z.email().trim().max(254),
   password: z.string().min(8).max(200),
   city: z.string().trim().min(2).max(40).optional(),
+  /** Kullanım koşulları ve abonelik sözleşmesi (`abonelik` kabul kaydı). */
   acceptTerms: z.literal(true),
+  /** Veri işleme sözleşmesi (DPA; `dpa` kabul kaydı). Kullanım koşullarından AYRI onay kutusudur (00 §9). */
+  acceptDpa: z.literal(true),
 });
 export type SignupRequest = z.infer<typeof signupRequestSchema>;
 

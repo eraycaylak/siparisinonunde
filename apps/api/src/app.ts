@@ -22,6 +22,7 @@ import devRoutes from './routes/dev/index';
 import healthRoutes from './routes/health';
 import panelConversationRoutes from './routes/panel/conversations';
 import panelCustomerRoutes from './routes/panel/customers';
+import panelLegalRoutes from './routes/panel/legal';
 import panelMenuRoutes from './routes/panel/menu';
 import panelOnboardingRoutes from './routes/panel/onboarding';
 import panelOrderRoutes from './routes/panel/orders';
@@ -122,6 +123,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   await app.register(panelConversationRoutes, { prefix: panel });
   await app.register(panelWhatsappRoutes, { prefix: panel });
   await app.register(panelPushRoutes, { prefix: panel });
+  await app.register(panelLegalRoutes, { prefix: panel });
 
   await app.register(courierRoutes, { prefix: `${API_PREFIX}/courier` });
   await app.register(adminRoutes, { prefix: `${API_PREFIX}/admin` });

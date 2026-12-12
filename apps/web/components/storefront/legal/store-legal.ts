@@ -7,7 +7,7 @@
 import { LEGAL_DOCUMENT_VERSION, MEAL_CARD_BRAND_LABELS, PAYMENT_METHOD_LABELS, isDraftLegalVersion, type MealCardBrand } from '@siparis/core/enums';
 import type { StorefrontView } from '@siparis/core/menu/contracts';
 import { formatMoney } from '@/lib/format';
-import { SITE_NAME } from '@/lib/site';
+import { SITE_DOMAIN, SITE_NAME } from '@/lib/site';
 import { storefrontHref } from '@/lib/storefront-url';
 import { deliveryEtaText } from '../format';
 import {
@@ -24,19 +24,29 @@ import {
 // Künye yardımcıları aynı adlarla buradan da dışa verilir: çağıran dosyalar (checkout, takip sayfası, belge görünümü)
 // tek giriş noktası kullanmaya devam eder.
 export {
+  ETBIS_ROW_LABEL,
   IMPRINT_PLACEHOLDERS,
   availableImprintRows,
+  complaintContact,
+  type ComplaintContact,
+  imprintEtbisUrl,
   imprintRows,
   sellerImprint,
   storeImprint,
   type ImprintInput,
+  type ImprintLegalInput,
   type ImprintRow,
   type LegalBlock,
   type LegalSection,
   type SellerImprint,
 } from './store-legal-imprint';
 
-export const STORE_LEGAL_DOCS = ['aydinlatma', 'on-bilgilendirme', 'mesafeli-satis'] as const;
+/**
+ * İşletmenin yasal sayfaları (/s/{slug}/yasal/{doc}). Dördüncüsü "İşlem rehberi" (00 §9 "İşletme künyesi" madde 4;
+ * Yönetmelik m.5, Bakanlık SSS 9): sözleşmenin adımları, saklanması, hataların düzeltilmesi ve iletişim; kabul
+ * edilen bir sözleşme değil, bilgilendirmedir (kabul kaydına girmez).
+ */
+export const STORE_LEGAL_DOCS = ['aydinlatma', 'on-bilgilendirme', 'mesafeli-satis', 'islem-rehberi'] as const;
 export type StoreLegalDoc = (typeof STORE_LEGAL_DOCS)[number];
 
 /** Sayfa başlıkları. */
@@ -44,6 +54,7 @@ export const STORE_LEGAL_TITLES: Record<StoreLegalDoc, string> = {
   aydinlatma: 'KVKK aydınlatma metni',
   'on-bilgilendirme': 'Ön bilgilendirme formu',
   'mesafeli-satis': 'Mesafeli satış sözleşmesi',
+  'islem-rehberi': 'İşlem rehberi',
 };
 
 /** Bağlantı etiketleri (altbilgi, checkout, takip sayfası). */
@@ -51,16 +62,33 @@ export const STORE_LEGAL_LINK_LABELS: Record<StoreLegalDoc, string> = {
   aydinlatma: 'Aydınlatma metni',
   'on-bilgilendirme': 'Ön bilgilendirme formu',
   'mesafeli-satis': 'Mesafeli satış sözleşmesi',
+  'islem-rehberi': 'İşlem rehberi',
 };
+
+/**
+ * Barındırma sağlayıcısı ve verinin işlendiği yer (00 §12a madde 10). Aydınlatma metni ve paneldeki ETBİS rehberi
+ * (veri tabanı/sunucu ülkesi) AYNI ifadeyi kullanır; biri değişirse öteki de değişir.
+ */
+export const HOSTING_PROVIDER_NAME = 'Cloudflare, Inc.';
+export const HOSTING_LOCATION_TEXT = 'başta ABD ve Avrupa Birliği olmak üzere Türkiye dışındaki veri merkezleri';
+
+/**
+ * Yurt dışı aktarımın BUGÜNKÜ durumu (00 §9 "Platform künyesi…" madde 4): standart sözleşmenin imzası ve Kurum
+ * bildirimi tamamlanmadı. Platform sayfaları (/yasal/dpa, /yasal/alt-isleyenler, /yasal/gizlilik, /yasal/kvkk-aydinlatma)
+ * ile aynı "hazırlanıyor" dili; imza ve bildirim tamamlanınca BURASI ve o sayfalar birlikte değişir (sürüm/özet adımı).
+ */
+export const CROSS_BORDER_TRANSFER_STATUS_TEXT = `Bu aktarımın dayanağı KVKK m.9 uyarınca Kişisel Verileri Koruma Kurulu'nun ilan ettiği standart sözleşmedir (veri işleyenden veri işleyene modülü); Kurum'a bildirimi ${SITE_NAME} yapar. Standart sözleşmenin imzası ve bildirim hazırlanıyor, henüz tamamlanmadı; tamamlandığında tarihler ${SITE_NAME}'in alt işleyen listesinde (${SITE_DOMAIN}/yasal/alt-isleyenler) yayımlanır.`;
+
+/** Platform aydınlatma metni: 5651 trafik kaydının veri sorumlusu Yemek Gelsin'dir (00 §9 madde 5). */
+export const PLATFORM_PRIVACY_NOTICE_URL = `https://${SITE_DOMAIN}/yasal/kvkk-aydinlatma`;
 
 /** Metin sürümü: siparişe bağlanan kabul kaydıyla (legal_acceptances.version) aynı. */
 export const STORE_LEGAL_VERSION = LEGAL_DOCUMENT_VERSION;
 
 /**
- * Yürürlükteki sürüm taslak mı? Kural: taslak metinle sözleşme kurulmaz (08 §7.5; denetim B2).
- * ⚠️ Bu bayrağı henüz hiçbir kapı okumuyor — checkout onay kutusu ve sipariş ucu taslak sürümde de çalışır.
- * Asıl kapı sunucuda, `apps/api/src/routes/store/orders.ts` → `POST /:slug/orders` içinde ve kabul kaydı
- * insert'inden önce olmalıdır; bu bayrak yalnız ekranın aynı ölçüte bağlanması için duruyor.
+ * Yürürlükteki sürüm taslak mı? Kural: taslak metinle sözleşme kurulmaz (08 §7.5; denetim B2). Asıl kapı sunucudadır:
+ * canlı dağıtımda taslak sürümde `POST /store/:slug/orders` 503 döner (`apps/api/src/services/orders/legal-gate.ts`).
+ * Bu bayrak ekranın aynı ölçüte bağlanması için duruyor.
  */
 export const STORE_LEGAL_IS_DRAFT = isDraftLegalVersion(STORE_LEGAL_VERSION);
 
@@ -94,11 +122,13 @@ export function buildStoreLegalDocument(doc: StoreLegalDoc, store: StorefrontVie
   const base = { doc, title: STORE_LEGAL_TITLES[doc], version: STORE_LEGAL_VERSION, imprint };
   switch (doc) {
     case 'aydinlatma':
-      return { ...base, ...privacyNotice(imprint) };
+      return { ...base, ...privacyNotice(imprint, store) };
     case 'on-bilgilendirme':
       return { ...base, ...preInformation(imprint, store) };
     case 'mesafeli-satis':
       return { ...base, ...distanceSalesContract(imprint, store) };
+    case 'islem-rehberi':
+      return { ...base, ...transactionGuide(imprint, store) };
   }
 }
 
@@ -126,7 +156,17 @@ export function legalDocumentPlainText(d: StoreLegalDocument): string {
 // ---------------------------------------------------------------------------
 // KVKK aydınlatma metni (08 §2.4-B iskeleti; saklama 08 §2.8, aktarım 08 §2.11)
 
-function privacyNotice(i: SellerImprint): Pick<StoreLegalDocument, 'intro' | 'sections'> {
+function privacyNotice(i: SellerImprint, store: StorefrontView): Pick<StoreLegalDocument, 'intro' | 'sections'> {
+  // WhatsApp kipi (00 §9 "Platform künyesi…" madde 6): bağlı numara yoksa link modeli — işletmenin WhatsApp Business'ı
+  // kendi kanalıdır, Meta ve iş çözümü sağlayıcısı bizim zincirimizde alıcı değildir.
+  const waMode = store.tenant.whatsappMode ?? null;
+  const linkModel = waMode === null;
+  const whatsappRecipient =
+    waMode === 'shared'
+      ? `Meta Platforms (WhatsApp) ve WhatsApp Business API erişimini sağlayan iş çözümü sağlayıcısı Twilio Inc. (ABD) ya da 360dialog GmbH (Almanya) (yurt dışı): ${SITE_NAME}'in ortak WhatsApp numarası üzerinden yazışma ve sipariş bildirimleri. Bu kanalda mesaj içeriğiniz, telefon numaranız ya da WhatsApp kullanıcı kimliğiniz ve profil adınız yurt dışında işlenir. Adresiniz ve telefon numaranız bildirim mesajlarında tekrarlanmaz; sipariş ayrıntıları yalnız takip sayfasında gösterilir. ${CROSS_BORDER_TRANSFER_STATUS_TEXT}`
+      : waMode === 'own'
+        ? `Meta Platforms (WhatsApp) ve gerekiyorsa WhatsApp Business API erişimini sağlayan iş çözümü sağlayıcısı (yurt dışı): WhatsApp numaramızın resmi WhatsApp Business Platform'a bağlı olması nedeniyle yazışma ve sipariş bildirimleri. Bu kanalda mesaj içeriğiniz, telefon numaranız ya da WhatsApp kullanıcı kimliğiniz ve profil adınız yurt dışında işlenir. Adresiniz ve telefon numaranız bildirim mesajlarında tekrarlanmaz; sipariş ayrıntıları yalnız takip sayfasında gösterilir. Bu aktarımın KVKK m.9 kapsamındaki dayanağı hazırlanıyor, henüz tamamlanmadı.`
+        : null;
   return {
     intro: [
       `${i.legalName} olarak, 6698 sayılı Kişisel Verilerin Korunması Kanunu'nun (KVKK) 10. maddesi uyarınca, web sipariş sayfamızdan ya da WhatsApp sipariş hattımızdan sipariş veren veya bize yazan müşterilerimizi kişisel verilerinin işlenmesi hakkında bilgilendiririz.`,
@@ -139,7 +179,7 @@ function privacyNotice(i: SellerImprint): Pick<StoreLegalDocument, 'intro' | 'se
           p('Kişisel verilerinizin veri sorumlusu, künyesi aşağıda yer alan işletmedir:'),
           { kind: 'facts', rows: imprintRows(i) },
           p(
-            `Sipariş sayfası ve WhatsApp sipariş hattı ${SITE_NAME} yazılım altyapısıyla çalışır. ${SITE_NAME}, verilerinizi yalnız bizim adımıza ve talimatımızla işleyen veri işleyendir; verilerinizi kendi amaçları için kullanmaz, başka işletmelerle paylaşmaz.`,
+            `${linkModel ? 'Sipariş sayfası ve sipariş takip sayfası' : 'Sipariş sayfası, sipariş takip sayfası ve WhatsApp sipariş hattı'} ${SITE_NAME} yazılım altyapısıyla çalışır. ${SITE_NAME}, verilerinizi yalnız bizim adımıza ve talimatımızla işleyen veri işleyendir; verilerinizi kendi amaçları için kullanmaz, başka işletmelerle paylaşmaz.`,
           ),
         ],
       },
@@ -187,14 +227,29 @@ function privacyNotice(i: SellerImprint): Pick<StoreLegalDocument, 'intro' | 'se
         blocks: [
           list([
             `${SITE_NAME} (yazılım altyapı sağlayıcısı, veri işleyen): sipariş sisteminin işletilmesi.`,
-            `Cloudflare, Inc. (${SITE_NAME}'in barındırma hizmet sağlayıcısı, yurt dışı): sipariş sayfasının, takip sayfasının ve verilerin barındırılması ve yedeklenmesi. Verileriniz başta ABD ve Avrupa Birliği olmak üzere Türkiye dışındaki veri merkezlerinde işlenir ve saklanır; sipariş sayfasına bağlandığınızda bağlantınız (IP adresiniz dahil) Cloudflare ağından geçer. Bu aktarım KVKK m.9 uyarınca Kişisel Verileri Koruma Kurulu'nun ilan ettiği standart sözleşmeye dayanır.`,
+            `${HOSTING_PROVIDER_NAME} (${SITE_NAME}'in barındırma hizmet sağlayıcısı, yurt dışı): sipariş sayfasının, takip sayfasının ve verilerin barındırılması ve yedeklenmesi. Verileriniz ${HOSTING_LOCATION_TEXT}nde işlenir ve saklanır; sipariş sayfasına bağlandığınızda bağlantınız (IP adresiniz dahil) Cloudflare ağından geçer. ${CROSS_BORDER_TRANSFER_STATUS_TEXT}`,
             "Türkiye'deki SMS hizmet sağlayıcısı: doğrulama kodunun ve WhatsApp kullanılamadığında sipariş durumu SMS'inin gönderilmesi. Bu mesajlarda yalnız telefon numaranız, kod, işletme adı ve takip bağlantısı yer alır; adresiniz gönderilmez.",
-            "Meta Platforms (WhatsApp) ve WhatsApp Business API erişimini sağlayan iş çözümü sağlayıcısı Twilio Inc. (ABD) ya da 360dialog GmbH (Almanya) (yurt dışı): WhatsApp üzerinden yazışma ve sipariş bildirimleri. Bu kanalda mesaj içeriğiniz, telefon numaranız ya da WhatsApp kullanıcı kimliğiniz ve profil adınız yurt dışında işlenir. Adresiniz ve telefon numaranız bildirim mesajlarında tekrarlanmaz; sipariş ayrıntıları yalnız takip sayfasında gösterilir. Yurt dışına aktarım KVKK m.9 hükümlerine uygun olarak yapılır.",
+            ...(whatsappRecipient ? [whatsappRecipient] : []),
             'Kuryemiz ve teslimatı yapan çalışanımız: siparişin teslimi (ad, telefon, adres, sipariş ve ödeme bilgisi).',
             'Yetkili kamu kurum ve kuruluşları: yasal zorunluluk hâlinde ve talep edilen ölçüde.',
           ]),
+          ...(linkModel
+            ? [
+                p(
+                  `WhatsApp kanalımız: Menü bağlantımızı ve sorularınıza yanıtlarımızı kendi WhatsApp Business hesabımızdan paylaşırız. Bu hesap işletmemizin kendi kanalıdır; ${SITE_NAME} bu yazışmaları görmez ve işlemez. WhatsApp'ta bize yazdığınızda mesajlarınız WhatsApp'ın (Meta Platforms, yurt dışı) kendi koşullarıyla iletilir. Siparişiniz WhatsApp'tan değil, web sipariş sayfasından alınır.`,
+                ),
+              ]
+            : []),
           p(
             'Verileriniz başka işletmelerle paylaşılmaz ve pazarlama amacıyla üçüncü kişilere aktarılmaz. WhatsApp kullanmak istemezseniz web sipariş sayfasını kullanabilir ya da telefonla sipariş verebilirsiniz.',
+          ),
+        ],
+      },
+      {
+        title: 'İnternet trafik kaydı (5651)',
+        blocks: [
+          p(
+            `Sipariş sayfasını ve takip sayfasını barındıran ${SITE_NAME}, 5651 sayılı Kanun kapsamında yer sağlayıcı olarak bu sayfaların internet trafik kaydını (IP adresi, bağlantı zamanı, istenen sayfa adresi, tarayıcı bilgisi) kendi yükümlülüğü için tutar; bu kayıt bakımından veri sorumlusu ${SITE_NAME}'dir, biz değiliz. Kayıt yurt dışında (${HOSTING_PROVIDER_NAME}) 2 yıl saklanır, sonra silinir; bu kayıt düzeni kurulma aşamasındadır. Ayrıntı ve başvuru yolu: ${PLATFORM_PRIVACY_NOTICE_URL}`,
           ),
         ],
       },
@@ -203,13 +258,18 @@ function privacyNotice(i: SellerImprint): Pick<StoreLegalDocument, 'intro' | 'se
         blocks: [
           list([
             'Sipariş notu: sipariş tamamlandıktan (teslim, iptal ya da ret) 30 gün sonra silinir.',
-            'WhatsApp ile paylaştığınız konum, ses kaydı, fotoğraf ve belgeler: 30 gün sonra silinir.',
-            'WhatsApp mesaj içerikleri: 6 ay sonra silinir.',
+            // Link modelinde WhatsApp yazışması işletmenin kendi uygulamasındadır; sistemimizde tutulmaz
+            ...(linkModel
+              ? []
+              : [
+                  'WhatsApp ile paylaştığınız konum, ses kaydı, fotoğraf ve belgeler: 30 gün sonra silinir.',
+                  'WhatsApp mesaj içerikleri: 6 ay sonra silinir.',
+                ]),
             'Sipariş takip bağlantısı: sipariş tamamlandıktan 7 gün sonra geçersiz olur ve sayfadaki kişisel bilgiler artık gösterilmez.',
             "SMS doğrulama kayıtları 30 gün, SMS gönderim kayıtlarındaki telefon numarası en geç 90 gün sonra silinir.",
             'Ad, telefon ve adres bilgileriniz: son siparişiniz ya da son mesajınızdan itibaren en fazla 24 ay boyunca yeni bir işlem olmazsa anonim hâle getirilir.',
             'Sipariş kaydı (ürünler, tutar, tarih, ödeme yöntemi): vergi ve ticaret mevzuatındaki saklama süreleri (VUK m.253, TTK m.82) boyunca saklanır; kaydın kişisel alanları yukarıdaki süre dolunca anonim hâle getirilir.',
-            'İşlem güvenliği kayıtları (IP adresi, erişim kayıtları): 1 yıl.',
+            'Siparişi onayladığınız andaki işlem güvenliği kaydı (IP adresi, tarayıcı ve cihaz bilgisi): 1 yıl.',
             'Silinen veriler en geç 35 gün içinde yedeklerden de silinir.',
           ]),
         ],
@@ -232,7 +292,9 @@ function privacyNotice(i: SellerImprint): Pick<StoreLegalDocument, 'intro' | 'se
           p(
             `Başvurunuzu, Veri Sorumlusuna Başvuru Usul ve Esasları Hakkında Tebliğ'e uygun olarak yazılı biçimde ${writtenContactPhrase(i)} iletebilirsiniz; sorularınız için ${i.phone} numaralı telefondan bize ulaşabilirsiniz. Başvurular en geç 30 gün içinde ücretsiz yanıtlanır; işlemin ayrıca bir maliyet gerektirmesi hâlinde Kişisel Verileri Koruma Kurulu'nun belirlediği tarife uygulanabilir.`,
           ),
-          p("WhatsApp'tan bilgilendirme mesajı almak istemiyorsanız sipariş hattımıza DUR yazabilirsiniz; yeniden almak için BAŞLAT yazmanız yeterlidir."),
+          ...(linkModel
+            ? []
+            : [p("WhatsApp'tan bilgilendirme mesajı almak istemiyorsanız sipariş hattımıza DUR yazabilirsiniz; yeniden almak için BAŞLAT yazmanız yeterlidir.")]),
         ],
       },
     ],
@@ -435,6 +497,77 @@ function distanceSalesContract(i: SellerImprint, store: StorefrontView): Pick<St
             'Sipariş özeti ve takip bağlantısı alıcıya WhatsApp ya da SMS ile iletilir. Onaylanan sözleşme sürümü siparişe bağlanarak saklanır. Sözleşme, alıcının siparişi elektronik ortamda onayladığı anda yürürlüğe girer.',
           ),
         ],
+      },
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// İşlem rehberi (Yönetmelik m.5; Bakanlık SSS 9; 08 §4.7; 00 §9 "İşletme künyesi" madde 4)
+
+function transactionGuide(i: SellerImprint, store: StorefrontView): Pick<StoreLegalDocument, 'intro' | 'sections'> {
+  const slug = store.tenant.slug;
+  const docHref = (doc: StoreLegalDoc) => storeLegalHref(slug, doc);
+  const delivery = store.branch.acceptsDelivery;
+  const pickup = store.branch.acceptsPickup;
+  const fulfilment = delivery && pickup ? 'paket servis ya da gel-al' : delivery ? 'paket servis' : pickup ? 'gel-al' : 'teslim türünü';
+  const etbis = i.etbisUrl
+    ? [
+        {
+          title: 'Elektronik Ticaret Bilgi Sistemi (ETBİS)',
+          blocks: [p(`Satıcı, Ticaret Bakanlığı Elektronik Ticaret Bilgi Sistemi'ne (ETBİS) kayıtlıdır. Kaydı şu bağlantıdan doğrulayabilirsiniz: ${i.etbisUrl}`)],
+        },
+      ]
+    : [];
+  const conduct = i.codeOfConductUrl
+    ? [p(`Satıcının tabi olduğu meslek ve davranış kurallarına şu adresten ulaşabilirsiniz: ${i.codeOfConductUrl}`)]
+    : [];
+  return {
+    intro: [
+      `Bu rehber, ${i.tradeName || i.legalName} sipariş sayfasından nasıl sipariş verileceğini, sözleşmenin nasıl kurulduğunu ve saklandığını, giriş hatalarının nasıl düzeltileceğini anlatır.`,
+      'Sözleşme Türkçe kurulur.',
+    ],
+    sections: [
+      {
+        title: 'Sipariş adımları',
+        blocks: [
+          list([
+            'Menüden ürünü seçin; varsa seçeneklerini ve adedini belirleyip sepete ekleyin.',
+            '"Sepeti gör" ile sepetinizi açın ve "Siparişi tamamla"ya basın.',
+            `"Siparişi tamamla" sayfasında adınızı, telefon numaranızı, teslim türünü (${fulfilment}), paket serviste teslimat adresinizi ve ödeme yöntemini girin.`,
+            'Sayfadaki sipariş özetinde ürünleri, teslimat ücretini ve KDV dahil toplam tutarı kontrol edin; ön bilgilendirme formunu ve mesafeli satış sözleşmesini okuyun.',
+            '"Siparişi onayla"ya bastığınızda sözleşme kurulur ve ödeme yükümlülüğü doğar.',
+            'Siparişin sizin tarafınızdan verildiği WhatsApp ile onaylama ya da SMS doğrulama koduyla teyit edilir. Bu adım bir güvenlik adımıdır, ayrı bir sözleşme onayı değildir.',
+            'Satıcı siparişi onaylar ya da reddeder; durumu takip sayfasından izlersiniz.',
+          ]),
+        ],
+      },
+      {
+        title: 'Sözleşmenin saklanması ve erişim',
+        blocks: [
+          list([
+            'Onayladığınız ön bilgilendirme formunun ve mesafeli satış sözleşmesinin sürümü, onay zamanıyla birlikte siparişinize bağlanarak satıcı adına elektronik ortamda saklanır.',
+            `Belgelerin yürürlükteki metinleri her zaman şu adreslerde okunabilir ve yazdırılabilir: ön bilgilendirme formu ${docHref('on-bilgilendirme')}, mesafeli satış sözleşmesi ${docHref('mesafeli-satis')}, aydınlatma metni ${docHref('aydinlatma')}.`,
+            'Sipariş özeti ve takip bağlantısı WhatsApp sohbetinizde ya da SMS ile size iletilir. Takip sayfası sipariş tamamlandıktan sonra 7 gün açık kalır; siparişin ürünlerini, tutarını ve onayladığınız belgelere bağlantıları gösterir.',
+            'Takip sayfası kapandıktan sonra sözleşmenin ve sipariş kaydının bir örneğini satıcıdan isteyebilirsiniz.',
+          ]),
+        ],
+      },
+      {
+        title: 'Giriş hatalarının düzeltilmesi',
+        blocks: [
+          list([
+            'Sepette ürün adedini değiştirebilir ya da ürünü çıkarabilirsiniz.',
+            '"Siparişi tamamla" sayfasında adınızı, telefon numaranızı, teslim türünü, adresinizi ve ödeme yöntemini "Siparişi onayla"ya basmadan önce istediğiniz kadar düzeltebilirsiniz; sipariş özeti her değişiklikte yeniden hesaplanır.',
+            '"Siparişi onayla"ya basmadıkça sözleşme kurulmaz ve hiçbir yükümlülük doğmaz; sayfadan çıkmanız yeterlidir.',
+            'Onaydan sonra bir hata fark ederseniz, satıcı siparişi onaylamadan önce takip sayfasından siparişi iptal edip yeniden verebilirsiniz. Satıcı onayladıktan sonraki değişiklik için satıcıyı arayın.',
+          ]),
+        ],
+      },
+      ...etbis,
+      {
+        title: 'Satıcı ve iletişim',
+        blocks: [{ kind: 'facts', rows: imprintRows(i) }, p(complaintText(i)), ...conduct, p(PLATFORM_ROLE_TEXT)],
       },
     ],
   };

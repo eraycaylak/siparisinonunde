@@ -22,6 +22,7 @@ const WEB = join(ROOT, 'apps/web');
 /** Metin sürümüyle birlikte dondurulan içerik özeti. Metin değişirse bu değer de değişir (08 §7.5). */
 const PINNED_TEXT_DIGEST: Record<string, string> = {
   '2026-09-28-taslak': '0fb5c574496153a3a8855b79a3e1a15c7ac34b062e70c69c7153e05371c2d54f',
+  '2026-12-11-taslak': '9fd6f9df7dc0d0c13b01cd2e6bb5c7453d5c1bea66a98190ef8a7ec868ce541d',
 };
 
 /** Satır bazlı muafiyet işareti: aynı satırda ya da bir üst satırda geçerse o satır taranmaz. */
@@ -50,6 +51,13 @@ const TEXT_SOURCES = [
   'apps/web/components/storefront/legal/store-legal-imprint.ts',
   ...legalPageFiles(),
 ];
+
+/**
+ * Yalnız içerik özetine giren kaynaklar (yer tutucu taraması dışında: kod ağırlıklıdır, düzenli ifadeleri köşeli
+ * parantez kuralına takılır). Vitrin metinlerine basılan etiketler (künyede ve ön bilgilendirme/mesafeli satışta
+ * "İşletme türü") ve vitrinin "İletişim" bölümündeki "Talep ve şikâyet" kutusu da metnin parçasıdır.
+ */
+const DIGEST_ONLY_SOURCES = ['packages/core/src/settings/imprint.ts', 'apps/web/components/storefront/legal/store-legal-links.tsx'];
 
 /** Yer tutucu taraması: metin kaynakları + yalnız çizim yapan kabuklar (künye sayfası, yasal metin kabı). */
 const SCANNED = [...TEXT_SOURCES, 'apps/web/app/(marketing)/kunye/page.tsx', 'apps/web/components/marketing/legal-page.tsx'];
@@ -92,8 +100,8 @@ function checkVersion(): void {
   if (isDraftLegalVersion(LEGAL_DOCUMENT_VERSION)) {
     errors.push(
       `Yasal metin sürümü taslak: "${LEGAL_DOCUMENT_VERSION}". Avukat onayından sonra packages/core/src/enums.ts ` +
-        'içindeki LEGAL_DOCUMENT_VERSION tarihli yayın sürümüne çevrilmelidir. UYARI: taslak sürümde sipariş ucunu ' +
-        'kapatan fail-closed kapı henüz yazılmadı (08 §7.5), yani şu an taslak metinle sözleşme kuruluyor.',
+        'içindeki LEGAL_DOCUMENT_VERSION tarihli yayın sürümüne çevrilmelidir. Canlı dağıtımda (NODE_ENV=production + ' +
+        'DEPLOY_ENV=production) taslak sürümde sipariş ucu 503 döner (apps/api/src/services/orders/legal-gate.ts, 08 §7.5).',
     );
   } else {
     notes.push(`Yasal metin sürümü yayınlanmış: ${LEGAL_DOCUMENT_VERSION}`);
@@ -130,7 +138,7 @@ function checkNavTargets(): void {
 // 3c — İçerik özeti
 function textDigest(): string {
   const hash = createHash('sha256');
-  for (const path of TEXT_SOURCES) hash.update(`${path}\n${read(path)}\n`);
+  for (const path of [...TEXT_SOURCES, ...DIGEST_ONLY_SOURCES]) hash.update(`${path}\n${read(path)}\n`);
   return hash.digest('hex');
 }
 

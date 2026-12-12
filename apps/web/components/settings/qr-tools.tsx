@@ -13,6 +13,7 @@ import { RadioGroup } from '@/components/ui/radio-group';
 import { formatPhone } from '@/lib/format';
 import { useOnboarding, useTenantSettings } from './api';
 import { Section, SettingsError, SettingsLoading } from './settings-shell';
+import { ShareGuide } from './share-guide';
 import { displayUrl, publicQrUrl, publicStorefrontUrl, waMeUrl } from './urls';
 
 const HEADLINES = ['WhatsApp’tan doğrudan sipariş verin', 'Menümüz cebinizde', 'Komisyonsuz, doğrudan bizden sipariş'];
@@ -139,6 +140,8 @@ export function QrTools() {
           </p>
         ) : null}
       </Section>
+
+      <ShareGuide businessName={t.name} menuUrl={qrUrl ?? (slug && origin ? publicStorefrontUrl(slug) : null)} />
 
       <Section title="Afiş ve paket kartı" description="İşletme adınız ve renginiz öne çıkar; platform logosu ya da tanıtımı basılmaz. QR’ı okutamayan müşteri için QR’ın kısa bağlantısı (alan adıyla) yazılır.">
         <RadioGroup legend="Başlık" variant="chips" value={headline} onValueChange={setHeadline} options={HEADLINES.map((h) => ({ value: h, label: h }))} />

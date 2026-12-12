@@ -29,11 +29,13 @@ const ROWS: Subprocessor[] = [
     purpose: 'Barındırma: uygulama sunucusu, veritabanı, görsel ve veritabanı yedekleri, alan adı yönetimi, CDN ve TLS sonlandırma.',
     data: 'Tüm veri kategorileri: işletme yetkilisi ve personel bilgileri, son müşteri adı, telefonu, adresi, siparişleri ve yazışmaları, IP ve oturum kayıtları.',
     location: 'Yurt dışı (Amerika Birleşik Devletleri ve Avrupa Birliği ağırlıklı küresel ağ).',
-    transfer: 'KVKK m.9 standart sözleşmesi (veri işleyenden veri işleyene modülü) ve imzadan sonra Kurum bildirimi.',
+    transfer:
+      'KVKK m.9 standart sözleşmesi, iki modül: işletmelerin son müşteri verisi için veri işleyenden veri işleyene, Yemek Gelsin’in kendi veri sorumlusu olduğu veriler için veri sorumlusundan veri işleyene. Kurum bildirimini veri aktaran Yemek Gelsin yapar. Durum: hazırlanıyor (imza ve bildirim henüz yapılmadı).',
   },
   {
     name: 'Meta Platforms (WhatsApp Business Platform)',
-    purpose: 'WhatsApp üzerinden sipariş mesajlarının iletilmesi, sipariş durumu bildirimleri ve mesaj şablonlarının onayı.',
+    purpose:
+      'Geçiş döneminde platformun ortak WhatsApp numarasında ve işletmenin numarası Yemek Gelsin adına sözleşme yapılmış bir iş çözümü sağlayıcısı üzerinden bağlandığında: sipariş mesajlarının iletilmesi, sipariş durumu bildirimleri ve mesaj şablonlarının onayı. Varsayılan kullanımda işletmenin kendi WhatsApp Business uygulaması işletme ile Meta arasındadır; Meta bu kullanımda alt işleyenimiz değildir. Üst pakette işletmenin WhatsApp hesabı doğrudan işletme adına resmi API’ye bağlandığında (Tech Provider yolu) hesap işletmenindir ve Meta büyük olasılıkla işletmenin doğrudan veri işleyenidir; bu durumda Meta bu listede yer almaz ve aktarım yükü işletme ile Meta arasındaki ilişkide değerlendirilir.',
     data: 'Mesaj içeriği, telefon numarası ya da WhatsApp kullanıcı kimliği, profil adı, gönderilen medya.',
     location: 'Yurt dışı.',
     transfer: 'KVKK m.9 kapsamında değerlendirilir; sağlayıcının Kurul standart sözleşmesini imzalaması sağlanamazsa yazılı aktarım risk değerlendirmesi yapılır. Mesajlarda adres ve sipariş ayrıntısı tekrarlanmaz, ayrıntı yalnız takip sayfasında gösterilir.',
@@ -44,7 +46,8 @@ const ROWS: Subprocessor[] = [
       'Platformun ortak WhatsApp numarasının teknik bağlantısı: mesaj gönderimi, gelen mesaj ve teslim durumlarının iletilmesi. Aynı anda yalnız biri kullanılır; hangisinin kullanıldığı yapılandırmayla belirlenir.',
     data: 'Mesaj içeriği, alıcı telefon numarası, WhatsApp profil adı, medya bağlantıları, teslim durumları.',
     location: 'Yurt dışı: Twilio Amerika Birleşik Devletleri, 360dialog Almanya.',
-    transfer: 'KVKK m.9 standart sözleşmesi (veri işleyenden veri işleyene modülü) ve Kurum bildirimi. Kullanılmayan sağlayıcının erişim anahtarları silinir.',
+    transfer:
+      'KVKK m.9 standart sözleşmesi (veri işleyenden veri işleyene modülü); Kurum bildirimini Yemek Gelsin yapar. Durum: hazırlanıyor (imza ve bildirim henüz yapılmadı). Kullanılmayan sağlayıcının erişim anahtarları silinir.',
   },
   {
     name: 'Netgsm (SMS hizmet sağlayıcısı)',
@@ -142,10 +145,17 @@ export default function SubprocessorsPage() {
         {
           title: 'Aktarım dayanağı belgeleri',
           body: (
-            <p>
-              Yurt dışı alt işleyenler için imzalanan standart sözleşmelerin ve Kurum’a yapılan bildirimlerin tarihleri kayıt altında
-              tutulur. İşletme, kendi veri sorumlusu yükümlülüğü için bu bilgileri {SUPPORT_EMAIL} adresinden yazılı olarak isteyebilir.
-            </p>
+            <>
+              <p>
+                <strong>Bugünkü durum:</strong> yurt dışı alt işleyenlerle standart sözleşmelerin imzası ve Kurum bildirimi{' '}
+                <strong>hazırlanıyor</strong>; henüz hiçbiri tamamlanmadı. Bu yüzden bu sayfada imza ya da bildirim tarihi yer almıyor.
+              </p>
+              <p>
+                Her imza ve bildirim tamamlandığında tarihleri bu sayfada ilgili sağlayıcının satırında yayımlanır ve işletmelere bildirilir
+                (veri işleme sözleşmesi, “Yurt dışına aktarım”). Kurum bildirimini veri aktaran taraf olarak {SITE_NAME} yapar. İşletme, kendi
+                veri sorumlusu yükümlülüğü için bildirim belgesinin bir örneğini {SUPPORT_EMAIL} adresinden yazılı olarak isteyebilir.
+              </p>
+            </>
           ),
         },
         {

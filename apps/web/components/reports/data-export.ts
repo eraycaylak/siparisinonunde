@@ -24,6 +24,14 @@ export const EXPORT_MAX_DAYS = 366;
 /** Tarih verilmezse siparişlerde kullanılan dönem (gün) — sunucudaki `EXPORT_DEFAULT_DAYS` aynası. */
 export const EXPORT_DEFAULT_DAYS = 30;
 
+/**
+ * Müşteri dosyası seçilince gösterilen İYS uyarısı (00 §9 "Kırmızı çizgi korumaları" madde 3; 08 §3). Dosyanın her
+ * satırında `pazarlama_onayi` sütunu vardır: Faz 1'de ticari ileti onayı toplanmadığı için değer `onay_yok` ya da
+ * `reddetti`'dir.
+ */
+export const CUSTOMER_EXPORT_IYS_WARNING =
+  "Bu liste kampanya listesi değildir. Dosyadaki “pazarlama_onayi” sütunu her müşterinin ticari ileti onayı durumunu gösterir: “onay_yok” onay alınmadığını, “reddetti” müşterinin kampanya mesajlarını reddettiğini söyler. Bu kişilere kampanya, indirim ya da menü tanıtımı göndermek ticari iletidir; işletmenizin İYS (İleti Yönetim Sistemi) kaydı ve her alıcının önceden verdiği onay gerekir.";
+
 /** Aynanın kaynağı: testte ve incelemede hangi sunucu dosyasına bakılacağı yazılı kalsın. */
 export const EXPORT_RANGE_MIRROR = 'apps/api/src/services/reports/export.ts' as const;
 

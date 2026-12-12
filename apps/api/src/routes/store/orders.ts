@@ -342,8 +342,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
               sourceMeta: {
                 // Konumsuz seçilen poligon/yarıçap bölgesi: ücret/minimum müşteri beyanına dayanır (kartta işaretli)
                 ...(body.fulfillmentType === 'delivery' && zoneMatch?.declared ? { zoneDeclared: true } : {}),
-                // Hangi metni onayladı (08 §7.5): sürüm + metin içerik özeti. `legal_acceptances`'ta özet kolonu
-                // olmadığı için kanıt siparişe yazılır (raporda DIŞ BAĞIMLILIK: legal_acceptances.text_digest).
+                // Hangi metni onayladı (08 §7.5): sürüm + metin içerik özeti. Özet 0906'dan beri kabul satırında da
+                // (`legal_acceptances.text_digest`); siparişteki kopya geriye uyumluluk için kalır.
                 legal: { version: LEGAL_DOCUMENT_VERSION, textDigest: legalGate.textDigest },
               },
             },
@@ -355,6 +355,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
               orderId: created.id,
               document,
               version: LEGAL_DOCUMENT_VERSION,
+              textDigest: legalGate.textDigest,
               ip: clientIp(request),
               userAgent: request.headers['user-agent']?.slice(0, 300) ?? null,
             })),

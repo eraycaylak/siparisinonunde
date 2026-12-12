@@ -40,6 +40,7 @@ test('WhatsApp bağlı olmayan işletme: SMS koduyla doğrulama ve onayın SMS i
       password: 'e2e-parola-123',
       city: 'Yozgat',
       acceptTerms: true,
+      acceptDpa: true,
     },
   });
   expect(signup.ok(), await signup.text()).toBeTruthy();
@@ -68,7 +69,18 @@ test('WhatsApp bağlı olmayan işletme: SMS koduyla doğrulama ve onayın SMS i
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
 
   // --- Kapı 1 (web_live_at): künye, şube adresi ve bölge tamamlanmadan vitrin sipariş almaz (ordering_closed)
-  const imprint = await owner.patch('/api/v1/panel/tenant', { data: { legalName: 'Deneme Sahip', taxNo: '12345678901', address: 'Yozgat Merkez' } });
+  // Künye tamlığı (00 §9 "İşletme künyesi"): esnafta tür, ad-soyad, VKN/TCKN, adres, e-posta, KEP ve meslek odası
+  const imprint = await owner.patch('/api/v1/panel/tenant', {
+    data: {
+      legalEntityKind: 'tradesman',
+      legalName: 'Deneme Sahip',
+      taxNo: '12345678901',
+      address: 'Yozgat Merkez',
+      email: 'deneme@e2e.test',
+      kepAddress: 'deneme.sahip@hs01.kep.tr',
+      professionalChamber: 'Yozgat Esnaf ve Sanatkârlar Odası',
+    },
+  });
   expect(imprint.ok(), await imprint.text()).toBeTruthy();
   const address = await owner.patch(`/api/v1/panel/branches/${branchId}`, { data: { addressLine: 'Lise Cad. 5', lat: 39.82, lng: 34.81 } });
   expect(address.ok(), await address.text()).toBeTruthy();

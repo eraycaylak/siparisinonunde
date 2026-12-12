@@ -29,7 +29,7 @@ beforeAll(async () => {
     method: 'POST',
     url: '/api/v1/auth/signup',
     headers: { 'x-forwarded-for': '10.44.0.1' },
-    body: { businessName: 'Kurulum Pide', ownerName: 'Eray Çaylak', phone: '0532 765 43 21', email: 'eray@kurulum.test', password: 'kurulum123', acceptTerms: true },
+    body: { businessName: 'Kurulum Pide', ownerName: 'Eray Çaylak', phone: '0532 765 43 21', email: 'eray@kurulum.test', password: 'kurulum123', acceptTerms: true, acceptDpa: true },
   });
   expect(signup.statusCode, signup.body).toBe(201);
   owner = cookieFrom(signup);
@@ -81,6 +81,22 @@ describe('adımları tamamla → test siparişi → canlıya geç', () => {
     await applyWaMode(ctx.db, ctx.config, tenantId, 'own');
     expect(
       (await req('PATCH', '/tenant', owner, { legalName: 'Eray Çaylak', taxNo: '12345678901', address: 'Yozgat Merkez' })).statusCode,
+    ).toBe(200);
+    // Künye tamlığı Kapı 1 ölçütüdür (00 §9 "İşletme künyesi" madde 2): tür, e-posta, KEP ve meslek odası da gerekir
+    const partial = (await req('GET', '/onboarding', owner)).json();
+    expect(stepOf(partial, 'business_info').done).toBe(false);
+    expect(stepOf(partial, 'business_info').missing).toEqual(
+      expect.arrayContaining(['İşletme türü (tacir ya da esnaf)', 'KEP adresi', 'Meslek odası']),
+    );
+    expect(
+      (
+        await req('PATCH', '/tenant', owner, {
+          legalEntityKind: 'tradesman',
+          email: 'iletisim@kurulum.test',
+          kepAddress: 'Eray.Caylak@hs01.kep.tr',
+          professionalChamber: 'Yozgat Esnaf ve Sanatkârlar Odası',
+        })
+      ).statusCode,
     ).toBe(200);
     expect((await req('PATCH', `/branches/${branchId}`, owner, { addressLine: 'Lise Cad. 5', lat: 39.82, lng: 34.81 })).statusCode).toBe(200);
     await createProduct(ctx.db, tenantId, { name: 'Kuşbaşılı Pide', priceKurus: 22000 });

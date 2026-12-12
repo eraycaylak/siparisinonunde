@@ -309,6 +309,21 @@ describe('notlar /admin/tenants/:id/notes', () => {
     expect(del.statusCode, del.body).toBe(200);
     expect((await get(`/tenants/${a.tenantId}/notes`, p.finance.cookie)).json().items).toHaveLength(0);
   });
+
+  it('müşteri şikâyeti işletmeye iletildi kaydı (00 §9 "Kırmızı çizgi korumaları" madde 5): yalnız o işletmede görünür', async () => {
+    const res = await post(`/tenants/${a.tenantId}/notes`, p.support_agent.cookie, {
+      body: 'Sipariş #1042 (10.12.2026) şikâyeti işletmenin künyedeki e-posta adresine iletildi.',
+      tags: ['complaint_forwarded', 'email'],
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json().tags).toEqual(['complaint_forwarded', 'email']);
+    const listA = (await get(`/tenants/${a.tenantId}/notes`, p.finance.cookie)).json();
+    expect(listA.items.some((n: { tags: string[] }) => n.tags.includes('complaint_forwarded'))).toBe(true);
+    const listB = (await get(`/tenants/${b.tenantId}/notes`, p.finance.cookie)).json();
+    expect(listB.items.some((n: { tags: string[] }) => n.tags.includes('complaint_forwarded'))).toBe(false);
+    // İşletme kullanıcısı admin notlarına erişemez
+    expectError(await get(`/tenants/${a.tenantId}/notes`, a.ownerCookie), 403, 'forbidden');
+  });
 });
 
 describe('GET /admin/whatsapp', () => {
@@ -406,7 +421,7 @@ describe('bayraklar /admin/flags', () => {
       method: 'POST',
       url: '/api/v1/auth/signup',
       headers: { 'x-forwarded-for': '10.9.9.9' },
-      body: { businessName: 'Yeni Kafe', ownerName: 'Ali Veli', phone: '05321230000', email: 'yeni@kafe.test', password: 'parola1234', acceptTerms: true },
+      body: { businessName: 'Yeni Kafe', ownerName: 'Ali Veli', phone: '05321230000', email: 'yeni@kafe.test', password: 'parola1234', acceptTerms: true, acceptDpa: true },
     });
     expectError(signup, 403, 'signup_closed');
 

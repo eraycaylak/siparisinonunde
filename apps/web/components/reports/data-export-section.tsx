@@ -22,6 +22,7 @@ import { RadioGroup, type RadioOption } from '@/components/ui/radio-group';
 import { Select, type SelectOption } from '@/components/ui/select';
 import { toIstanbulDateKey } from '@/lib/format';
 import {
+  CUSTOMER_EXPORT_IYS_WARNING,
   EXPORT_DEFAULT_DAYS,
   EXPORT_MAX_DAYS,
   addDays,
@@ -38,7 +39,7 @@ import {
 
 const KIND_OPTIONS: readonly RadioOption<ExportKind>[] = [
   { value: 'orders', label: 'Siparişler', description: 'Sipariş no, durum, kanal, tutarlar, ürünler. Test siparişleri dosyaya girmez.' },
-  { value: 'customers', label: 'Müşteriler', description: 'Ad, telefon, WhatsApp durumu, not. Silinmesini isteyen müşteriler dosyada yer almaz.' },
+  { value: 'customers', label: 'Müşteriler', description: 'Ad, telefon, WhatsApp durumu, not, pazarlama onayı durumu. Silinmesini isteyen müşteriler dosyada yer almaz.' },
 ];
 
 const FORMAT_OPTIONS: readonly SelectOption[] = [
@@ -181,6 +182,12 @@ export function DataExportSection({ supportSession = false }: DataExportSectionP
             <Select value={format} options={FORMAT_OPTIONS} onChange={(e) => setFormat(e.target.value as ExportFormat)} />
           </Field>
         </div>
+
+        {kind === 'customers' ? (
+          <Alert variant="warning" title="Ticari ileti ve İYS">
+            {CUSTOMER_EXPORT_IYS_WARNING}
+          </Alert>
+        ) : null}
 
         {kind === 'customers' ? (
           <div className="flex flex-wrap items-center gap-3">

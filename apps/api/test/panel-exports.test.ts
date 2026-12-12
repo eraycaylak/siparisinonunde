@@ -1,7 +1,7 @@
 // Toplu dışa aktarma (açık soru 10): tenant yalıtımı, rol kapısı, şube kapsamı, kişisel veri kademesi,
 // hız sınırı, KVKK silinmiş müşterinin dosyada görünmemesi, CSV/JSON biçimi ve formül enjeksiyonu.
 
-import { branches, customerErasures } from '@siparis/db';
+import { branches, conversationBotState, conversations, customerErasures, waAccounts } from '@siparis/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { activeExportCount, EXPORT_MAX_CONCURRENT, EXPORT_RATE_LIMIT, resetExportLimits } from '../src/routes/panel/exports';
@@ -22,6 +22,7 @@ let manager: { cookie: string };
 let branchManager: { cookie: string };
 let support: string;
 let erasedId: string;
+let optedOutName: string;
 
 const P = '/api/v1/panel';
 const req = (url: string, cookie?: string) => ctx.request({ method: 'GET', url: `${P}${url}`, cookie });
@@ -48,7 +49,22 @@ beforeAll(async () => {
   const erased = await createCustomer(ctx.db, a.tenantId, { name: 'Silinecek', phone: '+905327776655' });
   erasedId = erased.id;
   await ctx.db.insert(customerErasures).values({ tenantId: a.tenantId, customerId: erased.id });
-  await createCustomer(ctx.db, b.tenantId, { name: 'Başka Tenant Müşterisi', phone: '+905321230000' });
+  const bCustomer = await createCustomer(ctx.db, b.tenantId, { name: 'Başka Tenant Müşterisi', phone: '+905321230000' });
+
+  // Pazarlama reddi ("DUR"): A'da bir müşteri, B'de aynı durumda başka müşteri (yalıtım)
+  optedOutName = 'Kampanya İstemeyen';
+  const optedOut = await createCustomer(ctx.db, a.tenantId, { name: optedOutName, phone: '+905324445566' });
+  for (const [tenantId, branchId, customerId, phone] of [
+    [a.tenantId, a.branchId, optedOut.id, '+905550000101'],
+    [b.tenantId, b.branchId, bCustomer.id, '+905550000102'],
+  ] as const) {
+    const [acc] = await ctx.db
+      .insert(waAccounts)
+      .values({ tenantId, branchId, provider: 'mock', webhookToken: `wh-exp-${tenantId}`, status: 'connected', displayPhone: phone })
+      .returning();
+    const [conv] = await ctx.db.insert(conversations).values({ tenantId, branchId, waAccountId: acc!.id, customerId }).returning();
+    await ctx.db.insert(conversationBotState).values({ conversationId: conv!.id, tenantId, marketingOptOutAt: new Date() });
+  }
 
   const base = { tenantId: a.tenantId, branchId: a.branchId };
   await insertOrder(ctx.db, {
@@ -251,6 +267,26 @@ describe('GET /panel/exports/customers.csv', () => {
   it('yetki: kasiyer indiremez', async () => {
     expectError(await req('/exports/customers.csv', cashier.cookie), 403, 'forbidden');
     expectError(await req('/exports/customers.json', kitchen.cookie), 403, 'forbidden');
+  });
+
+  it('her satırda pazarlama onayı durumu: onay yok ya da reddetti (İYS; 00 §9 "Kırmızı çizgi korumaları" madde 3)', async () => {
+    const csv = await req('/exports/customers.csv', a.ownerCookie);
+    expect(csv.statusCode, csv.body).toBe(200);
+    const lines = csv.body.replace(/^\uFEFF/, '').trim().split('\r\n');
+    const header = lines[0]!.split(';');
+    expect(header.at(-1)).toBe('pazarlama_onayi');
+    const col = header.length - 1;
+    for (const line of lines.slice(1)) expect(['onay_yok', 'reddetti']).toContain(line.split(';').at(-1));
+    expect(lines.find((l) => l.startsWith('Ayşe Yılmaz;'))!.split(';')[col]).toBe('onay_yok');
+    expect(lines.find((l) => l.startsWith(`${optedOutName};`))!.split(';')[col]).toBe('reddetti');
+
+    const json = JSON.parse((await req('/exports/customers.json', a.ownerCookie)).body) as { rows: { name: string; marketingConsent: string }[] };
+    expect(json.rows.find((r) => r.name === 'Ayşe Yılmaz')!.marketingConsent).toBe('none');
+    expect(json.rows.find((r) => r.name === optedOutName)!.marketingConsent).toBe('opted_out');
+    // Tenant yalıtımı: B'nin reddi ve müşterisi A'nın dosyasına girmez
+    expect(json.rows.some((r) => r.name === 'Başka Tenant Müşterisi')).toBe(false);
+    const jsonB = JSON.parse((await req('/exports/customers.json', b.ownerCookie)).body) as { rows: { name: string; marketingConsent: string }[] };
+    expect(jsonB.rows.map((r) => [r.name, r.marketingConsent])).toEqual([['Başka Tenant Müşterisi', 'opted_out']]);
   });
 
   it('silinmiş müşteri kaydı gerçekten duruyor (test kurulumu doğru)', async () => {

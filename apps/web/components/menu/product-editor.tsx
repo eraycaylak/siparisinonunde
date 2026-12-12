@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { ImagePlus, Trash2, TriangleAlert, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { MENU_LIMITS, suggestRestricted, type PanelMenuResponse, type PanelProduct } from '@siparis/core/menu/contracts';
+import { MENU_LIMITS, suggestRestricted, suggestRestrictedCategory, type PanelMenuResponse, type PanelProduct } from '@siparis/core/menu/contracts';
 import { ResponsiveImage } from '@/components/common/responsive-image';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -60,8 +60,13 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
   const fileRef = useRef<HTMLInputElement>(null);
 
   const groupsById = useMemo(() => new Map(menu.optionGroups.map((g) => [g.id, g])), [menu.optionGroups]);
-  const suggest = !waRestricted && suggestRestricted(name, description);
+  const categoryName = menu.categories.find((c) => c.id === categoryId)?.name ?? null;
+  const textChanged =
+    !product || product.name !== name.trim() || (product.description ?? '') !== description.trim() || product.categoryId !== categoryId;
+  const suggest = !waRestricted && textChanged && (suggestRestricted(name, description) || suggestRestrictedCategory(categoryName));
   const removingRestriction = Boolean(product?.waRestricted) && !waRestricted;
+  // Sunucu anahtar kelimeye uyan ürünü kendisi işaretler; bayraksız kalması için sebep gerekir (00 §9 madde 4)
+  const needsReason = removingRestriction || suggest;
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
@@ -112,14 +117,12 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
       optionGroupIds: groupIds,
     };
     try {
+      const reason = needsReason && restrictionReason.trim() ? { waRestrictedReason: restrictionReason.trim() } : {};
       if (product) {
-        await menuApi.updateProduct(product.id, {
-          ...body,
-          ...(removingRestriction && restrictionReason.trim() ? { waRestrictedReason: restrictionReason.trim() } : {}),
-        });
+        await menuApi.updateProduct(product.id, { ...body, ...reason });
         toast.success('Ürün kaydedildi.');
       } else {
-        await menuApi.createProduct(body);
+        await menuApi.createProduct({ ...body, ...reason });
         toast.success('Ürün eklendi.');
       }
       await invalidate();
@@ -262,12 +265,17 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
           description="İşaretli ürün storefront'ta ve WhatsApp'ta gösterilmez, sepete eklenemez."
         />
         {suggest ? (
-          <Alert variant="warning" title="Bu ürün WhatsApp'ta satılamaz olabilir">
-            Adında ya da açıklamasında alkol, tütün, tüp veya ilaç geçiyor. Meta kuralları gereği bu ürünleri işaretleyin.
+          <Alert variant="warning" title="Bu ürün online satılamaz olabilir">
+            Adında, açıklamasında ya da kategorisinde alkol, tütün, tüp veya ilaç geçiyor. Kaydettiğinizde ürün otomatik
+            işaretlenir. Ürün bunlardan biri değilse aşağıya sebebini yazın.
           </Alert>
         ) : null}
-        {removingRestriction ? (
-          <Field label="Kaldırma sebebi" hint="Denetim kaydına yazılır.">
+        {needsReason ? (
+          <Field
+            label={removingRestriction ? 'Kaldırma sebebi' : 'İşaretlememe sebebi'}
+            hint="En az 3 karakter. Denetim kaydına yazılır."
+            error={errors.waRestrictedReason}
+          >
             <Input value={restrictionReason} onChange={(e) => setRestrictionReason(e.target.value)} maxLength={200} />
           </Field>
         ) : null}

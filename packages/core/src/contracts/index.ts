@@ -4,3 +4,4 @@ export * from './orders';
 export * from './store';
 export * from './events';
 export * from './whatsapp';
+export * from './legal';

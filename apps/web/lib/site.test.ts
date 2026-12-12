@@ -1,10 +1,11 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { LEGAL_DOCUMENT_VERSION } from '@siparis/core/enums';
 import {
   DEMO_NOTICE,
+  LEGAL_ENTITY_HEADING,
   LEGAL_ENTITY_NOT_APPLICABLE,
   LEGAL_NAV,
   LEGAL_TEXT_VERSION,
@@ -13,6 +14,7 @@ import {
   demoStoreSlug,
   isDemoBannerEnabled,
   isLeadFormEnabled,
+  legalEntityContactRows,
   legalEntityRows,
   resolveLegalEntity,
 } from './site';
@@ -23,6 +25,7 @@ const FULL_ENTITY = {
   address: 'Örnek Mahallesi 1. Sokak No 1, Merkez / Yozgat',
   email: 'kunye@ornek.example',
   phone: '+903540000000',
+  kep: 'ornek@hs01.kep.tr',
   taxOffice: 'Yozgat',
   taxNo: '1234567890',
 };
@@ -84,36 +87,87 @@ describe('künye yapılandırması (6563 m.3; 08 §4.7)', () => {
     expect(entity.address).not.toMatch(/[[\]]/);
   });
 
+  it('KEP her türde zorunludur (08 §4.7; 00 §12a madde 11 hukuki araştırması)', () => {
+    const entity = resolveLegalEntity({ ...FULL_ENTITY, kep: undefined });
+    expect(entity.isConfigured).toBe(false);
+    expect(entity.missing).toEqual(['LEGAL_ENTITY_KEP']);
+    expect(entity.kep).toBe('Eksik yapılandırma: LEGAL_ENTITY_KEP');
+    expect(resolveLegalEntity({ ...FULL_ENTITY, type: 'Anonim şirket', mersis: '0123456789012345', kep: '' }).missing).toEqual([
+      'LEGAL_ENTITY_KEP',
+    ]);
+  });
+
+  it('tacirde MERSİS zorunludur, esnaf/şahısta isteğe bağlıdır', () => {
+    const merchant = resolveLegalEntity({ ...FULL_ENTITY, type: 'Limited şirket' });
+    expect(merchant.kind).toBe('merchant');
+    expect(merchant.missing).toEqual(['LEGAL_ENTITY_MERSIS']);
+    expect(resolveLegalEntity({ ...FULL_ENTITY, type: 'Limited şirket', mersis: '0123456789012345' }).isConfigured).toBe(true);
+    const tradesman = resolveLegalEntity(FULL_ENTITY);
+    expect(tradesman.kind).toBe('tradesman');
+    expect(tradesman.isConfigured).toBe(true);
+    expect(tradesman.mersis).toBe(LEGAL_ENTITY_NOT_APPLICABLE);
+  });
+
   it('e-posta boşsa marka adresine düşer, isteğe bağlı alanlar "Yok" olur', () => {
     const entity = resolveLegalEntity({ ...FULL_ENTITY, email: undefined });
     expect(entity.email).toBe(SUPPORT_EMAIL);
     expect(entity.missing).toEqual([]);
     expect(entity.mersis).toBe(LEGAL_ENTITY_NOT_APPLICABLE);
     expect(entity.chamber).toBe(LEGAL_ENTITY_NOT_APPLICABLE);
-    expect(entity.kep).toBe(LEGAL_ENTITY_NOT_APPLICABLE);
   });
 
   it('isteğe bağlı alan doluysa olduğu gibi yazılır', () => {
-    const entity = resolveLegalEntity({ ...FULL_ENTITY, mersis: '0123456789012345', kep: 'ornek@hs01.kep.tr' });
+    const entity = resolveLegalEntity({ ...FULL_ENTITY, mersis: '0123456789012345', chamber: 'Yozgat Esnaf Odası' });
     expect(entity.mersis).toBe('0123456789012345');
-    expect(entity.kep).toBe('ornek@hs01.kep.tr');
+    expect(entity.chamber).toBe('Yozgat Esnaf Odası');
   });
 
-  it('künye satırları 6563 m.3 alanlarının hepsini taşır', () => {
+  it('künye satırları 6563 m.3 alanlarının hepsini "İletişim" sırasıyla taşır: esnaf/şahıs', () => {
+    expect(LEGAL_ENTITY_HEADING).toBe('İletişim');
     const rows = legalEntityRows(resolveLegalEntity(FULL_ENTITY));
     expect(rows.map((r) => r.label)).toEqual([
-      'Unvan',
-      'Şirket türü',
-      'Adres',
       'E-posta',
       'Telefon',
-      'Vergi dairesi',
-      'Vergi / T.C. kimlik no',
-      'MERSİS no',
-      'Meslek odası',
       'KEP adresi',
+      'Ad-soyad',
+      'Vergi / T.C. kimlik no',
+      'Vergi dairesi',
+      'MERSİS no',
+      'Adres',
+      'İşletme türü',
+      'Meslek odası',
     ]);
     expect(rows.every((r) => r.value.length > 0)).toBe(true);
+  });
+
+  it('künye satırları: tacirde unvan ve MERSİS önce gelir', () => {
+    const rows = legalEntityRows(resolveLegalEntity({ ...FULL_ENTITY, type: 'Limited şirket', mersis: '0123456789012345' }));
+    expect(rows.map((r) => r.label)).toEqual([
+      'E-posta',
+      'Telefon',
+      'KEP adresi',
+      'Unvan',
+      'MERSİS no',
+      'Vergi / T.C. kimlik no',
+      'Vergi dairesi',
+      'Adres',
+      'İşletme türü',
+      'Meslek odası',
+    ]);
+  });
+
+  it('"İletişim" özeti: e-posta, telefon, KEP, unvan/ad-soyad, MERSİS/VKN, adres', () => {
+    expect(legalEntityContactRows(resolveLegalEntity(FULL_ENTITY)).map((r) => r.label)).toEqual([
+      'E-posta',
+      'Telefon',
+      'KEP adresi',
+      'Ad-soyad',
+      'Vergi / T.C. kimlik no',
+      'Adres',
+    ]);
+    const merchant = legalEntityContactRows(resolveLegalEntity({ ...FULL_ENTITY, type: 'A.Ş.', mersis: '0123456789012345' }));
+    expect(merchant.map((r) => r.label)).toEqual(['E-posta', 'Telefon', 'KEP adresi', 'Unvan', 'MERSİS no', 'Adres']);
+    expect(merchant.find((r) => r.label === 'MERSİS no')?.value).toBe('0123456789012345');
   });
 });
 
@@ -126,10 +180,29 @@ describe('yasal metin sürümü (08 §7.5)', () => {
     expect(LEGAL_TEXT_VERSION.isDraft).toBe(/taslak|draft/i.test(LEGAL_DOCUMENT_VERSION));
   });
 
-  it('DPA ve alt işleyen listesi yasal menüde yayımlanır (08 §2.2 madde 5)', () => {
+  it('DPA, alt işleyen listesi ve işlem rehberi yasal menüde yayımlanır (08 §2.2 madde 5, §4.7)', () => {
     const paths = LEGAL_NAV.map((item) => item.href);
     expect(paths).toContain('/yasal/dpa');
     expect(paths).toContain('/yasal/alt-isleyenler');
+    expect(paths).toContain('/yasal/islem-rehberi');
+    expect(LEGAL_NAV.find((item) => item.href === '/kunye')?.label).toBe('İletişim ve künye');
+  });
+
+  // Kabul kayıtları (`legal_acceptances.version`) eski sürüm anahtarlarına bağlıdır: o sürümün metninin neyi
+  // söylediği ancak özetiyle kanıtlanır. Sürüm yükseltirken eski özet silinmez, yenisi iki yere birlikte eklenir.
+  it('içerik özetleri: eski anahtarlar silinmez, check-legal.ts ve legal-gate.ts aynı tabloyu taşır', () => {
+    const root = fileURLToPath(new URL('../../../', import.meta.url));
+    const pinned = (path: string, name: string): Record<string, string> => {
+      const src = readFileSync(join(root, path), 'utf8');
+      const block = new RegExp(`const ${name}: (?:Readonly<)?Record<string, string>>? = \\{([\\s\\S]*?)\\};`).exec(src);
+      expect(block, `${path} içinde ${name} bulunamadı`).toBeTruthy();
+      return Object.fromEntries([...block![1]!.matchAll(/'([^']+)':\s*'([0-9a-f]{64})'/g)].map((m) => [m[1], m[2]]));
+    };
+    const script = pinned('scripts/check-legal.ts', 'PINNED_TEXT_DIGEST');
+    const gate = pinned('apps/api/src/services/orders/legal-gate.ts', 'LEGAL_TEXT_DIGESTS');
+    expect(gate).toEqual(script);
+    expect(Object.keys(script)).toContain('2026-09-28-taslak');
+    expect(Object.keys(script)).toContain(LEGAL_DOCUMENT_VERSION);
   });
 
   // Altbilgideki her yasal bağlantının sayfası gerçekten olmalı: olmayan sayfaya giden bağlantı, yayımlanmamış

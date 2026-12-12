@@ -47,7 +47,11 @@ export const menuApi = {
   reorder: (body: ReorderRequest) => apiFetch('/panel/menu/reorder', { method: 'POST', body }),
   bulkPrice: (body: BulkPriceRequest) => apiFetch<BulkPriceResponse>('/panel/menu/bulk-price', { method: 'POST', body }),
   revertBulkPrice: (batchId: string) => apiFetch<BulkPriceRevertResponse>(`/panel/menu/bulk-price/${batchId}/revert`, { method: 'POST', body: {} }),
-  importCsv: (csv: string, preview: boolean) => apiFetch<MenuImportResponse>('/panel/menu/import.csv', { method: 'POST', body: { csv, preview } }),
+  /** İçe aktarım taslağı (veritabanı değişmez). */
+  previewCsv: (csv: string) => apiFetch<MenuImportResponse>('/panel/menu/import.csv', { method: 'POST', body: { csv, preview: true } }),
+  /** Taslağı yayınla: açık onay + taslak özeti (00 §9 "Kırmızı çizgi korumaları" madde 1). */
+  publishCsv: (csv: string, draftDigest: string) =>
+    apiFetch<MenuImportResponse>('/panel/menu/import.csv', { method: 'POST', body: { csv, preview: false, approve: true, draftDigest } }),
   upload: (file: File) => {
     const fd = new FormData();
     fd.append('file', file, file.name);

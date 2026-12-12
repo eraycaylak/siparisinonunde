@@ -183,6 +183,8 @@ export const productCreateSchema = z.object({
   imageUrl: imageUrlField.optional(),
   isActive: z.boolean().optional(),
   waRestricted: z.boolean().optional(),
+  /** Anahtar kelime eşleşen ürünü bayraksız eklemenin sebebi (00 §9 "Kırmızı çizgi korumaları" madde 4; audit). */
+  waRestrictedReason: z.string().trim().max(200).optional(),
   optionGroupIds: z.array(idSchema).max(MENU_LIMITS.maxGroupsPerProduct).optional(),
 });
 export type ProductCreateRequest = z.infer<typeof productCreateSchema>;
@@ -332,9 +334,21 @@ export type BulkPriceRevertResponse = z.infer<typeof bulkPriceRevertResponseSche
 
 export const MENU_CSV_HEADER = ['kategori', 'ürün', 'açıklama', 'fiyat'] as const;
 
+/** Taslak özeti: SHA-256, küçük harf onaltılık. */
+export const menuImportDraftDigestSchema = z.string().regex(/^[0-9a-f]{64}$/, 'Geçersiz taslak özeti.');
+
+/**
+ * İçe aktarım taslak + onay (00 §9 "Kırmızı çizgi korumaları" madde 1):
+ *   `preview: true`  → yalnız taslak (veritabanı değişmez) + `draftDigest`
+ *   `preview: false` → yayın; `approve: true` ve önizlemede dönen `draftDigest` zorunludur.
+ */
 export const menuImportRequestSchema = z.object({
   csv: z.string().min(1, 'Dosya boş.').max(1_500_000, 'Dosya çok büyük.'),
   preview: z.boolean(),
+  /** İşletme yetkilisinin açık yayın onayı (onay kutusu + "Onayla ve yayınla"). */
+  approve: z.literal(true).optional(),
+  /** Onaylanan taslağın özeti; sunucu planı yeniden hesaplar, özet tutmazsa 409 `import_draft_changed`. */
+  draftDigest: menuImportDraftDigestSchema.optional(),
 });
 export type MenuImportRequest = z.infer<typeof menuImportRequestSchema>;
 
@@ -346,14 +360,18 @@ export const menuImportRowSchema = z.object({
   priceKurus: kurusSchema.nullable(),
   action: z.enum(['create', 'update', 'unchanged', 'error']),
   error: z.string().optional(),
-  /** Alkol/tütün vb. anahtar kelime: "WhatsApp'ta satılamaz" önerildi (yeni ürün bayraklı eklenir). */
+  /** Alkol/tütün vb. anahtar kelime (ad, açıklama ya da kategori adı): ürün "satılamaz" bayrağıyla eklenir/işaretlenir. */
   restrictedSuggested: z.boolean().optional(),
   productId: idSchema.optional(),
+  /** Güncellenecek ürünün şu anki fiyatı (taslakta eski → yeni gösterimi). */
+  previousPriceKurus: kurusSchema.nullable().optional(),
 });
 export type MenuImportRow = z.infer<typeof menuImportRowSchema>;
 
 export const menuImportResponseSchema = z.object({
   preview: z.boolean(),
+  /** Önizlemede taslağın özeti (yayın isteğinde geri gönderilir); yayında yayınlanan taslağın özeti. */
+  draftDigest: menuImportDraftDigestSchema,
   rows: z.array(menuImportRowSchema),
   summary: z.object({
     create: z.number().int(),
@@ -411,8 +429,83 @@ function foldTr(value: string): string {
     .replace(/ü/g, 'u');
 }
 
-/** Ad/açıklamada alkol, tütün, tüp, ilaç gibi anahtar kelime var mı (öneri; karar işletmenin). */
+/**
+ * Yemek adı olan kalıplar (00 §9 "Kırmızı çizgi korumaları" madde 4, yanlış pozitifler): anahtar kelimeden SONRAKİ
+ * kelime bu öneklerden biriyle başlıyorsa kelime sayılmaz. "Sigara böreği", "Çin mutfağı", "Çin usulü tavuk".
+ * Liste dar tutulur; alkol/tütün kelimesinin kendisi listeden çıkarılmaz.
+ */
+const FOOD_COMPOUND_NEXT: Readonly<Record<string, RegExp>> = {
+  sigara: /^bore[gk]/,
+  cin: /^(mutfa|usul|yemek|yemeg|erist|lokanta|tavug|sos|pilav|corba|salata|lahana)/,
+};
+
+/** Kategori adında hiç sayılmayan kelimeler: kategori "Çin Mutfağı" ya da yalnız "Çin" hemen her zaman mutfak adıdır. */
+const CATEGORY_IGNORED_KEYWORDS: ReadonlySet<string> = new Set(['cin']);
+
+function restrictedWords(text: string, ignored?: ReadonlySet<string>): boolean {
+  const words = foldTr(text).split(/[^a-z0-9]+/).filter(Boolean);
+  return words.some(
+    (w, i) => RESTRICTED_KEYWORDS.has(w) && !ignored?.has(w) && !FOOD_COMPOUND_NEXT[w]?.test(words[i + 1] ?? ''),
+  );
+}
+
+/** Ad/açıklamada alkol, tütün, tüp, ilaç gibi anahtar kelime var mı. */
 export function suggestRestricted(...texts: Array<string | null | undefined>): boolean {
-  const words = foldTr(texts.filter(Boolean).join(' ')).split(/[^a-z0-9]+/).filter(Boolean);
-  return words.some((w) => RESTRICTED_KEYWORDS.has(w));
+  return restrictedWords(texts.filter(Boolean).join(' '));
+}
+
+/** Kategori adında anahtar kelime var mı (`cin` sayılmaz; yemek kalıpları sayılmaz). */
+export function suggestRestrictedCategory(categoryName: string | null | undefined): boolean {
+  return categoryName ? restrictedWords(categoryName, CATEGORY_IGNORED_KEYWORDS) : false;
+}
+
+/** Bayrağı kaldırma / otomatik bayrağı reddetme sebebinin en kısa uzunluğu (trim sonrası). */
+export const RESTRICTION_REASON_MIN = 3;
+
+export interface RestrictionInput {
+  /** İstemcinin gönderdiği bayrak (yoksa undefined). */
+  requested: boolean | undefined;
+  /** Mevcut ürünün bayrağı; yeni üründe undefined. */
+  previous: boolean | undefined;
+  /** Kayıttan sonraki ad, açıklama ve kategori adı. */
+  name: string;
+  description: string | null | undefined;
+  categoryName: string | null | undefined;
+  /** Ad, açıklama ya da kategori bu istekle değişti mi (yeni üründe true). */
+  textChanged: boolean;
+  /** `waRestrictedReason`. */
+  reason: string | null | undefined;
+}
+
+export type RestrictionDecision =
+  | { ok: true; restricted: boolean; autoFlagged: boolean; overridden: boolean; reason: string | null }
+  | { ok: false; code: 'restriction_reason_required' };
+
+/**
+ * "WhatsApp'ta ve web'de satılamaz" bayrağının SUNUCU kararı (00 §9 "Kırmızı çizgi korumaları" madde 4; 04 §6.8).
+ * Kural gevşetilmez:
+ *   - Bayrak koymak her zaman serbesttir.
+ *   - Bayrağı kaldırmak (true → false) sebep ister.
+ *   - Ad/açıklama/kategori anahtar kelimeye uyuyorsa ve bu istekle değiştiyse (yeni ürün dahil) bayrak
+ *     OTOMATİK konur; istemcinin `false` göndermesi yetmez. Yalnız sebep yazılırsa bayraksız kalır (yanlış
+ *     pozitif, ör. "Çin böreği"), bu da denetim kaydına geçer.
+ */
+export function resolveRestriction(input: RestrictionInput): RestrictionDecision {
+  const reason = input.reason?.trim() ? input.reason.trim() : null;
+  const hasReason = reason !== null && reason.length >= RESTRICTION_REASON_MIN;
+  const wanted = input.requested ?? input.previous ?? false;
+  if (wanted) return { ok: true, restricted: true, autoFlagged: false, overridden: false, reason: null };
+  if (input.previous === true) {
+    // Kaldırma: sebep zorunlu
+    if (!hasReason) return { ok: false, code: 'restriction_reason_required' };
+    return { ok: true, restricted: false, autoFlagged: false, overridden: true, reason };
+  }
+  const keyword = suggestRestricted(input.name, input.description) || suggestRestrictedCategory(input.categoryName);
+  if (keyword && input.textChanged) {
+    if (hasReason) return { ok: true, restricted: false, autoFlagged: false, overridden: true, reason };
+    // Sebep yazılmış ama çok kısa: sessizce bayraklamak yerine sebebi iste
+    if (reason !== null) return { ok: false, code: 'restriction_reason_required' };
+    return { ok: true, restricted: true, autoFlagged: true, overridden: false, reason: null };
+  }
+  return { ok: true, restricted: false, autoFlagged: false, overridden: false, reason: null };
 }

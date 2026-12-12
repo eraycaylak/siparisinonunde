@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { ArrowLeft, ExternalLink, ScrollText, ShieldAlert, ShoppingBag } from 'lucide-react';
 import type { AdminOrderRow, AdminTenantDetail, AdminTenantOrdersResponse } from '@siparis/core/admin/contracts';
 import { WA_MODE_LABELS } from '@siparis/core/enums';
+import { LEGAL_ENTITY_KIND_LABELS, etbisVerificationUrl } from '@siparis/core/settings/imprint';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
@@ -18,6 +19,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useApiQuery } from '@/lib/api';
 import { formatDateLong, formatDateTime, formatNumber, formatPhone, formatRelative, formatTime } from '@/lib/format';
 import { CANCEL_REASON_LABELS, PLAN_CODE_LABELS, REJECTION_REASON_LABELS, TENANT_ROLE_LABELS } from '@/lib/labels';
+import { dpaAdminBadge } from '@/lib/dpa-band';
+import { imprintAdminBadge } from '@/lib/imprint-panel';
 import { storefrontHref } from '@/lib/storefront-url';
 import { SUBSCRIPTION_STATUS_LABELS, SUSPENSION_REASON_LABELS } from './admin-labels';
 import { InfoRow, LoadMore, QueryError, StageBadge, StatCard, useAdminAccess, useCursorList } from './common';
@@ -196,6 +199,10 @@ function GeneralTab({ d }: { d: AdminTenantDetail }) {
         </Card>
       </div>
 
+      <ImprintCard d={d} />
+
+      <DpaCard d={d} />
+
       <Card>
         <CardHeader>
           <CardTitle>Şubeler</CardTitle>
@@ -238,6 +245,71 @@ function GeneralTab({ d }: { d: AdminTenantDetail }) {
         </Card>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Satıcı künyesi (00 §9 "İşletme künyesi"): tür, MERSİS, KEP, meslek odası, isteğe bağlı alanlar ve eksik zorunlu
+ * alanlar. Değerleri ekip doldurmaz; işletme panelden girer (yalnız gösterim).
+ */
+function ImprintCard({ d }: { d: AdminTenantDetail }) {
+  const t = d.tenant;
+  const badge = imprintAdminBadge(t.imprintMissing, Boolean(t.webLiveAt));
+  const etbisUrl = etbisVerificationUrl(t.etbisVerificationId);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Künye</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <dl className="divide-y divide-border">
+          <InfoRow label="Durum">
+            <Badge variant={badge.variant}>{badge.label}</Badge>
+          </InfoRow>
+          {t.imprintMissing.length ? <InfoRow label="Eksik alanlar">{t.imprintMissing.join(', ')}</InfoRow> : null}
+          <InfoRow label="İşletme türü">{t.legalEntityKind ? LEGAL_ENTITY_KIND_LABELS[t.legalEntityKind] : null}</InfoRow>
+          <InfoRow label="MERSİS no">{t.mersisNo}</InfoRow>
+          <InfoRow label="KEP adresi">{t.kepAddress}</InfoRow>
+          <InfoRow label="Meslek odası">{t.professionalChamber}</InfoRow>
+          <InfoRow label="Davranış kuralları">{t.codeOfConductUrl}</InfoRow>
+          <InfoRow label="Gıda kayıt/onay no">{t.foodRegistrationNo}</InfoRow>
+          <InfoRow label="ETBİS">
+            {etbisUrl ? (
+              <a href={etbisUrl} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-4">
+                {t.etbisVerificationId}
+              </a>
+            ) : (
+              'Girilmedi'
+            )}
+          </InfoRow>
+        </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Veri işleme sözleşmesi (DPA) kabul durumu (00 §9 "DPA kabul kaydı"). IP ve tarayıcı bilgisi gösterilmez. */
+function DpaCard({ d }: { d: AdminTenantDetail }) {
+  const dpa = d.dpa;
+  const badge = dpaAdminBadge(dpa);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Veri işleme sözleşmesi (DPA)</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <dl className="divide-y divide-border">
+          <InfoRow label="Durum">
+            <Badge variant={badge.variant}>{badge.label}</Badge>
+          </InfoRow>
+          <InfoRow label="Yürürlükteki sürüm">{dpa.currentVersion}</InfoRow>
+          <InfoRow label="Kabul edilen sürüm">{dpa.acceptedVersion}</InfoRow>
+          <InfoRow label="Kabul zamanı">{dpa.acceptedAt ? formatDateTime(dpa.acceptedAt) : null}</InfoRow>
+          <InfoRow label="Kabul eden">{dpa.acceptedByName}</InfoRow>
+          <InfoRow label="İçerik özeti">{dpa.textDigest ? <code className="text-sm">{dpa.textDigest.slice(0, 16)}…</code> : null}</InfoRow>
+        </dl>
+      </CardContent>
+    </Card>
   );
 }
 

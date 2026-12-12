@@ -425,9 +425,8 @@ export const CANCELLATION_REQUEST_STATUS_LABELS: Record<CancellationRequestStatu
 
 /**
  * Click-wrap ile kabul edilen belgeler (08 §7.4, §7.5). `dpa`: veri işleme sözleşmesi, aboneliğin eki (08 §2.2).
- * DİKKAT: `legal_acceptances.document` kolonunda `legal_acceptances_document_ck` CHECK kısıtı vardır
- * (packages/db/migrations/0000_init.sql:106) ve yalnız ilk dört değeri kabul eder. `dpa` kaydı yazılmadan önce
- * kısıtı genişleten bir migration gerekir; migration olmadan insert 23514 ile düşer.
+ * `legal_acceptances.document` kolonundaki `legal_acceptances_document_ck` CHECK kısıtı bu listeyle birebir aynıdır
+ * (0906_legal_acceptances_dpa.sql). `kvkk_aydinlatma` bir onay değil "okundu" kaydıdır (Kurul 2026/347; 00 §9).
  */
 export const LEGAL_DOCUMENTS = ['abonelik', 'kvkk_aydinlatma', 'mesafeli_satis', 'on_bilgilendirme', 'dpa'] as const;
 export type LegalDocument = (typeof LEGAL_DOCUMENTS)[number];
@@ -439,6 +438,12 @@ export const LEGAL_DOCUMENT_LABELS: Record<LegalDocument, string> = {
   dpa: 'Veri işleme sözleşmesi (DPA)',
 };
 /**
+ * İşletmenin kayıtta AYRI onay kutularıyla kabul ettiği sözleşmeler (00 §9 "DPA kabul kaydı"; 08 §2.2, §7.4). Her biri
+ * ayrı `legal_acceptances` satırıdır: işletme, kabul eden kullanıcı, sürüm, içerik özeti, zaman, IP ve tarayıcı.
+ */
+export const TENANT_CONTRACT_DOCUMENTS = ['abonelik', 'dpa'] as const satisfies readonly LegalDocument[];
+export type TenantContractDocument = (typeof TENANT_CONTRACT_DOCUMENTS)[number];
+/**
  * Yürürlükteki yasal metin sürümü. Yayınlanmış sürüm değiştirilemez; metin değişirse yeni sürüm yazılır (08 §7.5).
  * Bilerek ortam değişkeninden okunmaz: aynı sabit hem sunucuda (kabul kaydı) hem istemci paketinde (ekranda gösterilen
  * sürüm) kullanılır; `NEXT_PUBLIC_` olmayan bir değer istemci paketinde `undefined` olacağı için ekranla kabul kaydı
@@ -446,8 +451,12 @@ export const LEGAL_DOCUMENT_LABELS: Record<LegalDocument, string> = {
  * bantları ve `scripts/check-legal.ts` kapısı ona göre yeşile döner.
  * 27.09.2026: barındırma Cloudflare, yurt dışına aktarım KVKK m.9 (00 §12a madde 10). 28.09.2026: WhatsApp iş çözümü
  * sağlayıcıları (Twilio, 360dialog) adıyla yazıldı. 04.10.2026: DPA ve alt işleyen listesi eklendi (08 §2.2, §2.11).
+ * 11.12.2026: "yalnız yazılım" hukuki araştırması (00 §12a madde 11): platform künyesinde KEP zorunlu ve "İletişim"
+ * başlığı, tacir/esnaf ayrımı; DPA ve alt işleyen sayfasında Cloudflare için iki standart sözleşme modülü ve dürüst
+ * imza/bildirim durumu; kullanım koşullarına B2B maddeleri; işlem rehberi; 5651 trafik kaydı ve işletmenin kendi
+ * WhatsApp kanalı. Eski anahtarların içerik özetleri silinmez (geçmiş kabul kayıtları onlara bağlıdır).
  */
-export const LEGAL_DOCUMENT_VERSION = '2026-09-28-taslak';
+export const LEGAL_DOCUMENT_VERSION = '2026-12-11-taslak';
 /** Sürümü "yayınlanmamış" yapan işaretler: biri geçiyorsa metin hukuki inceleme bekliyor demektir. */
 export const LEGAL_DRAFT_MARKERS = ['taslak', 'draft'] as const;
 /**
@@ -457,6 +466,45 @@ export const LEGAL_DRAFT_MARKERS = ['taslak', 'draft'] as const;
 export function isDraftLegalVersion(version: string = LEGAL_DOCUMENT_VERSION): boolean {
   const v = version.toLocaleLowerCase('tr-TR');
   return LEGAL_DRAFT_MARKERS.some((marker) => v.includes(marker));
+}
+
+/**
+ * Platform künyesinde (6563 m.3; 08 §4.7) hizmet sağlayıcının türü. Künyenin hangi alanları zorunlu tuttuğu buna
+ * bağlıdır: `merchant` (tacir, ticaret siciline kayıtlı: şahıs tacir, Ltd, AŞ…) unvan + MERSİS no; `tradesman` (esnaf
+ * ve sanatkâr ya da tacir olmayan şahıs işletmesi) ad-soyad + vergi kimlik no. Tür `LEGAL_ENTITY_TYPE` metninden
+ * okunur; web künyesi (`apps/web/lib/site.ts`) ve API'nin sipariş kapısı (`apps/api/src/services/orders/legal-gate.ts`)
+ * aynı fonksiyonu kullanır, böylece "künye tam" kararı iki yerde ayrışmaz.
+ */
+export const LEGAL_ENTITY_KINDS = ['merchant', 'tradesman'] as const;
+export type LegalEntityKind = (typeof LEGAL_ENTITY_KINDS)[number];
+
+/**
+ * Tacir olduğunu söyleyen ifadeler (Türkçe küçük harfe çevrilmiş metinde aranır). Esnaf ifadesi önce bakılır:
+ * "Esnaf ve sanatkâr" yazan bir tür tacir sayılmaz. Tanınan ifade yoksa tür esnaf/şahıs sayılır; ticaret siciline
+ * kayıtlı şahıs işletmesi türünü "Şahıs şirketi (tacir)" gibi yazar (15 §4).
+ */
+const MERCHANT_TYPE_PATTERNS = [
+  /tacir/,
+  /ticaret sicil/,
+  /limited/,
+  /\bltd\b/,
+  /anonim/,
+  // "A.Ş.", "A.Ş", "A. Ş.", noktasız "AŞ" ve "A Ş" (kelime olarak; "aşçı", "taş" eşleşmez)
+  /(^|[\s(,])a\.?\s?ş\.?($|[\s),])/,
+  /kollektif/,
+  /komandit/,
+  /kooperatif/,
+];
+
+/** Tacir OLMADIĞINI söyleyen ifadeler: "tacir değil", "tacir olmayan" tacir sayılmaz. */
+const NOT_MERCHANT_PATTERNS = [/tacir\s*(değil|olmayan|sayılmayan)/];
+
+/** `LEGAL_ENTITY_TYPE` metninden künye türü. Boş ya da tanınmayan metin esnaf/şahıs sayılır. */
+export function legalEntityKindOf(type: string | null | undefined): LegalEntityKind {
+  const v = (type ?? '').toLocaleLowerCase('tr-TR');
+  if (v.includes('esnaf')) return 'tradesman';
+  if (NOT_MERCHANT_PATTERNS.some((re) => re.test(v))) return 'tradesman';
+  return MERCHANT_TYPE_PATTERNS.some((re) => re.test(v)) ? 'merchant' : 'tradesman';
 }
 
 // WhatsApp (14 §4, §8)
