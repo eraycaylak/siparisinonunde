@@ -125,7 +125,7 @@ export interface SurumKaydi {
   sinyalYineleme?: number;
   /** Durdurulan container'ın raporladığı sürüm (günlük ve uyarı için). */
   eskiSurum?: string | null;
-  /** `vazgecildi` nedeni. */
+  /** `vazgecildi` nedeni; `tamam` aşamasında `ortam_esdeger` (rollout yarışı, aşağıda `ortamEsdegerMi`). */
   neden?: string;
   /** Erteleme uyarısı (yedek zinciri / R2) bu kayıt için gönderildi mi (tekrarlanmasın). */
   yedekUyarildi?: boolean;
@@ -154,7 +154,22 @@ export type SurumOkumasi =
  */
 export type YedekGuvenligi = 'guvenli' | 'sinirli' | 'eskimis' | 'basarisiz' | 'bilinmiyor';
 
-export type Eylem = 'yok' | 'gozlem' | 'durdur' | 'bekle_cikis' | 'baslat' | 'kapanis_bitti' | 'tamam' | 'vazgec';
+/**
+ * `tur_suruyor` / `tur_takildi`: kararın değil Durable Object sarmalayıcısının sonucudur (AppContainer.surumuEsitle):
+ * önceki tur hâlâ sürüyor; yeni tur AÇILMAZ ve çağıran ona KATILMAZ (13.12.2026: üst üste gelen cron turları takılı
+ * tura katılıp uyanık tutmayı ve tampon boşaltmayı 20 dk durdurmuştu).
+ */
+export type Eylem =
+  | 'yok'
+  | 'gozlem'
+  | 'durdur'
+  | 'bekle_cikis'
+  | 'baslat'
+  | 'kapanis_bitti'
+  | 'tamam'
+  | 'vazgec'
+  | 'tur_suruyor'
+  | 'tur_takildi';
 
 export interface Karar {
   eylem: Eylem;
@@ -176,6 +191,11 @@ export interface KararGirdisi {
   durum: string;
   /** Çalışan container'ın `/api/v1/health` okuması. */
   okuma: SurumOkumasi;
+  /**
+   * Rollout yarışı (13.12.2026): imaj hedefte, `version` eski, ama container'ı başlatan ortam bu Worker'ınkiyle
+   * `APP_VERSION` DIŞINDA aynı (`ortamEsdegerMi`). O zaman yeniden başlatma gereksizdir: güncel sayılır.
+   */
+  ortamEsdeger?: boolean;
   simdiMs: number;
   ayar: SurumAyari;
 }
@@ -226,6 +246,78 @@ export function saglikYanitiniOku(status: number, govde: unknown): SurumOkumasi 
 /** Çalışan container hedefte mi: hem ortam (`version`) hem imaj (`imageVersion`) hedefe eşit olmalı. */
 export function guncelMi(okuma: SurumOkumasi, hedef: string): boolean {
   return okuma.okundu && okuma.surum === hedef && okuma.imaj === hedef;
+}
+
+// --- Rollout yarışı: ortam özeti (13.12.2026) ------------------------------------------------------------------
+//
+// 13.12 a325e38 dağıtımında Cloudflare'in rollout'u eski container'ı durdurdu ve 19:51'den itibaren container YENİ imajla
+// ama ESKİ ortamla (version f6b26bf, imageVersion a325e38) çalıştı: geçiş anında hâlâ eski Worker sürümünde yaşayan DO
+// (DO kod güncellemesi ertelemelidir; wrangler 4.140'ta bunu değiştiren bir bayrak yok) container'ı kendi `envVars`'ıyla
+// başlattı. Sürüm eşitleme bunu "farklı" sayıp İKİNCİ kez yeniden başlattı. Oysa ortamın `APP_VERSION` dışındaki kısmı
+// çoğu dağıtımda aynıdır; o zaman ikinci yeniden başlatma yalnız etiketi düzeltir, bedeli ise bir kesintidir.
+//
+// Bu yüzden container'ı BAŞLATAN DO, başlatmadan hemen önce ortamının özetini depoya yazar (`BASLATMA_KAYIT_ANAHTARI`:
+// başlatanın APP_VERSION'ı + `APP_VERSION` hariç tüm container ortamının SHA-256 özeti). Depo DO kimliğine bağlıdır,
+// yani eski ve yeni Worker sürümünün DO'su aynı kaydı görür. Yeni DO: imaj hedefte, `version` eski, kayıt bu container'ı
+// (aynı `version`) anlatıyor ve özet kendi ortamınınkiyle AYNI → "ortam eşdeğer": güncel sayılır, yeniden başlatılmaz
+// (`tamam`, neden `ortam_esdeger`; duman testi bunu `x-yg-surum-esitleme` başlığından okur). Özet FARKLIYSA (ör. künye
+// ya da bir secret değişti) ya da kayıt yoksa (bu değişiklikten önceki DO başlattı) eski davranış: yeniden başlatılır.
+// Özet tek yönlüdür ve kısaltılmıştır (16 onaltılık): secret değerleri depodan geri elde edilemez.
+
+/** DO deposunda container'ı başlatan ortamın kaydı. */
+export const BASLATMA_KAYIT_ANAHTARI = 'containerBaslatma';
+
+/** `/api/v1/health` yanıtına Worker'ın eklediği sürüm eşitleme özeti başlığı (duman testi okur). */
+export const SURUM_ESITLEME_BASLIGI = 'x-yg-surum-esitleme';
+
+export interface BaslatmaKaydi {
+  /** Başlatan Worker'ın APP_VERSION'ı (container'ın `version` alanında görünecek değer). */
+  surum: string;
+  /** `ortamOzeti(envVars)`. */
+  ortamOzeti: string;
+  ms: number;
+}
+
+/** Container ortamının `APP_VERSION` hariç özeti (SHA-256, ilk 16 onaltılık). Anahtar sırası sonucu değiştirmez. */
+export async function ortamOzeti(ortam: Record<string, string | undefined>): Promise<string> {
+  const satirlar = Object.keys(ortam)
+    .filter((k) => k !== 'APP_VERSION' && ortam[k] !== undefined)
+    .sort()
+    .map((k) => `${k}=${ortam[k]}`)
+    .join('\n');
+  const ozet = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(satirlar));
+  return [...new Uint8Array(ozet)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
+
+export function baslatmaKaydiCoz(ham: unknown): BaslatmaKaydi | null {
+  if (ham === null || typeof ham !== 'object') return null;
+  const o = ham as Record<string, unknown>;
+  if (typeof o.surum !== 'string' || !o.surum.trim() || typeof o.ortamOzeti !== 'string' || !o.ortamOzeti) return null;
+  const ms = sayi(o.ms);
+  if (ms === undefined) return null;
+  return { surum: o.surum.trim(), ortamOzeti: o.ortamOzeti, ms };
+}
+
+/**
+ * Rollout yarışı: imaj HEDEFTE, `version` başka; kayıt bu container'ı anlatıyor (`surum` = okunan `version`) ve
+ * özetler aynı → yeniden başlatmak yalnız `APP_VERSION` etiketini değiştirirdi.
+ */
+export function ortamEsdegerMi(kayit: BaslatmaKaydi | null, okuma: SurumOkumasi, hedef: string, ozet: string | null): boolean {
+  if (!kayit || !ozet || !okuma.okundu || okuma.surum === null) return false;
+  return okuma.imaj === hedef && okuma.surum !== hedef && kayit.surum === okuma.surum && kayit.ortamOzeti === ozet;
+}
+
+/**
+ * Duman testi için kısa özet: `<aşama>;<neden>;<hedef>` (yalnız kayıt bu hedefin VE bu dağıtımın ise). Commit SHA'sı
+ * zaten sağlık gövdesinde herkese açıktır; başka bilgi taşımaz. Dağıtım (DEPLOY_ID) da karşılaştırılır: aynı SHA'nın
+ * ÖNCEKİ bir dağıtımından kalan `tamam;ortam_esdeger` kaydı, bu dağıtımın eşitlemesi henüz karar vermeden duman
+ * testine sunulmasın (ör. bir secret değişti, ortam artık eşdeğer değil, yeniden başlatma gelecek).
+ */
+export function esitlemeOzeti(kayit: SurumKaydi | null, hedef: string | undefined, dagitim?: string): string | null {
+  const h = (hedef ?? '').trim();
+  if (!kayit || !h || kayit.hedef !== h) return null;
+  if ((kayit.dagitim ?? '') !== (dagitim ?? '').trim()) return null;
+  return `${kayit.asama};${kayit.neden ?? ''};${kayit.hedef}`;
 }
 
 /**
@@ -381,6 +473,13 @@ function olaganKarar(g: KararGirdisi, hedef: string, dagitim: string): Karar {
     }
     return { eylem: 'yok', neden: 'surum_ayni' };
   }
+  // Rollout yarışı: imaj hedefte, ortam APP_VERSION dışında aynı → yeniden başlatma yok (yalnız etiket eski).
+  if (g.ortamEsdeger && okuma.imaj === hedef) {
+    if (k && k.asama === 'tamam' && k.neden === 'ortam_esdeger') return { eylem: 'yok', neden: 'ortam_esdeger' };
+    const yeni: SurumKaydi = { hedef, asama: 'tamam', ilkUyumsuzlukMs: simdiMs, deneme: k ? k.deneme : 0, eskiSurum: okuma.surum, neden: 'ortam_esdeger' };
+    if (dagitim) yeni.dagitim = dagitim;
+    return { eylem: 'tamam', neden: 'ortam_esdeger', kayit: yeni };
+  }
 
   // Uyumsuzluk: çalışan container başka bir sürüm (ortam ya da imaj).
   if (k && k.asama === 'vazgecildi') return { eylem: 'yok', neden: 'vazgecildi' };
@@ -424,8 +523,15 @@ export interface SurumTuruBagimliliklari {
   r2Yoklama(): Promise<boolean>;
   /** Yalnız SIGTERM gönderir (`Container.stop('SIGTERM')`); çıkışı beklemez. */
   durdur(): Promise<void>;
-  /** Container'ı başlatıp portlarını bekler; açıldıysa true. */
+  /**
+   * Container'ı başlatıp portlarını bekler; açıldıysa true. SINIRLI SÜRELİ olmalı ve DO'nun tek başlatma sözüne
+   * katılmalı (src/baslatma-bekcisi.ts `hazirla`): turun kendisi asılı bir başlatmaya süresiz bağlanmasın.
+   */
   baslat(): Promise<boolean>;
+  /** Container'ı başlatan ortamın kaydı (`BASLATMA_KAYIT_ANAHTARI`); yoksa rollout yarışı denetimi yapılmaz. */
+  baslatmaKaydiOku?(): Promise<unknown>;
+  /** Bu Worker'ın container ortamının özeti (`ortamOzeti`). */
+  ortamOzeti?(): Promise<string | null>;
   /** R2'deki son veritabanı yedeği `sigtermMs`'ten sonra KAPANIŞ yedeği olarak mı yazıldı (bkz. KapanisKaniti). */
   kapanisYedegi(sigtermMs: number): Promise<KapanisKaniti>;
   uyar(olay: UyariOlayi, ayrinti: UyariAyrinti): Promise<unknown>;
@@ -479,11 +585,22 @@ export async function surumEsitlemeTuru(d: SurumTuruBagimliliklari): Promise<Tur
   const durum = await d.durumOku();
   const okuma: SurumOkumasi = durum.calisiyor ? await d.surumOku() : { okundu: false };
   const calisan = calisanMetni(okuma);
-  const karar = surumKarari({ hedef, dagitim, kayit, calisiyor: durum.calisiyor, durum: durum.durum, okuma, simdiMs: d.simdi(), ayar });
+  // Rollout yarışı denetimi yalnız gerektiğinde (imaj hedefte, ortam etiketi başka) depoya sorar.
+  let ortamEsdeger = false;
+  if (okuma.okundu && okuma.imaj === hedef && okuma.surum !== null && okuma.surum !== hedef && d.baslatmaKaydiOku && d.ortamOzeti) {
+    try {
+      ortamEsdeger = ortamEsdegerMi(baslatmaKaydiCoz(await d.baslatmaKaydiOku()), okuma, hedef, await d.ortamOzeti());
+    } catch {
+      ortamEsdeger = false;
+    }
+  }
+  const karar = surumKarari({ hedef, dagitim, kayit, calisiyor: durum.calisiyor, durum: durum.durum, okuma, ortamEsdeger, simdiMs: d.simdi(), ayar });
 
   switch (karar.eylem) {
     case 'yok':
     case 'bekle_cikis':
+    case 'tur_suruyor':
+    case 'tur_takildi':
       return bitir(karar.eylem, karar.neden, calisan);
 
     case 'gozlem':
@@ -514,7 +631,9 @@ export async function surumEsitlemeTuru(d: SurumTuruBagimliliklari): Promise<Tur
         await d.uyar('container_surum_yenilendi', { eskiSurum: kisaSurum(kayit.eskiSurum), yeniSurum: kisaSurum(hedef), kapanisSn, kapanisYedegi: kanit });
       } else {
         await d.kayitYaz(yeni);
-        if (yeni.deneme > 0) {
+        if (karar.neden === 'ortam_esdeger') {
+          log(`sürüm eşitleme: imaj hedefte, ortam APP_VERSION dışında aynı (rollout yarışı: container'ı eski Worker sürümünün DO'su başlattı); yeniden başlatılmıyor — version etiketi ${kisaSurum(okuma.okundu ? okuma.surum : null)} kalır`);
+        } else if (yeni.deneme > 0) {
           const ayrinti: UyariAyrinti = { eskiSurum: kisaSurum(yeni.eskiSurum), yeniSurum: kisaSurum(hedef) };
           if (yeni.kapanisYedegi) ayrinti.kapanisYedegi = yeni.kapanisYedegi;
           if (yeni.kapanisSn !== undefined) ayrinti.kapanisSn = yeni.kapanisSn;

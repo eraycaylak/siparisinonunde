@@ -425,22 +425,34 @@ jobs:
           # da yeni SHA'yı gösterir; `imageVersion` imaja gömülüdür (Dockerfile IMAGE_VERSION) ve kodun kendisini kanıtlar.
           # Gizli staging'de cron (dolayısıyla sürüm eşitleme) YOKTUR: container dağıtım anında uyanıksa (son 30 dk
           # kullanıldıysa) yenisi ancak uyuyup yeniden açılınca gelir; bu yoklama da onu uyanık tutar.
-          code=000; ver=""; img=""; i=0
+          # ROLLOUT YARIŞI (13.12.2026): Cloudflare'in rollout'u container'ı yeni İMAJLA ama eski Worker sürümünün
+          # ORTAMIYLA yeniden başlatabilir (version eski, imageVersion yeni). Ortam APP_VERSION dışında aynıysa sürüm
+          # eşitleme bunu güncel sayar ve İKİNCİ kez yeniden başlatmaz (kesinti olmasın); Worker sağlık yanıtına
+          # `x-yg-surum-esitleme: tamam;ortam_esdeger;<sha>` yazar. Kod (imaj) yine kesin olarak aranır.
+          code=000; ver=""; img=""; esit=""; i=0
           deadline=$((SECONDS + 1800))
           while [ "$SECONDS" -lt "$deadline" ]; do
             i=$((i + 1))
             left=$((deadline - SECONDS)); [ "$left" -gt 170 ] && left=170; [ "$left" -lt 10 ] && left=10
-            body=$(curl -s --max-time "$left" -w '\n%{http_code}' "$SITE_URL/api/v1/health" || true)
+            : > "$RUNNER_TEMP/saglik-basliklar"
+            body=$(curl -s --max-time "$left" -D "$RUNNER_TEMP/saglik-basliklar" -w '\n%{http_code}' "$SITE_URL/api/v1/health" || true)
             code=$(printf '%s' "$body" | tail -n1)
             ver=$(printf '%s' "$body" | sed '$d' | jq -r '.version // empty' 2>/dev/null || true)
             img=$(printf '%s' "$body" | sed '$d' | jq -r '.imageVersion // empty' 2>/dev/null || true)
-            echo "sağlık denemesi $i: HTTP $code, sürüm ${ver:-?}, imaj ${img:-?}"
+            esit=$(grep -i '^x-yg-surum-esitleme:' "$RUNNER_TEMP/saglik-basliklar" | tail -n1 | cut -d: -f2- | tr -d ' \r' || true)
+            echo "sağlık denemesi $i: HTTP $code, sürüm ${ver:-?}, imaj ${img:-?}, eşitleme ${esit:-?}"
             [ "$code" = "200" ] && [ "$ver" = "$DEPLOY_SHA" ] && [ "$img" = "$DEPLOY_SHA" ] && break
+            [ "$code" = "200" ] && [ "$img" = "$DEPLOY_SHA" ] && [ "$esit" = "tamam;ortam_esdeger;$DEPLOY_SHA" ] && break
             [ $((deadline - SECONDS)) -gt 15 ] || break
             sleep 15
           done
           [ "$code" = "200" ] || fail "$SITE_URL/api/v1/health 200 dönmedi (son: $code). Özel alan adı, sertifika ya da container hazır değil (docs/15 §13 Sorun giderme)."
-          if [ "$ver" != "$DEPLOY_SHA" ]; then
+          if [ "$ver" != "$DEPLOY_SHA" ] && [ "$img" = "$DEPLOY_SHA" ] && [ "$esit" = "tamam;ortam_esdeger;$DEPLOY_SHA" ]; then
+            echo "::notice::Yeni kod (imageVersion $DEPLOY_SHA) canlıda; version etiketi ${ver:-?} kaldı: rollout container'ı eski Worker sürümünün ortamıyla başlattı ve ortam APP_VERSION dışında aynı olduğu için sürüm eşitleme ikinci bir yeniden başlatma (kesinti) yapmadı (docs/15 §13 'Rollout yarışı')."
+          elif [ "$ver" != "$DEPLOY_SHA" ]; then
+            if [ "$MODE" = "staging" ] && [ "$img" = "$DEPLOY_SHA" ]; then
+              fail "Yeni KOD (imageVersion $DEPLOY_SHA) çalışıyor ama ORTAM eski (version: ${ver:-bilinmiyor}): rollout container'ı yeni imajla, eski Worker sürümünün ortamıyla başlattı (rollout yarışı, docs/15 §13). Gizli staging'de sürüm eşitleme YOK (cron yok), ortam ancak container yeniden açılınca yenilenir. Staging'i 30 dk kullanmadan bekleyip (container uyusun) iş akışını yeniden çalıştırın."
+            fi
             if [ "$MODE" = "staging" ]; then
               fail "Yeni sürüm 30 dk içinde devreye girmedi (yanıt veren: ${ver:-bilinmiyor}, beklenen: $DEPLOY_SHA). Gizli staging'de sürüm eşitleme YOK (cron yok): container dağıtım anında uyanıktı. Staging'i 30 dk kullanmadan bekleyip (container uyusun) iş akışını yeniden çalıştırın (docs/15 §13)."
             fi

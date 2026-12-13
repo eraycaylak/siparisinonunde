@@ -10,7 +10,11 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   SURUM_AYAR_VARSAYILAN,
+  baslatmaKaydiCoz,
+  esitlemeOzeti,
   guncelMi,
+  ortamEsdegerMi,
+  ortamOzeti,
   kapanisKaniti,
   kayitCoz,
   kisaSurum,
@@ -633,7 +637,7 @@ test('entrypoint.sh kapanış yedeğini İŞARETLER (force → kapanis), döngü
 test('kaynak değişmezleri (src/index.ts): destroy yok, SIGTERM ile durdurur, sürümü containerFetch\'siz okur, cron önce sürüm eşitler', () => {
   const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
   assert.ok(!/\.destroy\s*\(/.test(src), 'index.ts container\'ı destroy() (SIGKILL) ile öldürmemeli: kapanış yedeği yarıda kalır');
-  assert.match(src, /durdur: \(\) => this\.stop\('SIGTERM'\)/, 'durdurma yalnız SIGTERM olmalı');
+  assert.match(src, /durdur: async \(\) => \{\n\s+this\.#bekci\.kapanisBasladi\(\);\n\s+try \{\n\s+await this\.stop\('SIGTERM'\);/, 'durdurma yalnız SIGTERM olmalı (bekçiye kapanış önceden bildirilir)');
   assert.match(src, /getTcpPort\(API_PORT\)\.fetch/, 'sürüm doğrudan porttan okunmalı (containerFetch container\'ı başlatır)');
   assert.match(src, /dagitim: this\.env\.DEPLOY_ID/, 'döngü koruması dağıtım kimliğiyle anahtarlanmalı');
   assert.match(src, /saglikYanitiniOku\(r\.status, r\.govde\)/, '503 gövdesindeki uptimeSec de okunmalı');
@@ -644,7 +648,156 @@ test('kaynak değişmezleri (src/index.ts): destroy yok, SIGTERM ile durdurur, s
   assert.match(src, /kapanisKaniti\(obj \? \{ yuklenmeMs: obj\.uploaded\.getTime\(\), tur: obj\.customMetadata\?\.tur \?\? null \} : null, sigtermMs\)/);
   const sched = src.slice(src.indexOf('async scheduled('));
   const esitle = sched.indexOf('app.surumuEsitle()');
-  const hazir = sched.indexOf('app.ensureReady()');
-  assert.ok(esitle > 0 && hazir > 0 && esitle < hazir, 'scheduled sürüm eşitlemeyi ensureReady\'den ÖNCE çağırmalı');
-  assert.match(sched, /sonuc\.eylem === 'bekle_cikis'/, 'kapanan container\'a sağlık yoklaması yapılmamalı');
+  const hazir = sched.indexOf('app.hazirla(');
+  assert.ok(esitle > 0 && hazir > 0 && esitle < hazir, 'scheduled sürüm eşitlemeyi container hazırlığından ÖNCE çağırmalı');
+  assert.match(sched, /r\.deger\.eylem === 'bekle_cikis'/, 'kapanan container\'a sağlık yoklaması yapılmamalı');
+  assert.match(sched, /hazirlik === 'kapaniyor'/, 'kapanış sürerken (bekçi işareti) uyanık tutma atlanmalı');
+});
+
+// --- Rollout yarışı (13.12.2026): imaj yeni, `version` eski -----------------------------------------------------
+// 19:51'den itibaren container YENİ imajla ama ESKİ ortamla çalıştı (eski Worker sürümünün DO'su başlattı). Başlatan
+// DO ortamının özetini depoya yazar; yeni DO özet aynıysa (yalnız APP_VERSION farklı) yeniden BAŞLATMAZ.
+
+const ORTAM = { NODE_ENV: 'production', APP_VERSION: ESKI, DATA_EPOCH: '3', SESSION_SECRET: 's'.repeat(40), LEGAL_TITLE: 'X Ltd.' };
+
+test('ortamOzeti: APP_VERSION ve anahtar sırası sonucu değiştirmez; başka her değişken değiştirir; 16 onaltılık', async () => {
+  const a = await ortamOzeti(ORTAM);
+  assert.match(a, /^[0-9a-f]{16}$/);
+  const ters = Object.fromEntries(Object.entries({ ...ORTAM, APP_VERSION: YENI }).reverse());
+  assert.equal(await ortamOzeti(ters), a, 'yalnız APP_VERSION farklıysa özet aynı');
+  assert.notEqual(await ortamOzeti({ ...ORTAM, LEGAL_TITLE: 'Y Ltd.' }), a, 'künye değişikliği ortamı değiştirir');
+  assert.notEqual(await ortamOzeti({ ...ORTAM, SESSION_SECRET: 't'.repeat(40) }), a, 'secret değişikliği ortamı değiştirir');
+  assert.ok(!a.includes('s'.repeat(4)), 'özet değer taşımaz');
+});
+
+test('baslatmaKaydiCoz / ortamEsdegerMi: yalnız imaj hedefte + kayıt bu container\'ın + özet aynıysa eşdeğer', () => {
+  assert.equal(baslatmaKaydiCoz(null), null);
+  assert.equal(baslatmaKaydiCoz({ surum: '', ortamOzeti: 'x', ms: 1 }), null);
+  assert.equal(baslatmaKaydiCoz({ surum: ESKI, ortamOzeti: 'x' }), null);
+  const k = baslatmaKaydiCoz({ surum: ESKI, ortamOzeti: 'abc', ms: 5 });
+  assert.deepEqual(k, { surum: ESKI, ortamOzeti: 'abc', ms: 5 });
+  const okuma = { okundu: true, surum: ESKI, imaj: YENI };
+  assert.equal(ortamEsdegerMi(k, okuma, YENI, 'abc'), true);
+  assert.equal(ortamEsdegerMi(k, okuma, YENI, 'xyz'), false, 'ortam farklı (künye/secret) → yeniden başlatılmalı');
+  assert.equal(ortamEsdegerMi(null, okuma, YENI, 'abc'), false, 'kayıt yok (eski DO başlattı) → eski davranış');
+  assert.equal(ortamEsdegerMi(k, { ...okuma, imaj: ESKI }, YENI, 'abc'), false, 'imaj eskiyse kod eski: eşdeğer değil');
+  assert.equal(ortamEsdegerMi(k, { ...okuma, surum: DAHA_YENI }, YENI, 'abc'), false, 'kayıt başka bir container\'ın');
+  assert.equal(ortamEsdegerMi(k, { okundu: false }, YENI, 'abc'), false);
+  assert.equal(ortamEsdegerMi(k, okuma, YENI, null), false);
+});
+
+/** Rollout yarışı dünyası: container yeni imaj + eski ortamla açılmış; başlatma kaydı eski DO'nun ortamını anlatır. */
+async function yarisDunyasi({ ayniOrtam = true, kayitVar = true } = {}) {
+  const w = dunya({ surum: ESKI, imaj: YENI });
+  const eskiOzet = await ortamOzeti({ ...ORTAM, APP_VERSION: ESKI });
+  const yeniOzet = await ortamOzeti(ayniOrtam ? { ...ORTAM, APP_VERSION: YENI } : { ...ORTAM, APP_VERSION: YENI, LEGAL_TITLE: 'Lazım Ltd.' });
+  w.bag.baslatmaKaydiOku = async () => (kayitVar ? { surum: ESKI, ortamOzeti: eskiOzet, ms: w.t - DK } : undefined);
+  w.bag.ortamOzeti = async () => yeniOzet;
+  return w;
+}
+
+test('rollout yarışı: version eski / imageVersion yeni, ortam APP_VERSION dışında aynı → İKİNCİ yeniden başlatma YOK', async () => {
+  const w = await yarisDunyasi();
+  assert.deepEqual(await tur(w), { eylem: 'tamam', neden: 'ortam_esdeger' });
+  assert.equal(w.depo.asama, 'tamam');
+  assert.equal(w.depo.neden, 'ortam_esdeger');
+  assert.equal(w.depo.eskiSurum, ESKI);
+  assert.equal(esitlemeOzeti(w.depo, YENI, 'run-1'), `tamam;ortam_esdeger;${YENI}`, 'duman testi başlığı');
+  // Aynı SHA'nın SONRAKİ bir dağıtımı (secret döndürüldü): eski dağıtımın 'eşdeğer' kaydı duman testine sunulmaz
+  assert.equal(esitlemeOzeti(w.depo, YENI, 'run-2'), null, 'başka dağıtımın kaydı başlığa yazılmaz');
+  // Sonraki turlar (yerleşme süresi geçse de): SIGTERM yok, uyarı yok
+  for (let i = 0; i < 4; i++) assert.deepEqual(await tur(w, 5), { eylem: 'yok', neden: 'ortam_esdeger' });
+  assert.equal(sayisi(w, 'durdur'), 0);
+  assert.deepEqual(w.uyarilar, []);
+  assert.ok(w.loglar.some((l) => /rollout yarışı/.test(l)));
+});
+
+test('rollout yarışı: ortam FARKLI (künye/secret) → eski davranış: yerleşmeden sonra güvenli yeniden başlatma', async () => {
+  const w = await yarisDunyasi({ ayniOrtam: false });
+  assert.equal((await tur(w)).eylem, 'gozlem');
+  assert.equal((await tur(w, 5)).eylem, 'tamam', 'SIGTERM → çıkış → başlatma → yeni ortam+imaj');
+  assert.deepEqual(w.gunluk.filter((x) => ['r2', 'durdur', 'baslat'].includes(x)), ['r2', 'durdur', 'baslat']);
+  assert.deepEqual(w.ihlal, []);
+  assert.equal(w.depo.neden, undefined);
+});
+
+test('rollout yarışı: başlatma kaydı yok (bu değişiklikten önceki DO başlattı) → eski davranış (yeniden başlatma)', async () => {
+  const w = await yarisDunyasi({ kayitVar: false });
+  assert.equal((await tur(w)).eylem, 'gozlem');
+  assert.equal((await tur(w, 5)).eylem, 'tamam');
+  assert.equal(sayisi(w, 'durdur'), 1);
+});
+
+test('rollout yarışı: eşdeğer kayıttan sonra yeni bir dağıtım (başka hedef) yine karar verir', async () => {
+  const w = await yarisDunyasi();
+  await tur(w);
+  // Yeni dağıtım: hedef DAHA_YENI; container hâlâ ESKI/YENI → uyumsuzluk, kayıt bu dağıtımın değil
+  w.bag.hedef = DAHA_YENI;
+  w.bag.dagitim = 'run-2';
+  assert.equal((await tur(w, 5)).eylem, 'gozlem');
+  assert.equal(esitlemeOzeti(w.depo, DAHA_YENI, 'run-2'), `gozlendi;;${DAHA_YENI}`);
+  assert.equal(esitlemeOzeti(w.depo, YENI, 'run-2'), null, 'başka hedefin kaydı başlığa yazılmaz');
+});
+
+test('esitlemeOzeti: kayıt yoksa ya da hedef boşsa null', () => {
+  assert.equal(esitlemeOzeti(null, YENI), null);
+  assert.equal(esitlemeOzeti({ hedef: YENI, asama: 'tamam', ilkUyumsuzlukMs: 0, deneme: 1 }, ''), null);
+  assert.equal(esitlemeOzeti({ hedef: YENI, asama: 'tamam', ilkUyumsuzlukMs: 0, deneme: 1 }, YENI), `tamam;;${YENI}`);
+  // Dağıtım kimliği eşleşmeli (DEPLOY_ID'siz yerel/eski kayıt yalnız DEPLOY_ID'siz Worker'a)
+  assert.equal(esitlemeOzeti({ hedef: YENI, asama: 'tamam', ilkUyumsuzlukMs: 0, deneme: 1 }, YENI, 'run-1'), null);
+  assert.equal(esitlemeOzeti({ hedef: YENI, dagitim: 'run-1', asama: 'tamam', ilkUyumsuzlukMs: 0, deneme: 1 }, YENI, 'run-1'), `tamam;;${YENI}`);
+  assert.equal(esitlemeOzeti({ hedef: YENI, dagitim: 'run-1', asama: 'tamam', ilkUyumsuzlukMs: 0, deneme: 1 }, YENI, ' run-1 '), `tamam;;${YENI}`);
+});
+
+test('surumKarari: ortamEsdeger yalnız imaj hedefteyse geçerli (imaj eskiyse yine uyumsuzluk)', () => {
+  const g = { hedef: YENI, dagitim: 'run-1', kayit: null, calisiyor: true, durum: 'healthy', simdiMs: 1, ayar: SURUM_AYAR_VARSAYILAN, ortamEsdeger: true };
+  assert.equal(surumKarari({ ...g, okuma: { okundu: true, surum: ESKI, imaj: YENI } }).neden, 'ortam_esdeger');
+  assert.equal(surumKarari({ ...g, okuma: { okundu: true, surum: ESKI, imaj: ESKI } }).eylem, 'gozlem');
+});
+
+test('sürüm eşitleme akışı: yeniden başlatma bekçinin SINIRLI başlatmasına girer; başlatma zaman aşımı turu asmaz', async () => {
+  // baslat() sınırlı süre sonunda false döner (bekçi: zaman_asimi/basarisiz) → tur `baslatilamadi` ile biter, kayıt
+  // `durduruluyor` kalır, sonraki tur yeniden dener. Asılı söz turu kilitlemez.
+  const w = dunya();
+  w.bag.baslat = async () => {
+    w.gunluk.push('baslat');
+    return false;
+  };
+  await tur(w);
+  assert.deepEqual(await tur(w, 5), { eylem: 'baslat', neden: 'baslatilamadi' });
+  assert.equal(w.depo.asama, 'durduruluyor');
+  // Sonraki tur başlatmayı yeniden dener (container durmuş)
+  w.bag.baslat = async () => {
+    w.gunluk.push('baslat');
+    w.c = { calisiyor: true, durum: 'healthy', surum: YENI, imaj: YENI, sigterm: false, kalan: 0, baslangicMs: w.t };
+    return true;
+  };
+  assert.deepEqual(await tur(w, 5), { eylem: 'tamam', neden: 'yenilendi' });
+  assert.equal(sayisi(w, 'durdur'), 1, 'tek SIGTERM');
+  assert.deepEqual(w.ihlal, []);
+});
+
+test('kaynak değişmezleri (src/index.ts): tüm başlatmalar bekçiden geçer, istek yolu ve cron sınırlı bekler', () => {
+  const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
+  // Kütüphanenin başlatma kapısı geçersiz kılınmış ve tek gerçek çağrı sınırlı seçeneklerle
+  assert.match(src, /override async startAndWaitForPorts\(/);
+  assert.equal((src.match(/super\.startAndWaitForPorts\(/g) ?? []).length, 1, 'kütüphaneye tek giriş');
+  // Seçenekler tek yerde (kütüphane davranış testi de aynılarını çalıştırır: scripts/kutuphane-davranisi.test.mjs)
+  assert.match(src, /super\.startAndWaitForPorts\(kutuphaneSecenekleri\(\[WEB_PORT, API_PORT\], sinyal\)\)/);
+  assert.ok(!/this\.startAndWaitForPorts\(/.test(src), 'doğrudan (sınırsız) başlatma çağrısı olmamalı');
+  assert.ok(!/\bthis\.start\(/.test(src), 'kütüphanenin start() yolu bekçiyi atlar');
+  // Sürüm eşitleme süren tura katılmaz
+  assert.match(src, /eylem: 'tur_suruyor'/);
+  // İstek yolu: sınırlı hazırlık + sınırlı vekil yanıtı
+  assert.match(src, /istekIcinHazirla\(app, \{/);
+  assert.match(src, /sinirli\(app\.fetch\(switchPort\(forwarded, port\)\), yanitSiniri\)/);
+  assert.match(src, /sinirli\(app\.istekDurumu\(\), 10_000\)/);
+  // Cron: her RPC sınırlı
+  const sched = src.slice(src.indexOf('async scheduled('));
+  for (const cagri of ['app.bekciKontrol()', 'app.surumuEsitle()', 'app.hazirla(', 'app.drainWebhooks()']) {
+    const i = sched.indexOf(cagri);
+    assert.ok(i > 0, `${cagri} yok`);
+    assert.match(sched.slice(Math.max(0, i - 20), i), /sinirli\($/, `${cagri} sinirli() ile sarılmalı`);
+  }
+  assert.ok(sched.indexOf('app.bekciKontrol()') < sched.indexOf('app.surumuEsitle()'), 'bekçi eşitlemeden önce ve bağımsız');
 });

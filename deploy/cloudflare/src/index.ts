@@ -32,6 +32,13 @@
 //     Worker'ın APP_VERSION'ından farklıysa, yedek zinciri sağlıklıysa onu SIGTERM ile durdurur, ÇIKMASINI (kapanış
 //     yedeği dahil) bekler ve yeni sürümle başlatır. Cloudflare'in uygulama çapındaki rollout'u 15.10.2026'dan beri
 //     çalışan örneği değiştirmiyor; kurallar src/surum-yenileme.ts.
+//   - BAŞLATMA BEKÇİSİ (13.12.2026 kesintisi, ~22 dk; src/baslatma-bekcisi.ts): container başlatma ve bekleme
+//     çağrılarının HEPSİ sınırlı sürelidir (kütüphanenin `startAndWaitForPorts`'u geçersiz kılınır; containerFetch'in
+//     kendi başlatması da buradan geçer). API isteği container'ı en çok 20 sn bekler, sonra 503; sayfa gezintisi
+//     bekleme sayfası alır; webhook tampona yazılır. Container ÇALIŞIRKEN başlatma denemeleri düşüyorsa ("Network
+//     connection lost" ya da üst üste 3 deneme + hiçbir port yanıt vermiyor), başlatma sözü takılıysa ya da kanal
+//     kilitlendiyse bekçi kütüphane durumunu düzeltir ya da DO'yu sıfırlar (döngü/sel korumalı, uyarılı; sürüm
+//     eşitleme eski container'ı kapatırken asla).
 // Ortak numara (WhatsApp) alan adı kipinde (src/whatsapp-env.ts): GitHub secret'ları D360_API_KEY ve WA_PHONE tamsa
 // 360dialog (varsayılan yol, 15 §6.2); META_WA_TOKEN, META_WA_PHONE_NUMBER_ID, META_APP_SECRET ve WA_PHONE (+ isteğe bağlı
 // META_WA_WABA_ID) tamsa Meta Cloud API doğrudan (15 §6.2b); ikisi birlikte verilirse iş akışı durur. Hiçbiri tam değilse
@@ -75,8 +82,28 @@ import {
 import { containerEnv, modeSettings, type ModeSettings } from './mode';
 import { applySecurityHeaders, type SecurityHeaderOptions } from './security-headers';
 import {
+  API_BEKLEME_MS,
+  BEKCI_AYAR_VARSAYILAN,
+  BaslatmaBekcisi,
+  IYILESTIRME_KAYIT_ANAHTARI,
+  VEKIL_YANIT_SINIRI_MS,
+  WEBHOOK_YANIT_SINIRI_MS,
+  istekIcinHazirla,
+  kutuphaneSecenekleri,
+  sinirli,
+  type HazirlikSonucu,
+  type IyilestirmeKaydi,
+  type KontrolSonucu,
+} from './baslatma-bekcisi';
+import {
+  BASLATMA_KAYIT_ANAHTARI,
+  SURUM_ESITLEME_BASLIGI,
   SURUM_KAYIT_ANAHTARI,
+  baslatmaKaydiCoz,
+  esitlemeOzeti,
   kapanisKaniti,
+  kayitCoz,
+  ortamOzeti,
   saglikYanitiniOku,
   surumEsitlemeTuru,
   yedekGuvenliginiOku,
@@ -187,6 +214,17 @@ interface Env {
 const API_PORT = 4000;
 const WEB_PORT = 3000;
 const INSTANCE = 'main';
+/** Cron'un ve sürüm eşitlemenin başlatmayı bekleme sınırı: bekçinin duvar saati sınırı + pay. */
+const CRON_BASLATMA_BEKLEME_MS = BEKCI_AYAR_VARSAYILAN.baslatmaSinirMs + 5_000;
+/** Bir sürüm eşitleme turunun en uzun meşru süresi (çıkış 3 dk + başlatma ~3 dk + yoklamalar); aşan tur takılıdır. */
+const SURUM_TURU_TAKILMA_MS = 10 * 60_000;
+/**
+ * Sürüm eşitlemenin `durduruluyor` kaydı en çok bu kadar süre "eski container kapanıyor" sayılır (bekçinin kapanış
+ * koruması); sürüm eşitleme 40 dk'da vazgeçer (`durmaZamanAsimiMs`).
+ */
+const KAPANIS_KAYDI_GECERLILIK_MS = 45 * 60_000;
+/** Bekçinin doğrudan API yoklaması: veritabanına DOKUNMAYAN bir yol (Fastify 404; çerezsiz istekte oturum sorgusu yok). */
+const API_YOKLAMA_YOLU = '/__yg-bekci-yoklama';
 
 // --- Yedek (R2) ---------------------------------------------------------------------------------------
 
@@ -266,24 +304,184 @@ export class AppContainer extends Container<Env> {
     );
     // Ortam değişkenleri ve gerekçeleri: src/mode.ts containerEnv (DEPLOY_ENV, DEV_TOOLS, 2FA kipten türetilir)
     this.envVars = containerEnv(mode, { ...env, DATA_EPOCH: safeEpoch(env.DATA_EPOCH) }, wa.env);
+    this.#bekci = new BaslatmaBekcisi({
+      durum: async () => (await this.getState()).status,
+      calisiyor: () => this.ctx.container?.running === true,
+      baslat: (sinyal) => this.#kutuphaneBaslat(sinyal),
+      portYokla: (port, ms) => this.#portYokla(port, ms),
+      portlar: [WEB_PORT, API_PORT],
+      saglikYokla: async (ms) => (await this.#containerGovdesi('/api/v1/health', ms))?.status === 200,
+      kapanisKaydi: () => this.#kapanisKaydi(),
+      surumTuruTakili: () => this.#surum !== null && Date.now() - this.#surum.basMs >= SURUM_TURU_TAKILMA_MS,
+      kayitOku: () => this.ctx.storage.get(IYILESTIRME_KAYIT_ANAHTARI),
+      // `put` sözü önbelleğe yazılınca çözülür; sert yol hemen ardından DO'yu sıfırlar. `sync` kaydı diske indirir
+      // (döngü/sel koruması sıfırlamadan sonra da görülsün; uyarı adresi boşken çıkış kapısı da devreye girmez).
+      kayitYaz: async (kayit: IyilestirmeKaydi) => {
+        await this.ctx.storage.put(IYILESTIRME_KAYIT_ANAHTARI, kayit);
+        await this.ctx.storage.sync();
+      },
+      yumusakIyilestir: () => this.#kutuphaneDurumunuOnar(),
+      sertIyilestir: (neden) => {
+        // DO'yu sıfırlar: bellekteki kütüphane alanları (startInFlight, monitor, durum önbelleği) gider; container'ın
+        // çalışmayı sürdürdüğü VARSAYIMDIR (13.12 20:25 gözlemi + kütüphanenin aynı çağrıyı çalışan container varken
+        // yapması; belge açıkça yazmıyor). Bir sonraki istekte kurucu `monitor()`'ü yeniden bağlar. Kesilen alarm
+        // yeniden denenir (varsayılan). Yerel geliştirmede `abort` yoksa yalnız günlük.
+        if (typeof this.ctx.abort === 'function') this.ctx.abort(neden);
+        else console.error(`başlatma bekçisi: ctx.abort yok; DO sıfırlanamadı (${neden})`);
+      },
+      uyar: (olay, ayrinti) => uyariGonder(this.env.ALERT_WEBHOOK_URL, olay, ayrinti),
+      simdi: () => Date.now(),
+    });
+  }
+
+  // --- Başlatma (src/baslatma-bekcisi.ts; 13.12.2026 kesintisi) -------------------------------------------------
+  // DO'da TEK başlatma sözü vardır ve kütüphaneye HER ZAMAN duvar saati sınırıyla girilir. Herkes (istek yolu, cron,
+  // sürüm eşitleme, kütüphanenin containerFetch'i) bu söze katılır ama EN ÇOK kendi süresi kadar bekler.
+  #bekci: BaslatmaBekcisi;
+  #ozet: Promise<string | null> | null = null;
+
+  /** Bu Worker'ın container ortamının özeti (rollout yarışı denetimi; src/surum-yenileme.ts ortamOzeti). */
+  #ortamOzeti(): Promise<string | null> {
+    this.#ozet ??= ortamOzeti(this.envVars ?? {}).catch(() => null);
+    return this.#ozet;
   }
 
   /**
-   * Container çalışıp iki port da dinliyor mu; değilse başlatır (ilk açılış: geri yükleme + migration ~1 dk).
-   * `healthy` kaydı tek başına yetmez: kütüphanenin `stop()`'u durumu değiştirmez ve kayıt, çıkış olayı işlenene kadar
-   * `healthy` kalabilir. Süreç gerçekten çıktıysa (`running` false) başlatma yoluna girilir; `startAndWaitForPorts`
-   * önce bekleyen durma olaylarını işler (syncPendingStoppedEvents), sonra başlatır.
+   * Kütüphanenin gerçek başlatma yolu. `instanceGetTimeoutMS`/`portReadyTimeoutMS` duvar saati sınırından (sinyal)
+   * çok büyük verilir: kütüphanenin son denemesi — ve onun container çıkana kadar süresiz bekleyen `handleError`'ı —
+   * sinyal düşmeden hiç gelmez (container.js 0.3.7 `doStartContainer`; ayrıntı src/baslatma-bekcisi.ts başı).
    */
-  async ensureReady(): Promise<boolean> {
-    const state = await this.getState();
-    if (state.status === 'healthy' && this.ctx.container?.running !== false) return true;
+  async #kutuphaneBaslat(sinyal: AbortSignal): Promise<void> {
+    if (this.ctx.container?.running !== true) {
+      // Container'ı BU ortamla başlatacağız: kaydı başlatmadan ÖNCE yaz (rollout yarışı; başarısızlık başlatmayı durdurmaz)
+      try {
+        const surum = (this.env.APP_VERSION ?? '').trim();
+        const ozet = await this.#ortamOzeti();
+        if (surum && ozet) await this.ctx.storage.put(BASLATMA_KAYIT_ANAHTARI, { surum, ortamOzeti: ozet, ms: Date.now() });
+      } catch (err) {
+        console.error('başlatma kaydı yazılamadı', err);
+      }
+    }
+    await super.startAndWaitForPorts(kutuphaneSecenekleri([WEB_PORT, API_PORT], sinyal));
+  }
+
+  /**
+   * Bekçinin kapanış koruması: sürüm eşitleme SIGTERM gönderdi (`durduruluyor`) ve o andan sonra YENİ bir container
+   * başlatılmadı (başlatma kaydı SIGTERM'den eski) → SIGTERM anı; değilse null.
+   */
+  async #kapanisKaydi(): Promise<number | null> {
+    const k = kayitCoz(await this.ctx.storage.get(SURUM_KAYIT_ANAHTARI));
+    if (!k || k.asama !== 'durduruluyor' || k.sigtermMs === undefined) return null;
+    if (Date.now() - k.sigtermMs > KAPANIS_KAYDI_GECERLILIK_MS) return null;
+    const b = baslatmaKaydiCoz(await this.ctx.storage.get(BASLATMA_KAYIT_ANAHTARI));
+    if (b && b.ms >= k.sigtermMs) return null;
+    return k.sigtermMs;
+  }
+
+  /**
+   * Kütüphanenin başlatma kapısı GEÇERSİZ KILINDI: `containerFetch` (container `healthy` değilken) ve diğer her yol
+   * kütüphaneye kendi (sınırsız olabilen) seçenekleriyle değil, bekçinin tek sınırlı sözüyle girer. Çağıranın sinyali
+   * (containerFetch'te istemci isteğininki) yalnız ONUN beklemesini keser; başlatma sürer. Portlar her zaman ikisi.
+   */
+  override async startAndWaitForPorts(...args: Parameters<Container<Env>['startAndWaitForPorts']>): Promise<void> {
+    const [ilk, ikinci] = args;
+    const dis =
+      ilk !== null && typeof ilk === 'object' && !Array.isArray(ilk) ? ilk.cancellationOptions?.abort : ikinci?.abort;
+    const soz = this.#bekci.baslatma();
+    let tamam: boolean;
+    if (dis) {
+      if (dis.aborted) throw new Error('Container request aborted.');
+      tamam = await new Promise<boolean>((coz, reddet) => {
+        const iptal = () => reddet(new Error('Container request aborted.'));
+        dis.addEventListener('abort', iptal, { once: true });
+        soz.then(coz, reddet).finally(() => dis.removeEventListener('abort', iptal));
+      });
+    } else {
+      tamam = await soz;
+    }
+    if (!tamam) throw new Error('container başlatılamadı (başlatma bekçisi)');
+  }
+
+  /** Port DOĞRUDAN yanıt veriyor mu (kütüphane durumundan bağımsız; herhangi bir HTTP yanıtı yeter). */
+  async #portYokla(port: number, ms: number): Promise<boolean> {
+    const c = this.ctx.container;
+    if (!c?.running) return false;
     try {
-      await this.startAndWaitForPorts({ ports: [WEB_PORT, API_PORT], cancellationOptions: { portReadyTimeoutMS: 150_000 } });
+      const yol = port === API_PORT ? API_YOKLAMA_YOLU : '/robots.txt';
+      const res = await c.getTcpPort(port).fetch(`http://container${yol}`, { signal: AbortSignal.timeout(ms) });
+      await res.body?.cancel().catch(() => undefined);
       return true;
-    } catch (err) {
-      console.error('container başlatılamadı', err);
+    } catch {
       return false;
     }
+  }
+
+  /**
+   * YUMUŞAK iyileştirme: takılı kütüphane durumunu container'a dokunmadan tutarlı yapar — takılı başlatma sözü
+   * (`startInFlight`) silinir, izleyici geri çağrıları bağlanır, durum `healthy` yazılır. Yalnız çalışan container'da
+   * ve kütüphanenin beklenen biçiminde (0.3.7; scripts/baslatma-bekcisi.test.mjs kaynağı denetler) uygulanır; biçim
+   * değiştiyse false döner ve bekçi sert yola (DO sıfırlama) geçer. Takılı eski söz container çıkınca kendisi düşer
+   * (kimlik denetimi nedeniyle yeni bir başlatmayı ezmez).
+   */
+  async #kutuphaneDurumunuOnar(): Promise<boolean> {
+    const c = this.ctx.container;
+    const ic = this as unknown as {
+      startInFlight?: unknown;
+      monitor?: Promise<unknown>;
+      state?: { setHealthy?: () => Promise<void> };
+      setupMonitorCallbacks?: () => void;
+    };
+    const state = ic.state;
+    const setHealthy = state?.setHealthy;
+    if (!c?.running || !('startInFlight' in ic) || typeof setHealthy !== 'function' || typeof ic.setupMonitorCallbacks !== 'function') {
+      return false;
+    }
+    ic.startInFlight = undefined;
+    ic.monitor ??= c.monitor();
+    ic.setupMonitorCallbacks();
+    await this.ctx.blockConcurrencyWhile(async () => {
+      await setHealthy.call(state);
+    });
+    this.renewActivityTimeout();
+    return true;
+  }
+
+  /**
+   * Container'ı (gerekiyorsa) başlatır; EN ÇOK `beklemeMs` bekler (1 sn – 180 sn). Başlatma sürer, bekleyen 503 alır.
+   */
+  async hazirla(beklemeMs: number = API_BEKLEME_MS): Promise<HazirlikSonucu> {
+    const ms = Math.min(Math.max(Number.isFinite(beklemeMs) ? beklemeMs : API_BEKLEME_MS, 1_000), 180_000);
+    return this.#bekci.hazirla(ms);
+  }
+
+  /**
+   * Container çalışıp iki port da dinliyor mu; değilse başlatır (ilk açılış: geri yükleme + migration ~1 dk) ve en çok
+   * bekçinin duvar saati sınırı kadar bekler. `healthy` kaydı tek başına yetmez: kütüphanenin `stop()`'u durumu
+   * değiştirmez ve kayıt, çıkış olayı işlenene kadar `healthy` kalabilir. Süreç gerçekten çıktıysa (`running` false)
+   * başlatma yoluna girilir; kütüphane önce bekleyen durma olaylarını işler (syncPendingStoppedEvents), sonra başlatır.
+   */
+  async ensureReady(): Promise<boolean> {
+    return (await this.hazirla(CRON_BASLATMA_BEKLEME_MS)) === 'hazir';
+  }
+
+  /** Worker'ın istek yolu için: istek container'a hemen aktarılabilir mi (çalışıyor, `healthy`, kapanmıyor). */
+  async istekDurumu(): Promise<{ hazir: boolean }> {
+    return { hazir: await this.#bekci.hazirMi() };
+  }
+
+  /** Takılma kontrolü (cron turunun başında; gerekirse kendini iyileştirme). */
+  async bekciKontrol(): Promise<KontrolSonucu> {
+    return this.#bekci.kontrol();
+  }
+
+  /** Worker container'a aktardığı isteğin yanıtını `sureMs` içinde alamadı (kanal kilitlenmesi belirtisi). */
+  vekilZamanAsimi(sureMs: number = VEKIL_YANIT_SINIRI_MS): void {
+    this.#bekci.vekilZamanAsimi(sureMs);
+  }
+
+  /** Duman testi için sürüm eşitleme özeti (`x-yg-surum-esitleme`; src/surum-yenileme.ts esitlemeOzeti). */
+  async surumEsitlemeOzeti(): Promise<string | null> {
+    return esitlemeOzeti(kayitCoz(await this.ctx.storage.get(SURUM_KAYIT_ANAHTARI)), this.env.APP_VERSION, this.env.DEPLOY_ID);
   }
 
   override onStart(): void {
@@ -340,19 +538,34 @@ export class AppContainer extends Container<Env> {
 
   // --- Sürüm eşitleme (uygulama kontrollü yeniden başlatma; kurallar ve gerekçe src/surum-yenileme.ts) ----------
   // Tek container örneği ("main") olduğu için bu Durable Object tek kapıdır. Tur SIGTERM'den sonra çıkışı ve yeni
-  // container'ın açılışını beklerken 5 dakikayı aşabilir: üst üste gelen cron turu yeni bir tur AÇMAZ, süreni bekler.
-  #surum: Promise<TurSonucu> | null = null;
+  // container'ın açılışını beklerken 5 dakikayı aşabilir: üst üste gelen cron turu yeni bir tur AÇMAZ ve süren tura
+  // KATILMAZ (13.12.2026: katılan cron turları takılı turla birlikte asıldı, uyanık tutma ve tampon boşaltma 20 dk hiç
+  // çalışmadı). Turun her adımı sınırlıdır (çıkış 3 dk, başlatma bekçinin sınırı, yoklamalar 10 sn).
+  #surum: { soz: Promise<TurSonucu>; basMs: number; uyarildi?: boolean } | null = null;
 
-  /** Sürüm eşitleme turu (5 dakikalık cron'dan). Bir tur sürüyorsa onun sonucu döner. */
+  /** Sürüm eşitleme turu (5 dakikalık cron'dan). Bir tur sürüyorsa beklemeden `tur_suruyor`/`tur_takildi` döner. */
   async surumuEsitle(): Promise<TurSonucu> {
-    const calisan = this.#surum;
-    if (calisan) return calisan;
-    const tur = this.#surumTuru();
-    this.#surum = tur;
+    const suren = this.#surum;
+    if (suren) {
+      const gecen = Date.now() - suren.basMs;
+      const dk = Math.round(gecen / 60_000);
+      if (gecen < SURUM_TURU_TAKILMA_MS) {
+        console.log(`sürüm eşitleme: önceki tur ${dk} dk'dır sürüyor; bu cron turu ona katılmadan geçti`);
+        return { eylem: 'tur_suruyor', neden: 'onceki_tur_suruyor' };
+      }
+      console.error(`sürüm eşitleme: önceki tur ${dk} dk'dır bitmedi (takılı); yeni tur açılmıyor, uyanık tutma sürüyor (başlatma bekçisi DO'yu sıfırlar: surum_turu_takildi)`);
+      if (!suren.uyarildi) {
+        suren.uyarildi = true;
+        await uyariGonder(this.env.ALERT_WEBHOOK_URL, 'container_surum_yenilenemedi', { neden: 'tur_takildi', dk });
+      }
+      return { eylem: 'tur_takildi', neden: 'onceki_tur_takildi' };
+    }
+    const kayit = { soz: this.#surumTuru(), basMs: Date.now() };
+    this.#surum = kayit;
     try {
-      return await tur;
+      return await kayit.soz;
     } finally {
-      if (this.#surum === tur) this.#surum = null;
+      if (this.#surum === kayit) this.#surum = null;
     }
   }
 
@@ -360,11 +573,11 @@ export class AppContainer extends Container<Env> {
    * Çalışan container'a DOĞRUDAN portundan sorar (`ctx.container.getTcpPort`). `containerFetch` KULLANILMAZ: o,
    * container çalışmıyor ya da `healthy` değilse önce BAŞLATIR — kapanış sırasında istemeden yeni container açardı.
    */
-  async #containerGovdesi(yol: string): Promise<{ status: number; govde: unknown } | null> {
+  async #containerGovdesi(yol: string, ms = 10_000): Promise<{ status: number; govde: unknown } | null> {
     const c = this.ctx.container;
     if (!c?.running) return null;
     try {
-      const res = await c.getTcpPort(API_PORT).fetch(`http://container${yol}`, { signal: AbortSignal.timeout(10_000) });
+      const res = await c.getTcpPort(API_PORT).fetch(`http://container${yol}`, { signal: AbortSignal.timeout(ms) });
       return { status: res.status, govde: await res.json().catch(() => null) };
     } catch {
       return null;
@@ -401,9 +614,22 @@ export class AppContainer extends Container<Env> {
           return false;
         }
       },
-      // Yalnız SIGTERM: kütüphane `container.signal(15)` çağırıp döner (çıkışı tur bekler). destroy() YOK.
-      durdur: () => this.stop('SIGTERM'),
+      // Yalnız SIGTERM: kütüphane `container.signal(15)` çağırıp döner (çıkışı tur bekler). destroy() YOK. Bekçiye
+      // önceden haber verilir: çıkışa kadar istekler kapanan container'a aktarılmaz (503 / bekleme sayfası / tampon).
+      durdur: async () => {
+        this.#bekci.kapanisBasladi();
+        try {
+          await this.stop('SIGTERM');
+        } catch (err) {
+          this.#bekci.kapanisBitti();
+          throw err;
+        }
+      },
+      // Bekçinin TEK sınırlı başlatma sözü: tur süresiz bağlanmaz, başlatma cron'un bağlamından bağımsız DO'da sürer
+      // (tur zaman aşımına düşse de gelen istekler aynı söze katılır).
       baslat: () => this.ensureReady(),
+      baslatmaKaydiOku: () => this.ctx.storage.get(BASLATMA_KAYIT_ANAHTARI),
+      ortamOzeti: () => this.#ortamOzeti(),
       // Kapanış yedeği kanıtı: Worker'ın yedek işleyicisi gövdeyi R2'ye yazmadan 204 dönmez, entrypoint.sh de 204'ü
       // beklemeden kapanmaz. SIGTERM'den SONRA yazılmış ve KAPANIŞ yedeği olarak işaretli (customMetadata.tur) döküm
       // varsa kapanış yedeği inmiştir; zaman tek başına yetmez (süren döngü yedeği de SIGTERM'den sonra inebilir).
@@ -426,9 +652,8 @@ export class AppContainer extends Container<Env> {
   }
 
   async #tur(limit?: number): Promise<DrainOzeti> {
-    const state = await this.getState();
-    // Container ayakta değilken boşaltmak isteği 150 sn bekletir: kayıtlar sonraki tura kalsın
-    if (state.status !== 'healthy') return bosOzet();
+    // Container ayakta değilken (ya da kapanırken) boşaltmak isteği bekletir: kayıtlar sonraki tura kalsın
+    if (!(await this.#bekci.hazirMi())) return bosOzet();
     return runDrain({
       bucket: this.env.BACKUPS,
       epoch: safeEpoch(this.env.DATA_EPOCH),
@@ -436,7 +661,13 @@ export class AppContainer extends Container<Env> {
       uyar: (olay, ayrinti) => uyariGonder(this.env.ALERT_WEBHOOK_URL, olay, ayrinti),
       drainSecret: this.env.WEBHOOK_DRAIN_SECRET,
       baseUrl: this.env.APP_BASE_URL,
-      gonder: (istek) => this.containerFetch(istek, API_PORT),
+      // Her kayıt sınırlı: yanıt gelmezse kayıt R2'de kalır (tur durur), kilit (#drain) süresiz tutulmaz.
+      gonder: async (istek) => {
+        const r = await sinirli(this.containerFetch(istek, API_PORT), WEBHOOK_YANIT_SINIRI_MS);
+        if (r.bitti) return r.deger;
+        this.#bekci.vekilZamanAsimi(WEBHOOK_YANIT_SINIRI_MS);
+        throw new Error(`container ${WEBHOOK_YANIT_SINIRI_MS / 1000} sn'de yanıt vermedi`);
+      },
     });
   }
 }
@@ -589,11 +820,6 @@ const unauthorized = () =>
 const devToolsNotFound = () =>
   new Response('Bulunamadı.', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
 
-const STARTING_PAGE = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="5"><title>Başlatılıyor · Yemek Gelsin</title>
-<style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:16px;background:#faf7f2;color:#1f2937;text-align:center}</style></head>
-<body><main><h1 style="font-size:1.25rem">Sistem başlatılıyor</h1><p>Site bir süre kullanılmadığı için uykudaydı. Sayfa birkaç saniye içinde kendiliğinden yenilenecek.</p></main></body></html>`;
-
 /**
  * Ortam ve güvenlik başlıkları: her yanıtta "x-yg-ortam: cloudflare" (isteğe bağlı VPS iş akışı trafiğin Worker'dan mı
  * geldiğini bununla ayırır); gizli staging'de ayrıca "x-robots-tag: noindex, nofollow" (canlı ortam arama motorlarına
@@ -654,7 +880,8 @@ async function handleDrain(request: Request, env: Env): Promise<Response> {
  */
 async function uyandirVeBosalt(app: DurableObjectStub<AppContainer>): Promise<void> {
   try {
-    if (await app.ensureReady()) await app.drainWebhooks();
+    const hazir = await sinirli(app.ensureReady(), CRON_BASLATMA_BEKLEME_MS + 10_000);
+    if (hazir.bitti && hazir.deger) await sinirli(app.drainWebhooks(), 5 * 60_000);
     else console.error('webhook tamponu: container açılmadı, kayıtlar sonraki tura kaldı');
   } catch (err) {
     console.error('webhook tamponu boşaltılamadı (container uyandırma)', err);
@@ -694,41 +921,39 @@ async function istegiIsle(request: Request, env: Env, ctx: ExecutionContext): Pr
   const govde = webhookPost ? await request.arrayBuffer() : null;
 
   const app = getContainer(env.APP, INSTANCE);
-  const state = await app.getState();
+  // Hazır mı: çalışıyor + `healthy` + sürüm eşitleme kapatmıyor. RPC'nin kendisi de sınırlı (DO asılırsa hazır değil).
+  let hazir = false;
+  try {
+    const durum = await sinirli(app.istekDurumu(), 10_000);
+    hazir = durum.bitti && durum.deger.hazir;
+  } catch (err) {
+    console.error('container durumu okunamadı', err);
+  }
   let yenidenAyaktaMi = false;
-  if (state.status !== 'healthy') {
-    if (navigation) {
-      // Uyuyan container'ı arka planda uyandır; kullanıcı bekleme sayfası görür
-      ctx.waitUntil(app.ensureReady());
-      return withEnvHeaders(
-        new Response(STARTING_PAGE, {
-          status: 503,
-          headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': '5', 'cache-control': 'no-store' },
-        }),
-        settings,
-        guvenlik,
-      );
-    }
+  if (!hazir) {
     // Gelen webhook: container'ın AÇILMASINI BEKLEMEDEN tampona yazılır ve sağlayıcıya 200 dönülür. Beklemek üç
     // şeyi birden bozuyordu: (1) ensureReady 150 sn'ye kadar sürer, Twilio 15 sn'de keser; (2) istemci koparsa
     // Worker iptal edilebilir ve kayıt hiç yazılmaz — tam da önlenmek istenen kayıp; (3) bekleyen isteklerin
     // tampon zaman damgası geliş sırasını değil bekleyişin bittiği anı gösterir, yani mesaj SIRASI bozulur
     // (sohbet durumu sıraya duyarlı). Container arka planda uyandırılır, hemen ardından tampon sırayla boşaltılır.
-    if (govde) {
+    if (govde && !navigation) {
       const yanit = await tamponaAl(env, ctx, request, url, govde, 'container_hazir_degil');
       if (yanit.ok) {
         ctx.waitUntil(uyandirVeBosalt(app));
         return withEnvHeaders(yanit, settings, guvenlik);
       }
-      // Tampona yazılamadı (R2 erişilemez; uyarı tamponaAl içinde verildi): container'ı bekleyip isteği doğrudan
-      // iletmeyi dene — 200 dönmek kaydı olmayan bir kayba onay vermek olurdu.
+      // Tampona yazılamadı (R2 erişilemez; uyarı tamponaAl içinde verildi): container'ı (sınırlı) bekleyip isteği
+      // doğrudan iletmeyi dene — 200 dönmek kaydı olmayan bir kayba onay vermek olurdu.
     }
-    if (!(await app.ensureReady())) {
-      // Uyarı burada gönderilmez: container düştüğünde her istek bir uyarı üretir ve kanalı boğar. Uyarıyı 5
-      // dakikalık uyanık tutma turu verir (aşağıdaki scheduled); webhook yolu ise her hâlde uyarı üretir.
-      console.error('container başlatılamadı (istek 503)');
-      return withEnvHeaders(new Response('Sistem başlatılamadı, biraz sonra tekrar deneyin.', { status: 503 }), settings, guvenlik);
-    }
+    // Sayfa gezintisi beklemez (bekleme sayfası; başlatma arka planda). Diğer istekler EN ÇOK API_BEKLEME_MS (20 sn)
+    // bekler, sonra 503 — takılı bir başlatma sözüne süresiz bağlanmaz (13.12.2026; src/baslatma-bekcisi.ts).
+    // Uyarı burada gönderilmez (her istek bir uyarı üretip kanalı boğardı); uyarıyı 5 dakikalık uyanık tutma turu verir.
+    const hazirlik = await istekIcinHazirla(app, {
+      navigation,
+      beklemeMs: API_BEKLEME_MS,
+      arkaPlan: (soz) => ctx.waitUntil(soz),
+    });
+    if (!hazirlik.devam) return withEnvHeaders(hazirlik.yanit, settings, guvenlik);
     yenidenAyaktaMi = true;
   }
 
@@ -751,14 +976,43 @@ async function istegiIsle(request: Request, env: Env, ctx: ExecutionContext): Pr
     : new Request(request, { headers });
 
   const port = url.pathname.startsWith('/api/') ? API_PORT : WEB_PORT;
+  // Yanıt BAŞLIKLARI sınırlı beklenir (gövde akışı — SSE dahil — sınırsız): kanal kilitlenirse (13.12 aday 2) istemci
+  // süresiz asılmaz; bekçiye bildirilir (tekrarlanır ve doğrudan yoklama da yanıtsızsa DO sıfırlanır).
+  const yanitSiniri = govde ? WEBHOOK_YANIT_SINIRI_MS : VEKIL_YANIT_SINIRI_MS;
   try {
-    const res = await app.fetch(switchPort(forwarded, port));
+    const sonuc = await sinirli(app.fetch(switchPort(forwarded, port)), yanitSiniri);
+    if (!sonuc.bitti) {
+      ctx.waitUntil(app.vekilZamanAsimi(yanitSiniri).catch(() => undefined));
+      console.error(`container ${yanitSiniri / 1000} sn içinde yanıt vermedi (port ${port})`);
+      // Webhook: tampona alınır (yeniden teslimde wamid tekilliği olası çifti eler)
+      if (govde) return withEnvHeaders(await tamponaAl(env, ctx, request, url, govde, 'container_zaman_asimi'), settings, guvenlik);
+      return withEnvHeaders(
+        new Response('Sistem şu an yanıt vermiyor, biraz sonra tekrar deneyin.', {
+          status: 504,
+          headers: { 'content-type': 'text/plain; charset=utf-8', 'retry-after': '10', 'cache-control': 'no-store' },
+        }),
+        settings,
+        guvenlik,
+      );
+    }
+    const res = sonuc.deger;
     // Container isteği aldı ama sunucu hatası döndü (DB düştü, süreç çöktü): webhook'u kaybetme, tampona al.
     // 401/404 gibi geçerli retler olduğu gibi sağlayıcıya döner (shouldSpool).
     if (govde && shouldSpool(res.status)) {
       return withEnvHeaders(await tamponaAl(env, ctx, request, url, govde, `container_${res.status}`), settings, guvenlik);
     }
-    return withEnvHeaders(res, settings, guvenlik);
+    const out = withEnvHeaders(res, settings, guvenlik);
+    // Duman testi: rollout yarışında `version` etiketi eski kalabilir; Worker sürüm eşitlemenin kararını ekler
+    // (`tamam;ortam_esdeger;<sha>` = imaj hedefte, ortam APP_VERSION dışında aynı; src/surum-yenileme.ts).
+    if (request.method === 'GET' && url.pathname === '/api/v1/health') {
+      try {
+        const ozet = await sinirli(app.surumEsitlemeOzeti(), 3_000);
+        if (ozet.bitti && ozet.deger) out.headers.set(SURUM_ESITLEME_BASLIGI, ozet.deger);
+      } catch {
+        // Özet okunamadı: başlık yazılmaz (duman testi yalnız version/imageVersion'a bakar)
+      }
+    }
+    return out;
   } catch (err) {
     if (govde) {
       console.error('webhook container\'a iletilemedi', err);
@@ -826,11 +1080,23 @@ export default {
     ctx.waitUntil(
       (async () => {
         const app = getContainer(env.APP, INSTANCE);
-        // 0. Sürüm eşitleme: kendi try'ında, hatası uyanık tutmayı DURDURMAZ (kayıt her adımdan önce yazıldığı için
-        // sonraki tur kaldığı yerden sürer).
+        // Her RPC sınırlı beklenir: hiçbir adım takılı bir başlatma/izleme sözüne süresiz bağlanamaz (13.12.2026).
+        const zamanAsimi = (ne: string) => new Error(`${ne} zaman aşımı`);
+        // -1. Başlatma bekçisi: takılı başlatma (container çalışıyor, portlar doğrudan yanıt veriyor) varsa iyileştirir.
+        // Sürüm eşitlemeden ÖNCE ve ondan BAĞIMSIZ: takılı bir eşitleme turu bu kontrolü engelleyemez.
         try {
-          const sonuc = await app.surumuEsitle();
-          if (sonuc.eylem === 'bekle_cikis') {
+          const k = await sinirli(app.bekciKontrol(), 30_000);
+          if (k.bitti && k.deger.eylem !== 'yok') console.error(`başlatma bekçisi: ${k.deger.eylem} (${k.deger.neden})`);
+        } catch (err) {
+          // Sert iyileştirme (ctx.abort) bu RPC'yi de keser: beklenen bir hatadır, tur sürer.
+          console.error('başlatma bekçisi kontrolü', err);
+        }
+        // 0. Sürüm eşitleme: kendi try'ında, hatası uyanık tutmayı DURDURMAZ (kayıt her adımdan önce yazıldığı için
+        // sonraki tur kaldığı yerden sürer). Süren tura katılmaz (`tur_suruyor`).
+        try {
+          const r = await sinirli(app.surumuEsitle(), SURUM_TURU_TAKILMA_MS);
+          if (!r.bitti) throw zamanAsimi('sürüm eşitleme turu');
+          if (r.deger.eylem === 'bekle_cikis') {
             console.log('uyanık tutma: container sürüm yenilemesi için kapanıyor; tur atlandı (çıkış sonraki turda beklenir)');
             return;
           }
@@ -838,15 +1104,26 @@ export default {
           console.error('sürüm eşitleme hatası', err);
         }
         try {
-          if (!(await app.ensureReady())) {
-            console.error('uyanık tutma: container başlatılamadı');
-            await uyariGonder(env.ALERT_WEBHOOK_URL, 'container_baslatilamadi', { kaynak: 'uyanik_tutma' });
+          const h = await sinirli(app.hazirla(CRON_BASLATMA_BEKLEME_MS), CRON_BASLATMA_BEKLEME_MS + 10_000);
+          const hazirlik: HazirlikSonucu = h.bitti ? h.deger : 'zaman_asimi';
+          if (hazirlik === 'kapaniyor') {
+            console.log('uyanık tutma: container sürüm yenilemesi için kapanıyor; tur atlandı');
+            return;
+          }
+          if (hazirlik !== 'hazir') {
+            console.error(`uyanık tutma: container başlatılamadı (${hazirlik})`);
+            await uyariGonder(env.ALERT_WEBHOOK_URL, 'container_baslatilamadi', { kaynak: 'uyanik_tutma', sonuc: hazirlik });
             return;
           }
           // Sağlık yoklaması kendi try'ındadır: yoklama patlasa bile AŞAĞIDAKİ tampon boşaltma çalışmalı — yoksa
           // bozuk bir /health ucu tamponu süresiz rehin alır (kayıtlar her turda atlanır).
           try {
-            const res = await app.fetch(switchPort(new Request('http://container/api/v1/health'), API_PORT));
+            const r = await sinirli(app.fetch(switchPort(new Request('http://container/api/v1/health'), API_PORT)), 30_000);
+            if (!r.bitti) {
+              await app.vekilZamanAsimi(30_000).catch(() => undefined);
+              throw zamanAsimi('sağlık yoklaması');
+            }
+            const res = r.deger;
             if (!res.ok) {
               console.error(`uyanık tutma: sağlık ucu ${res.status}`);
               await uyariGonder(env.ALERT_WEBHOOK_URL, 'uyanik_tutma_hatasi', { durum: res.status });
@@ -873,8 +1150,9 @@ export default {
             const istek = new Request('http://container/api/v1/health/worker', {
               headers: olcumBelirteci ? { 'x-health-metrics-token': olcumBelirteci } : {},
             });
-            const res = await app.fetch(switchPort(istek, API_PORT));
-            const okuma = yedekDurumunuOku(await res.json().catch(() => null));
+            const r = await sinirli(app.fetch(switchPort(istek, API_PORT)), 30_000);
+            if (!r.bitti) throw zamanAsimi('/api/v1/health/worker');
+            const okuma = yedekDurumunuOku(await r.deger.json().catch(() => null));
             // Soğuma Durable Object deposundadır: aynı uyarı her 5 dakikada bir değil, en çok saatte bir gider.
             if (okuma.eskidi && (await app.yedekUyarisiSirasiMi(Date.now()))) {
               await uyariGonder(env.ALERT_WEBHOOK_URL, 'yedek_eskidi', yedekUyariAyrinti(okuma));
@@ -885,7 +1163,7 @@ export default {
           }
           // Dağıtım/çökme penceresinde tamponlanan webhook'lar: container ayaktayken sırayla geri verilir (denetim 1.7).
           // En kötü durumda kayıt bir sonraki turu (5 dk) bekler; kaybolmaz.
-          await app.drainWebhooks();
+          if (!(await sinirli(app.drainWebhooks(), 5 * 60_000)).bitti) throw zamanAsimi('webhook tamponu boşaltma');
         } catch (err) {
           console.error('uyanık tutma hatası', err);
           await uyariGonder(env.ALERT_WEBHOOK_URL, 'uyanik_tutma_hatasi', { hata: String(err).slice(0, 200) });

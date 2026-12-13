@@ -40,8 +40,23 @@ export type UyariOlayi =
    * Sürüm eşitleme yapılamadı ya da bilerek ertelendi: `neden` = yedek_eskimis | yedek_basarisiz | r2_yazilamiyor
    * (SIGTERM GÖNDERİLMEDİ) | durmadi (40 dk'da çıkmadı; destroy YOK) | sinyal_ulasmadi | deneme_hakki_doldu | eski_imaj
    * (yeniden başlatmalar eski imajı getirdi) | baslatma_sonrasi_surum_farkli. Dağıtım (DEPLOY_ID) başına bir kez.
+   * `tur_takildi`: bir eşitleme turu 10 dk'yı aştı (takılı tur başına bir kez; bekçi DO'yu sıfırlar, 17 §2.9).
    */
-  | 'container_surum_yenilenemedi';
+  | 'container_surum_yenilenemedi'
+  /**
+   * Başlatma bekçisi (src/baslatma-bekcisi.ts; 13.12.2026 kesintisi): container ÇALIŞIRKEN başlatma denemeleri düştü
+   * (`neden: baslatma_basarisiz`; `kanalHatasi: true` = "Network connection lost"), kütüphanenin başlatma sözü takılıydı
+   * (`baslatma_takildi`), container'a giden istekler yanıtsız kalıyordu ve hiçbir port doğrudan yanıt vermiyordu
+   * (`kanal_takildi`) ya da sürüm eşitleme turu takıldı (`surum_turu_takildi`). `yontem: yumusak` = kütüphane durumu
+   * düzeltildi; `sert` = Durable Object sıfırlandı (`ctx.abort`). Bekçi container'a sinyal göndermez; sert yoldan sonra
+   * container'ın ayakta kaldığı `/api/v1/health` `uptimeSec` ile doğrulanmalı (17 §2.9). Kapanış sırasında hiç tetiklenmez.
+   */
+  | 'container_kendini_iyilestirdi'
+  /**
+   * Başlatma bekçisi takılma gördü ama sel/döngü sınırı doldu (6 saatte en çok 3 iyileştirme): kendiliğinden
+   * düzelmeyecek, ACİL elle bakın (17 §2.9). Saatte en çok bir kez.
+   */
+  | 'container_kendini_iyilestiremedi';
 
 export type UyariAyrinti = Record<string, string | number | boolean>;
 

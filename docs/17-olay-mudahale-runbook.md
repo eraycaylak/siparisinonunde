@@ -80,7 +80,9 @@ düşer — o zaman tek haber kaynağı dış izlemenin 503'leri olur.
 | U-18 | `webhook_drain_hatasi` | Boşaltma turu geçici hata verdi; kayıtlar R2'de | Container hasta mı (U-13/U-14 ile birlikte gelir)? | R2 `e3/webhook-tampon/` kayıt sayısı azalıyor mu | Container düzelince kendiliğinden. **Soğuma yok**: her 5 dk tekrar uyarır |
 | U-28 | `yedek_eskidi` | Uyanık tutma turunun **yedek gözcüsü** yoklaması `/api/v1/health/worker`'da eşikten eski yedek gördü. U-25'in Worker kanalındaki ikizi: container'ın kendi uyarı yolu kurulu değilse ya da API uyarısı gitmiyorsa haber bu kanaldan gelir. `ayrinti.yasSn` / `ayrinti.esikSn` yedek yaşını ve eşiği saniye olarak taşır | §2.2 | `curl -s /api/v1/health/worker` → `warnings` içinde `backup_stale`; `lastBackupAgeSec` **belirteçle**. Worker belirteci yoksa uyarıda `yasSn`/`esikSn` BULUNMAZ (uydurulmaz) ve karar yine `warnings`'ten verilir — uyarının gelmesi için belirteç gerekmez | §2.2. Soğuma **1 saat** (damga Durable Object deposunda). Yedek yaşı okunamazsa (uç yanıt vermiyor, gövde bozuk) uyarı **üretilmez** — o durumun haberi U-13/U-14'tür |
 | U-29 | `container_surum_yenilendi` | **Bilgi.** Çalışan container eski sürümdeydi; Worker'ın sürüm eşitlemesi onu SIGTERM ile durdurdu, kapanışı bekledi ve yeni sürümle (ortam **ve** imaj) başlattı (`deploy/cloudflare/src/surum-yenileme.ts`). Her dağıtımda bir kez gelir. `ayrinti`: `eskiSurum`, `yeniSurum`, `kapanisSn`, `kapanisYedegi` (`goruldu` · `belirsiz` · `gorulmedi` · `bilinmiyor`) | `kapanisYedegi: goruldu` **ve** container günlüğünde `[baslat] kapanıyor` ile `kapandı` arasında `[ERROR]` yoksa bir şey yapma | `curl -s /api/v1/health \| jq '.version, .imageVersion'` = dağıtılan commit (ikisi de) | `goruldu` dışındaki her değer: §2.5 madde 4 |
-| U-30 | `container_surum_yenilenemedi` | Sürüm eşitleme yapılmadı ya da yarıda kaldı; container **eski sürümde** çalışmaya devam ediyor. `ayrinti.neden`: `yedek_basarisiz` / `yedek_eskimis` / `r2_yazilamiyor` (yedek zinciri ya da R2 sağlıksız, SIGTERM **gönderilmedi**; veri diskte güvende) · `durmadi` (SIGTERM'den 40 dk sonra hâlâ çalışıyor; destroy **yok**) · `sinyal_ulasmadi` (SIGTERM iki kez gönderildi, container hiç kapanmaya başlamadı) · `eski_imaj` (iki yeniden başlatmada da imaj güncellenmedi: ortam yeni, kod eski) · `deneme_hakki_doldu` / `baslatma_sonrasi_surum_farkli` | §2.5 | `wrangler tail` → `sürüm eşitleme:` satırları | §2.5. Dağıtım başına **bir kez** gelir; aynı commit'in yeniden dağıtımı (Run workflow, yeni `DEPLOY_ID`) yeni deneme hakkı alır |
+| U-30 | `container_surum_yenilenemedi` | Sürüm eşitleme yapılmadı ya da yarıda kaldı; container **eski sürümde** çalışmaya devam ediyor. `ayrinti.neden`: `yedek_basarisiz` / `yedek_eskimis` / `r2_yazilamiyor` (yedek zinciri ya da R2 sağlıksız, SIGTERM **gönderilmedi**; veri diskte güvende) · `durmadi` (SIGTERM'den 40 dk sonra hâlâ çalışıyor; destroy **yok**) · `sinyal_ulasmadi` (SIGTERM iki kez gönderildi, container hiç kapanmaya başlamadı) · `eski_imaj` (iki yeniden başlatmada da imaj güncellenmedi: ortam yeni, kod eski) · `deneme_hakki_doldu` / `baslatma_sonrasi_surum_farkli` · `tur_takildi` (bir eşitleme turu 10 dk'yı aştı; bekçi DO'yu sıfırlar, §2.9) | §2.5 | `wrangler tail` → `sürüm eşitleme:` satırları | §2.5. Dağıtım başına **bir kez** gelir; aynı commit'in yeniden dağıtımı (Run workflow, yeni `DEPLOY_ID`) yeni deneme hakkı alır |
+| U-31 | `container_kendini_iyilestirdi` | **Başlatma bekçisi** (`deploy/cloudflare/src/baslatma-bekcisi.ts`) takılma gördü ve düzeltti. `ayrinti.neden`: `baslatma_basarisiz` (container **çalışırken** başlatma denemeleri düştü: `kanalHatasi: true` = "Network connection lost", ilk denemede; değilse üst üste 3 deneme, `portlar` = `hicbiri`/`hepsi`) · `baslatma_takildi` (container çalışıyor, iki port doğrudan yanıt veriyor ama tek başlatma sözü 200 sn'den uzun — 13.12.2026'nın imzası) · `kanal_takildi` (aktarılan istekler 10 dk'da 3 kez başlık alamadı ve **hiçbir** port doğrudan yanıt vermiyor) · `surum_turu_takildi` (eşitleme turu 10 dk'yı aştı). `ayrinti.yontem`: `yumusak` = kütüphane durumu düzeltildi · `sert` = Durable Object sıfırlandı (`ctx.abort`). `sayi`: son 6 saatteki iyileştirme sayısı. Bekçi container'a sinyal göndermez; kapanış sırasında hiç tetiklenmez. **`sert` sonrası** container'ın ayakta kaldığını doğrula (`uptimeSec` sıfırlanmamalı; belge bunu garanti etmiyor) | Tekse bilgi: `curl -s /api/v1/health \| jq .uptimeSec` 200 ve sıfırlanmamış mı? | `wrangler tail` → `başlatma bekçisi:` satırları | Kendiliğinden kapanır. Günde birden çok geliyorsa §2.9 |
+| U-32 | `container_kendini_iyilestiremedi` | **ACİL.** Bekçi takılma gördü ama döngü/sel sınırı doldu (6 saatte en çok 3 iyileştirme); kendiliğinden düzelmeyecek. Saatte en çok bir kez gelir | §2.9 adım 3 | `curl -i --max-time 30 /api/v1/health` zaman aşımı mı? | §2.9 |
 
 ### 1.3 Container (açılış) uyarıları
 
@@ -91,7 +93,7 @@ Bu iki tür container **açılırken** üretilir ve ikisi de aynı şeyi söyler
 | U-23 | `yarim_geri_yukleme` | critical | Açılışta "geri yükleme sürüyor" işareti bulundu: önceki açılışta `pg_restore` **yarıda kalmış**. Veritabanı yarım olabilir; **satır sayısı hiçbir şey kanıtlamaz**. R2'ye yazma container ömrü boyunca **donduruldu** (iyi `son.dump` + `gun-<0–6>.dump` korunuyor); geri yükleme **yeniden denenmez**, ama migration ve seed yarım şema üzerinde çalışır. Site eksik/boş görünebilir, migration yarım şemada patlarsa container çökme döngüsüne girer | **R2'ye dokunma.** `data.gercekVeriSatiri` ve `data.epoch`'u not et → §2.8 | `wrangler tail` → `YARIM GERİ YÜKLEME` satırı + her 2 dk `yedek zinciri DONDURULDU`; `/health/worker` `warnings` → `backup_stale` (sayı için belirteç) | §2.8: **yeni container başlat** (Actions > "Canlı ortam (Cloudflare)"). Temiz diskte işaret yoktur, R2'den tek seferde geri yüklenir |
 | U-24 | `geri_yukleme_izi_yazilamadi` | critical | İşaret **yazılamadı** (`PGDATA`'nın yanındaki birim yazılamıyor). Yarım geri yükleme korumasız kalmasın diye zincir önleyici olarak donduruldu — geri yükleme yine de yapıldı | Disk dolu mu / birim salt okunur mu: `/health/worker` `warnings` → `disk_low`; sayı için belirteç (§2.6) | `wrangler tail` → `geri yükleme izi yazılamadı` | Diski/birimi düzelt, yeniden dağıt. Zincir ancak temiz bir açılışta geri açılır |
 
-> **Numaralar sabittir:** U-23/U-24 container açılış uyarılarıdır; §1.1'deki sağlık eşiği türleri **U-25…U-27**, Worker'ın yedek gözcüsü **U-28**'dir, sürüm eşitleme **U-29/U-30**'dur (§1.2). Yeni türler U-31'den devam eder.
+> **Numaralar sabittir:** U-23/U-24 container açılış uyarılarıdır; §1.1'deki sağlık eşiği türleri **U-25…U-27**, Worker'ın yedek gözcüsü **U-28**'dir, sürüm eşitleme **U-29/U-30**, başlatma bekçisi **U-31/U-32**'dir (§1.2). Yeni türler U-33'ten devam eder.
 
 ---
 
@@ -179,6 +181,12 @@ eşitleme yoktur**: staging'i 30 dk kullanmadan bekleyip (container uyusun) iş 
      `backup_stale` + R2 yoklaması denetlendi; bilgi satırıdır.
    - `bekle_cikis` → container kapanıyor (kapanış yedeği sürüyor). Normalde saniyeler, en kötü ~34 dk. Bekle.
    - `kapanis_bitti` → eski container çıktı, yenisini trafik açtı ama henüz sağlıklı değil: §2.1 (açılış/geri yükleme).
+   - `tamam (ortam_esdeger)` → **rollout yarışı** (13.12.2026): imaj yeni, `version` etiketi eski kaldı, çünkü
+     container'ı eski Worker sürümünün DO'su başlattı; ortam `APP_VERSION` dışında aynı olduğu için ikinci yeniden
+     başlatma bilerek yapılmadı. Kod canlıda; duman testi `x-yg-surum-esitleme: tamam;ortam_esdeger;<sha>` başlığıyla
+     geçer. `version` bir sonraki yeniden başlatmada düzelir. Hata değildir.
+   - `tur_suruyor` → önceki eşitleme turu sürüyor (çıkış/başlatma bekleniyor); bu cron turu ona katılmadı. Bilgi.
+     `tur_takildi` (10 dk'yı aşan tur) → §2.9.
 2. `VAZGEÇİLDİ (durmadi)`: SIGTERM'den 40 dk sonra container hâlâ çalışıyor. Worker **bilerek** `destroy()` (SIGKILL)
    çağırmaz, çünkü kapanış yedeğinin bittiği kanıtlanamaz. Container günlüğünde `[baslat] kapanıyor` satırından sonra
    hangi adımda kaldığına bak (`yedek döngüsü … durmadı`, `veritabanı yedeği R2'ye yazıldı`, `kapandı`). `kapandı`
@@ -257,6 +265,50 @@ geri kalanı eksik), çok erken kesilmişse boş görünür. İki durumda da say
    zincir kapalıdır: **o açılıştan sonraki tüm yazmalar yedeksizdir**, yeniden dağıtımı geciktirme.
 7. **SEV:** yarım/boş vitrin + yedeksiz çalışma → **SEV1** adayı (§5). Zincir donmuş olduğu sürece yeni veri
    korumasızdır.
+
+### 2.9 Site yanıt vermiyor ama container ayakta (U-31, U-32; 13.12.2026 kesintisi)
+**Belirti:** `curl --max-time 30 https://yemekgelsin.net/api/v1/health` zaman aşımı (HTTP 000) ya da hızlı 503
+"Sistem başlatılıyor"; tarayıcı "Sistem başlatılıyor" sayfasında kalıyor; Worker günlüğünde `container başladı` /
+`sürüm eşitleme: tamam` satırları yok, son satır `eski container çıktı (…); yeni container başlatılıyor`.
+
+**Kesinti kaydı — 13.12.2026, ~22 dk (20:03:55–20:26 UTC), a325e38 dağıtımı** (değişiklik yalnız Worker vars'ına künye
+eklemekti):
+- 19:48:27 yeni Worker sürümü etkin; 19:48:36 "Modified application … SUCCESS" (immediate rollout).
+- 19:51'den itibaren sağlık: `version` f6b26bf (eski ORTAM) ama `imageVersion` a325e38 (yeni İMAJ). Rollout container'ı
+  yeni imajla yeniden başlattı; geçiş anında hâlâ eski Worker sürümünde yaşayan Durable Object (DO kod güncellemesi
+  ertelemelidir) onu eski `envVars` ile başlattı (**rollout yarışı**).
+- Sürüm eşitleme uyumsuzluğu gördü, ~20:00 SIGTERM; yeni container 20:01:24'te künyeli ortamla **sağlıklı** açıldı.
+- Ama 20:03:55–20:18:37 dışarıdan her `/api/v1/health` yanıtsız; 20:19 `wrangler rollback` de düzeltmedi (DO kod
+  güncellemesi süren istekleri ≤5 dk bekler); 20:25 f6b26bf'nin `workflow_dispatch` ile yeniden dağıtımı DO'yu
+  sıfırlayınca 20:26'dan itibaren 200 (container 20:01'den beri ayaktaydı); 20:29'da f6b26bf container'ı.
+- **Kök neden (kaynaktan çıkarım; Worker günlüğü okunamadı):** `@cloudflare/containers` 0.3.7 `doStartContainer` son
+  denemede container çalışıyor olsa da `handleError` → `await this.monitor` ile container'ın **çıkmasını süresiz**
+  bekler; başlatma sözü (`startInFlight`) hiç bitmez, durum `healthy`'e geçmez ve sonraki her istek (containerFetch'in
+  kendi başlatması dahil) aynı söze katılır. Üst üste gelen cron turları takılı sürüm eşitleme turuna katıldığı için
+  uyanık tutma, uyarı ve tampon boşaltma da çalışmadı. DO sıfırlanınca söz bellekten silindi.
+- **Kalıcı düzeltme (15 §13 "Başlatma bekçisi", "Rollout yarışı"):** (1) kütüphaneye tek giriş, her zaman 170 sn duvar
+  saati sinyali ve sinyalden çok uzun deneme süreleriyle (son deneme dalına hiç varılmaz); (2) API isteği en çok 20 sn
+  bekler sonra 503, sayfa bekleme sayfası alır, webhook tampona yazılır; aktarılan istek başlığı 90 sn (webhook 10 sn)
+  sınırlı; cron'un her adımı sınırlı ve süren eşitleme turuna katılmaz; (3) takılma görülürse kendini iyileştirme
+  (U-31); (4) rollout yarışında ortam `APP_VERSION` dışında aynıysa ikinci yeniden başlatma yapılmaz.
+
+**Adımlar:**
+1. `npx wrangler tail siparisinonunde-dev` → `başlatma bekçisi:` ve `container başlatılamadı (<tür>; …)` satırları.
+   Tür `kanal` ("Network connection lost") → bekçi ilk düşen denemede DO'yu sıfırlar; `diger` (zaman aşımı) → 3
+   denemede (~9 dk) hiçbir port yanıt vermiyorsa sıfırlar, hepsi yanıt veriyorsa kütüphane durumunu düzeltir;
+   `dinlemiyor` → uygulama açılmamış: §2.1 (bekçi dokunmaz). U-31 gelir ve site döner. `iyileştirme yapılmadı
+   (surum_kapanisi_suruyor)` → eski container kapanıyor (kapanış yedeği): §2.5, bekle.
+2. U-31 `kanal_takildi` sık geliyorsa (günde birden çok): Cloudflare tarafında container bağlantısı sorunu olabilir;
+   Cloudflare durum sayfasına ve `wrangler containers instances` çıktısına bak.
+3. **U-32 geldiyse ya da site 10 dk'dır yanıtsızsa (bekçi çalışmıyor):** DO'yu elle sıfırla — **aynı commit'i**
+   Actions > "Canlı ortam (Cloudflare)" > Run workflow (`ref`: canlıdaki commit, `curl -s /api/v1/health | jq -r
+   .imageVersion`) ile yeniden dağıt. Yeni Worker sürümü DO'yu sıfırlar; container'a dokunulmaz (13.12'de 20:25'te
+   işe yarayan yol buydu). `wrangler rollback` **önerilmez**: DO'yu ancak süren istekler bittikten sonra (≤5 dk)
+   sıfırlar ve kodu da geri alır.
+4. **İlk dağıtım notu:** bekçiyi getiren dağıtımın kendisi 13.12 riskini tam taşımaz (eski DO ≤5 dk yaşar, başlatma
+   kaydı yoktur, ikinci yeniden başlatma gelir; 15 §13). O dağıtımı sessiz saatte yap ve 30 dk izle.
+5. Kapatma: `/api/v1/health` 200 + beklenen `imageVersion`; `x-yg-surum-esitleme` başlığı ve `sürüm eşitleme:`
+   satırları sakin. SEV: ödeme/sipariş akışı yanıtsız → **SEV1** (§5); webhook'lar tamponda (U-15) kaybolmaz.
 
 ---
 

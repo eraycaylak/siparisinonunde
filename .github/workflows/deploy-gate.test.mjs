@@ -261,6 +261,33 @@ test('Cloudflare duman testi İMAJA gömülü commit\'i de arar (ortam etiketi t
   assert.ok(has(text, "Gizli staging'de sürüm eşitleme YOK"), 'staging için ayrı hata iletisi olmalı');
 });
 
+test('Cloudflare duman testi rollout yarışını doğru değerlendirir: imaj yeni + ortam eşdeğer → geçer, imaj eskiyse asla', () => {
+  // 13.12.2026: rollout container'ı yeni imajla ama eski Worker'ın ortamıyla başlattı; sürüm eşitleme ikinci kez yeniden
+  // başlattı ve ardından ~22 dk kesinti yaşandı. Artık ortam APP_VERSION dışında aynıysa yeniden başlatılmaz ve Worker
+  // sağlık yanıtına `x-yg-surum-esitleme: tamam;ortam_esdeger;<sha>` yazar (deploy/cloudflare/src/surum-yenileme.ts).
+  const text = src(CF);
+  assert.ok(has(text, "grep -i '^x-yg-surum-esitleme:'"), 'duman testi eşitleme başlığını okumalı');
+  // Eşdeğer kabulü YALNIZ imaj hedefteyken: başlık tek başına yetmez
+  assert.ok(
+    has(text, '[ "$code" = "200" ] && [ "$img" = "$DEPLOY_SHA" ] && [ "$esit" = "tamam;ortam_esdeger;$DEPLOY_SHA" ] && break'),
+    'eşdeğer kabulü imageVersion = DEPLOY_SHA koşuluna bağlı olmalı',
+  );
+  assert.ok(
+    has(text, 'if [ "$ver" != "$DEPLOY_SHA" ] && [ "$img" = "$DEPLOY_SHA" ] && [ "$esit" = "tamam;ortam_esdeger;$DEPLOY_SHA" ]; then'),
+    'döngü sonrası kabul de imaja bağlı olmalı',
+  );
+  // İmaj denetimi kabul dalından SONRA da koşulsuz durur
+  const kabul = text.indexOf('ortam_esdeger;$DEPLOY_SHA" ]; then');
+  const imaj = text.search(/\[ "\$img" = "\$DEPLOY_SHA" \] \|\| fail/);
+  assert.ok(kabul > 0 && imaj > kabul, 'imageVersion kapısı her yolda çalışmalı');
+  // Staging'de (cron yok → başlık yok) yarış KABUL EDİLMEZ ama doğru teşhisle düşer: "container uyanıktı" değil
+  // "yeni imaj eski ortamla açıldı"
+  const yaris = text.indexOf('if [ "$MODE" = "staging" ] && [ "$img" = "$DEPLOY_SHA" ]; then');
+  const genel = text.indexOf("Gizli staging'de sürüm eşitleme YOK (cron yok): container dağıtım anında uyanıktı");
+  assert.ok(yaris > kabul && genel > yaris, 'staging yarış teşhisi genel staging iletisinden önce');
+  assert.ok(has(text, 'rollout container\'ı yeni imajla, eski Worker sürümünün ortamıyla başlattı (rollout yarışı'), 'staging yarış iletisi');
+});
+
 test('`ref` sürüm eşitlemeyi içermeyen eski bir commit\'se dağıtım BAŞLAMADAN durur (tam geri alış sessizce başarısız olmasın)', () => {
   const text = src(CF);
   const kontrol = text.indexOf('- name: Seçilen sürüm sürüm eşitlemeyi içeriyor mu');
