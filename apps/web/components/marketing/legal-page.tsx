@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { TriangleAlert } from 'lucide-react';
 import { LEGAL_DRAFT } from '@/lib/site';
 
 export interface LegalSection {
@@ -7,17 +6,13 @@ export interface LegalSection {
   body: ReactNode;
 }
 
-/** Yasal metin kabı: üstte "taslak" uyarısı, sürüm ve tarih (08 §7.5). */
+/** Yasal metin kabı: başlık, yürürlükteki sürüm ve yürürlük tarihi (08 §7.5). */
 export function LegalPage({ title, intro, sections }: { title: string; intro?: ReactNode; sections: LegalSection[] }) {
   return (
     <article className="mx-auto max-w-3xl px-4 py-12 sm:py-16">
-      <div role="note" className="mb-8 flex items-start gap-3 rounded-lg border-2 border-warning bg-warning-bg p-4 text-fg">
-        <TriangleAlert aria-hidden className="mt-0.5 size-5 shrink-0 text-warning" />
-        <p className="text-base font-semibold">Hukuki inceleme bekliyor, taslaktır. Yayından önce avukat tarafından yazılacak ve onaylanacaktır.</p>
-      </div>
       <h1 className="text-3xl font-bold tracking-tight text-fg sm:text-4xl">{title}</h1>
       <p className="mt-2 text-sm text-fg-muted">
-        Sürüm {LEGAL_DRAFT.version} · Taslak tarihi {LEGAL_DRAFT.date}
+        Sürüm {LEGAL_DRAFT.version} · Yürürlük tarihi {LEGAL_DRAFT.date}
       </p>
       {intro ? <div className="mt-6 text-base leading-7 text-fg">{intro}</div> : null}
       <div className="mt-8 flex flex-col gap-8">

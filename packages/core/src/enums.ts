@@ -456,7 +456,7 @@ export type TenantContractDocument = (typeof TENANT_CONTRACT_DOCUMENTS)[number];
  * imza/bildirim durumu; kullanım koşullarına B2B maddeleri; işlem rehberi; 5651 trafik kaydı ve işletmenin kendi
  * WhatsApp kanalı. Eski anahtarların içerik özetleri silinmez (geçmiş kabul kayıtları onlara bağlıdır).
  */
-export const LEGAL_DOCUMENT_VERSION = '2026-12-11-taslak';
+export const LEGAL_DOCUMENT_VERSION = '2026-12-14';
 /** Sürümü "yayınlanmamış" yapan işaretler: biri geçiyorsa metin hukuki inceleme bekliyor demektir. */
 export const LEGAL_DRAFT_MARKERS = ['taslak', 'draft'] as const;
 /**

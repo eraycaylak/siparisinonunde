@@ -23,6 +23,8 @@ const WEB = join(ROOT, 'apps/web');
 const PINNED_TEXT_DIGEST: Record<string, string> = {
   '2026-09-28-taslak': '0fb5c574496153a3a8855b79a3e1a15c7ac34b062e70c69c7153e05371c2d54f',
   '2026-12-11-taslak': '9fd6f9df7dc0d0c13b01cd2e6bb5c7453d5c1bea66a98190ef8a7ec868ce541d',
+  // Yayın sürümü (14.12.2026): proje sahibi avukat incelemesini beklemeden yayımlamayı seçti, risk ona ait (docs/00 §12a m.11 notu).
+  '2026-12-14': '9fd6f9df7dc0d0c13b01cd2e6bb5c7453d5c1bea66a98190ef8a7ec868ce541d',
 };
 
 /** Satır bazlı muafiyet işareti: aynı satırda ya da bir üst satırda geçerse o satır taranmaz. */

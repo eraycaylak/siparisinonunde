@@ -17,7 +17,7 @@
 #   5. pnpm test:vps                      — dağıtım betikleri (env-merge, cloudflare-dns, deploy.sh günlük süzgeci)
 #   6. node --test .github/workflows/deploy-gate.test.mjs — bu kapının kendisi sökülmemiş mi (değişmez denetimi)
 #   7. pnpm check:legal                   — künye dolu mu, yasal metin sürümü yayınlanmış mı, yer tutucu kalmış mı
-#                                           (ŞİMDİLİK YALNIZ UYARI: continue-on-error; adımın başındaki nota bakın)
+#                                           (ZORUNLU; künye deploy/cloudflare/wrangler.jsonc vars'ından okunur)
 # Ne koşmaz (bilinçli): Playwright e2e (9 senaryo) — AYRI iş akışında: .github/workflows/e2e.yml (elle ya da gecelik,
 #   dağıtımı bloke etmez). Burada koşmamasının nedeni: kendi veritabanı (*_e2e_test), derlenmiş web ve tarayıcı indirmesi
 # gerekir; dağıtım kapısını ~10 dk uzatır. Ayrı bir iş akışına alınması FAZ 2 işidir (docs/09).
@@ -255,11 +255,18 @@ jobs:
       # `shell: bash` bilerek yazıldı: GitHub yalnız açıkça seçilen bash'te `pipefail` uygular, yoksa `| tee`
       # yüzünden betiğin çıkış kodu yutulur ve adım bulgu varken de yeşil yanar.
       # ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+      # 14.12.2026: künye dolu, sürüm yayınlandı (2026-12-14) → adım ZORUNLU (continue-on-error kaldırıldı). Künye tek
+      # kaynaktan, canlı ortamın deploy/cloudflare/wrangler.jsonc vars'ından okunur (kamuya açık bilgi, secret değil).
       - name: Yasal metin denetimi (künye, sürüm, yer tutucu)
         id: yasal
-        continue-on-error: true
         shell: bash
-        run: pnpm check:legal 2>&1 | tee "$RUNNER_TEMP/yasal-denetim.log"
+        run: |
+          eval "$(node -e "
+            const s = require('fs').readFileSync('deploy/cloudflare/wrangler.jsonc', 'utf8').replace(/^\\s*\\/\\/.*$/mg, '');
+            const v = JSON.parse(s.replace(/,(\\s*[}\\]])/g, '\$1')).vars || {};
+            for (const [k, x] of Object.entries(v)) if (k.startsWith('LEGAL_') && x) console.log('export ' + k + '=' + JSON.stringify(x));
+          ")"
+          pnpm check:legal 2>&1 | tee "$RUNNER_TEMP/yasal-denetim.log"
 
       - name: Yasal metin uyarısı (iş akışı özetine)
         if: always() && steps.yasal.outcome != 'success'

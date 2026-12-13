@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import { TriangleAlert } from 'lucide-react';
 import { getLegalEntity } from '@/lib/legal-entity';
 import { pageMetadata } from '@/lib/seo';
 import { LEGAL_ENTITY_HEADING, SITE_NAME, legalEntityRows } from '@/lib/site';
@@ -19,10 +18,6 @@ export default async function ImprintPage() {
   const rows = legalEntityRows(entity);
   return (
     <article className="mx-auto max-w-3xl px-4 py-12 sm:py-16">
-      <div role="note" className="mb-8 flex items-start gap-3 rounded-lg border-2 border-warning bg-warning-bg p-4 text-fg">
-        <TriangleAlert aria-hidden className="mt-0.5 size-5 shrink-0 text-warning" />
-        <p className="text-base font-semibold">Hukuki inceleme bekliyor, taslaktır. Bilgiler şirket belgeleriyle birebir aynı olacak şekilde doldurulacaktır.</p>
-      </div>
       <h1 className="text-3xl font-bold tracking-tight text-fg sm:text-4xl">{LEGAL_ENTITY_HEADING}</h1>
       <p className="mt-3 text-base text-fg-muted">
         Künye: 6563 sayılı Elektronik Ticaretin Düzenlenmesi Hakkında Kanun m.3 kapsamında hizmet sağlayıcı bilgileri.

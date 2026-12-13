@@ -836,6 +836,8 @@ Kaynak: 12.12.2026 "yalnız yazılım" hukuki araştırması; karar 00 §9 "Plat
 
 ### 7.5 Click-wrap ve sürümleme kuralları
 
+> **14.12.2026:** ilk yayın sürümü `2026-12-14` (içerik özeti `9fd6f9df…`, `2026-12-11-taslak` ile aynı metin). Proje sahibi avukat incelemesini beklemeden yayımlamayı seçti (00 §12a m.11 notu); inceleme sonrası değişiklik yeni tarihli sürüm olarak yayımlanır ve DPA/abonelik kabulü yeniden istenir.
+
 - Her belge `legal_documents` tablosunda bir kayıttır: tür, sürüm, dil, yayın tarihi, içerik hash'i, URL. Yayınlanmış sürüm değiştirilemez; değişiklik yeni sürümdür.
 - Her kabul `legal_acceptances` tablosunda bir kayıttır: kim (kullanıcı ve tenant, ya da sipariş ve son müşteri), hangi sürüm, zaman, IP/cihaz veya `wamid`, kanal, yöntem. Alanlar → [07](07-veri-modeli-ve-api.md).
 - B2B'de esaslı değişiklikte kullanıcı bir sonraki girişte yeni sürümü kabul eder. Kabul etmezse mevcut dönem sonunda fesih hakkı doğar [T].
