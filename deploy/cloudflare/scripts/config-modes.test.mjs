@@ -113,10 +113,12 @@ test('kip üretimi künye/canary/kota değişkenlerini DÜŞÜRMEZ (her iki kipt
     const c = buildConfig({ ...base(), vars: { ...base().vars, ...dolu } }, { url, mode });
     for (const n of ADLAR) assert.equal(c.vars[n], `deger-${n}`, `${mode} kipinde düştü ya da değişti: ${n}`);
   }
-  // Gerçek wrangler.jsonc'de anahtarlar tanımlı (operatör nereye yazacağını bulur) ve DEĞERLERİ boş (depoya yazılmaz)
+  // Gerçek wrangler.jsonc'de anahtarlar tanımlı (operatör nereye yazacağını bulur) ve üretim değeri AYNEN taşır
+  // (künye 13.12.2026'dan beri şirket belgelerinden dolu; biçim denetimi scripts/mode.test.mjs'te)
   const gercek = buildConfig(base(), { url: 'https://yemekgelsin.net' });
   for (const n of ADLAR) {
     assert.ok(n in gercek.vars, `wrangler.jsonc vars içinde eksik: ${n}`);
-    assert.equal(gercek.vars[n], '', `${n} değeri depoda tutulmamalı (şirket belgesinden / operatörden gelir)`);
+    assert.equal(typeof gercek.vars[n], 'string', `${n} dizge olmalı`);
+    assert.equal(gercek.vars[n], base().vars[n], `${n} kip üretiminde değişmemeli`);
   }
 });

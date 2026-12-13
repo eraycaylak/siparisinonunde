@@ -93,7 +93,8 @@
     "CSP_REPORT_ONLY": "0",
 
     // --- Künye: 6563 m.3 (08 §4.7; 15 §4) — GİZLİ DEĞİL, kanunen kamuya açıktır → secret değil vars -------
-    // Değerleri ŞİRKET BELGELERİNDEN birebir Eray doldurur (tahminle doldurulmaz). Buradan container'a
+    // Değerler ŞİRKET BELGELERİNDEN birebir (Ticaret Sicil Tasdiknamesi + İmza Sirküleri, 05/08.10.2026; KEP ve telefon
+    // Eray'dan, 13.12.2026). TC kimlik no BİLEREK yazılmaz. Buradan container'a
     // src/mode.ts containerEnv (PASSTHROUGH_KEYS) ile geçer; boş bırakılan alan container'a HİÇ yazılmaz.
     // Zorunlu yedisi (NAME, TYPE, ADDRESS, PHONE, TAX_OFFICE, TAX_NO, KEP; TYPE tacirse MERSİS de) eksikken canlı ortamda sipariş ucu
     // KALICI 503 döner (apps/api/src/services/orders/legal-gate.ts — fail-closed: eksik künyeyle sözleşme
@@ -103,18 +104,18 @@
     // süreci bu ortamı entrypoint.sh'tan devralır. Tek kaynak burasıdır: değer değişince yeni dağıtım yeter, imaj
     // yeniden derlenmez. Künye containers[].image_vars'a ya da Dockerfile ARG'ına EKLENMEZ (derlemeye gömülen ikinci
     // bir kopya yalnız ayrışma üretirdi; scripts/mode.test.mjs bunu çiviler — docs/15 §4, §13).
-    "LEGAL_ENTITY_NAME": "",
-    "LEGAL_ENTITY_TYPE": "",
-    "LEGAL_ENTITY_ADDRESS": "",
-    "LEGAL_ENTITY_PHONE": "",
-    "LEGAL_ENTITY_TAX_OFFICE": "",
-    "LEGAL_ENTITY_TAX_NO": "",
+    "LEGAL_ENTITY_NAME": "Lazım Teknoloji Lojistik Ticaret Bilişim Limited Şirketi",
+    "LEGAL_ENTITY_TYPE": "Limited şirket (tacir)",
+    "LEGAL_ENTITY_ADDRESS": "Aşağınohutlu Mah. Lise Cad. Oba Apt No: 33 İç Kapı No: 3 Merkez / Yozgat",
+    "LEGAL_ENTITY_PHONE": "+90 354 303 09 93",
+    "LEGAL_ENTITY_TAX_OFFICE": "Yozgat Vergi Dairesi Müdürlüğü",
+    "LEGAL_ENTITY_TAX_NO": "6081884363",
     // KEP adresi ZORUNLU (Yönetmelik m.5; docs/00 §9, 11.12.2026): boşsa künye tam sayılmaz, sipariş ucu 503
-    "LEGAL_ENTITY_KEP": "",
+    "LEGAL_ENTITY_KEP": "lazimteknolojilojistik@hs01.kep.tr",
     // MERSİS: LEGAL_ENTITY_TYPE tacirse ("… (tacir)", Ltd, A.Ş.) ZORUNLU; esnaf/şahısta boşsa künyede "Yok" yazar
-    "LEGAL_ENTITY_MERSIS": "",
+    "LEGAL_ENTITY_MERSIS": "0608188436300001",
     // İsteğe bağlı: boşsa künyede "Yok" yazar (uydurulmaz)
-    "LEGAL_ENTITY_CHAMBER": "",
+    "LEGAL_ENTITY_CHAMBER": "Yozgat Ticaret ve Sanayi Odası (oda sicil no 010984; Yozgat Ticaret Sicili no 5468)",
     // Boşsa marka adresi (destek@yemekgelsin.net) kullanılır; posta kutusu GERÇEKTEN açık olmalı (KVKK m.13)
     "LEGAL_SUPPORT_EMAIL": "",
 

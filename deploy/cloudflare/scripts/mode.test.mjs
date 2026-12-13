@@ -371,7 +371,7 @@ test('beyaz liste kip ayarlarını EZEMEZ: DEV_TOOLS, 2FA, DEPLOY_ENV ve seed ya
   assert.equal(containerEnv('domain', FULL_INPUTS, {}).ADMIN_TOTP_REQUIRED, 'true');
 });
 
-test('wrangler.jsonc: künye, canary ve kota değişkenleri vars\'ta TANIMLI ama DEĞERİ YAZILI DEĞİL (Eray doldurur)', () => {
+test('wrangler.jsonc: künye, canary ve kota değişkenleri vars\'ta TANIMLI; künye şirket belgelerinden TAM ve biçimce geçerli', () => {
   const config = JSON.parse(stripJsonc(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8')));
   const vars = config.vars ?? {};
   const beklenen = [
@@ -383,8 +383,20 @@ test('wrangler.jsonc: künye, canary ve kota değişkenleri vars\'ta TANIMLI ama
   for (const name of beklenen) {
     assert.ok(name in vars, `wrangler.jsonc vars içinde eksik: ${name} (operatör nereye yazacağını bulamaz)`);
   }
-  // Künye değerleri depoda tutulmaz: boş kalmaları SIFIR sipariş değil, fail-closed 503 demektir (bilinçli)
-  assert.equal(vars.LEGAL_ENTITY_NAME, '', 'künye değeri depoya yazılmamalı (şirket belgesinden girilir)');
+  // 13.12.2026: künye şirket belgelerinden dolduruldu (Ticaret Sicil Tasdiknamesi, İmza Sirküleri; KEP ve telefon
+  // Eray'dan). Künye kanunen kamuya açıktır (6563 m.3), secret değildir. Kısmi doldurma kapıyı yine kapalı tutar, bu
+  // yüzden zorunlu alanlar BİRLİKTE dolu ve biçimce geçerli olmalı; TC kimlik no (11 hane) künyeye YAZILMAZ.
+  for (const n of ['LEGAL_ENTITY_NAME', 'LEGAL_ENTITY_TYPE', 'LEGAL_ENTITY_ADDRESS', 'LEGAL_ENTITY_PHONE',
+    'LEGAL_ENTITY_TAX_OFFICE', 'LEGAL_ENTITY_TAX_NO', 'LEGAL_ENTITY_KEP']) {
+    assert.ok(String(vars[n] ?? '').trim(), `zorunlu künye alanı boş: ${n}`);
+  }
+  assert.match(vars.LEGAL_ENTITY_TAX_NO, /^\d{10}$/, 'tüzel kişide vergi kimlik no 10 hane olmalı (TC kimlik no yazılmaz)');
+  assert.match(vars.LEGAL_ENTITY_MERSIS, /^\d{16}$/, 'tacirde MERSİS no 16 hane ve zorunlu');
+  assert.match(vars.LEGAL_ENTITY_KEP, /^[^\s@]+@[a-z0-9.-]+\.kep\.tr$/i, 'KEP adresi .kep.tr ile bitmeli');
+  assert.match(vars.LEGAL_ENTITY_PHONE, /^\+90 \d{3} \d{3} \d{2} \d{2}$/, 'telefon +90 xxx xxx xx xx biçiminde');
+  for (const [k, v] of Object.entries(vars)) {
+    if (k.startsWith('LEGAL_')) assert.doesNotMatch(String(v), /(?<!\d)\d{11}(?!\d)/, `${k}: 11 haneli sayı (TC kimlik no?) künyeye yazılmaz`);
+  }
 });
 
 // Künyenin İKİNCİ yarısı: web tarafı. /kunye, /yasal/* ve pazarlama altbilgisi künyeyi İSTEK ANINDA okur
