@@ -1,9 +1,14 @@
 // src/mode.ts: kipe göre container ve Worker ayarları (00 §12a madde 10; 15 §13). Çalıştır: npm test.
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { containerEnv, modeSettings } from '../src/mode.ts';
+import { fileURLToPath } from 'node:url';
+import { containerEnv, modeSettings, netgsmProblems } from '../src/mode.ts';
 import { stripJsonc } from './jsonc.mjs';
+import { secretNames, smsSummary } from './sms-durumu.mjs';
 
 test('canlı ortam (alan adı kipi): üretim kipi, 2FA zorunlu, geliştirici araçları kapalı ve Worker\'da 404, lead formu açık, dizinlenir, 5651 erişim kaydı açık', () => {
   assert.deepEqual(modeSettings('domain'), {
@@ -237,9 +242,6 @@ const SCOPE_OUT = new Map([
   ['PLATFORM_WA_PHONE_NUMBER_ID', 'src/whatsapp-env.ts yazar'],
   ['PLATFORM_WA_WABA_ID', 'src/whatsapp-env.ts yazar'],
   ['PLATFORM_WA_DISPLAY_PHONE', 'src/whatsapp-env.ts yazar'],
-  ['NETGSM_USERCODE', 'SMS_PROVIDER canlı ortamda mock: Netgsm hesabı bağlanmadı (18 §2)'],
-  ['NETGSM_PASSWORD', 'SMS_PROVIDER canlı ortamda mock'],
-  ['NETGSM_HEADER', 'SMS_PROVIDER canlı ortamda mock'],
   // E-posta kanalı (18 §3): sağlayıcı hesabı HENÜZ AÇILMADI, bu yüzden container'da EMAIL_PROVIDER şema
   // varsayılanıyla (mock) kalır. Bu KAPALI bir varsayılandır ve sessiz değildir: canlı açılışta
   // productionConfigWarnings "hiçbir e-posta gönderilmez" satırını yazar, her sendEmail çağrısı `skipped`
@@ -294,7 +296,75 @@ const FULL_INPUTS = {
   CANARY_STALE_ALERT: '0',
   WABA_CONVERSATION_CAP: '1000',
   WABA_SHED_NONCRITICAL: '1',
+  NETGSM_API_KEY: '11111111-2222-3333-4444-555555555555',
+  NETGSM_HEADER: 'YEMEKGELSIN',
+  NETGSM_OTP_CHANNEL: 'otp',
 };
+
+test('SMS (Netgsm): iki secret da geçerliyse canlıda netgsm; eksik/biçimsizse mock ve değer container\'a yazılmaz; staging her zaman mock', () => {
+  const ok = containerEnv('domain', { ...FULL_INPUTS, NETGSM_API_KEY: ` ${FULL_INPUTS.NETGSM_API_KEY} ` }, {});
+  assert.equal(ok.SMS_PROVIDER, 'netgsm');
+  assert.equal(ok.NETGSM_API_KEY, FULL_INPUTS.NETGSM_API_KEY);
+  assert.equal(ok.NETGSM_HEADER, 'YEMEKGELSIN');
+  assert.equal(ok.NETGSM_OTP_CHANNEL, 'otp');
+  assert.equal('NETGSM_OTP_CHANNEL' in containerEnv('domain', { ...FULL_INPUTS, NETGSM_OTP_CHANNEL: ' ' }, {}), false);
+  assert.deepEqual(netgsmProblems(FULL_INPUTS), []);
+  for (const bad of [{ NETGSM_API_KEY: undefined }, { NETGSM_API_KEY: '  ' }, { NETGSM_API_KEY: 'parola123' }, { NETGSM_HEADER: '' }, { NETGSM_HEADER: 'X'.repeat(36) }]) {
+    const env = containerEnv('domain', { ...FULL_INPUTS, ...bad }, {});
+    assert.equal(env.SMS_PROVIDER, 'mock', JSON.stringify(bad));
+    assert.equal('NETGSM_API_KEY' in env || 'NETGSM_HEADER' in env, false, JSON.stringify(bad));
+    assert.equal(netgsmProblems({ ...FULL_INPUTS, ...bad }).length, 1);
+  }
+  // Sorun metni gizli değeri taşımaz (iş akışı günlüğüne yazılır)
+  assert.doesNotMatch(netgsmProblems({ NETGSM_API_KEY: 'gizli-deger-123', NETGSM_HEADER: 'X' }).join(' '), /gizli-deger/);
+  const staging = containerEnv('staging', FULL_INPUTS, {});
+  assert.equal(staging.SMS_PROVIDER, 'mock');
+  assert.equal(Object.keys(staging).some((k) => k.startsWith('NETGSM_')), false);
+});
+
+test('secrets.mjs: GitHub\'da verilen Netgsm secret\'ı tek başına yüklenir; verilmemişse ya da biçimsizse Worker\'dakine dokunulmaz', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'netgsm-secrets-'));
+  const existing = join(dir, 'existing.json');
+  writeFileSync(existing, JSON.stringify([{ name: 'NETGSM_API_KEY' }, { name: 'NETGSM_HEADER' }]));
+  const script = fileURLToPath(new URL('./secrets.mjs', import.meta.url));
+  const run = (env, ...args) => {
+    const r = spawnSync(process.execPath, [script, existing, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, DEV_PASSWORD: 'parola-12345', ...env } });
+    assert.equal(r.status, 0, r.stderr);
+    return { stderr: r.stderr, netgsm: Object.fromEntries(Object.entries(JSON.parse(r.stdout)).filter(([k]) => k.startsWith('NETGSM_'))) };
+  };
+  const key = { NETGSM_API_KEY: FULL_INPUTS.NETGSM_API_KEY };
+  const header = { NETGSM_HEADER: ' YEMEKGELSIN ' };
+  const both = run({ ...key, ...header });
+  assert.deepEqual(both.netgsm, { ...key, NETGSM_HEADER: 'YEMEKGELSIN' });
+  assert.equal(both.stderr.includes(key.NETGSM_API_KEY), false, 'anahtar günlüğe yazılmamalı');
+  assert.deepEqual(run(key).netgsm, key);
+  assert.deepEqual(run({}).netgsm, {});
+  assert.deepEqual(run({ NETGSM_API_KEY: ' ', NETGSM_HEADER: '' }).netgsm, {});
+  const bad = run({ NETGSM_API_KEY: 'bozuk-deger', ...header });
+  assert.deepEqual(bad.netgsm, { NETGSM_HEADER: 'YEMEKGELSIN' });
+  assert.match(bad.stderr, /::warning::.*NETGSM_API_KEY/);
+  assert.doesNotMatch(bad.stderr, /bozuk-deger/);
+  assert.deepEqual(run({ ...key, ...header }, '--no-whatsapp').netgsm, {}, 'staging\'de yüklenmez');
+});
+
+test('iş akışı özetindeki SMS satırı: yalnız adlara bakar, "SMS KAPALI" demez; liste okunamazsa "okunamadı"', () => {
+  const both = ['NETGSM_API_KEY', 'NETGSM_HEADER', 'DEV_PASSWORD'];
+  const text = (v) => smsSummary({ mode: 'domain', ...v }).join('\n');
+  assert.match(text({ names: both }), /Cloudflare'de tanımlı/);
+  assert.match(text({ names: ['NETGSM_API_KEY'] }), /eksik: NETGSM_HEADER \(/);
+  assert.match(text({ names: [] }), /eksik: NETGSM_API_KEY, NETGSM_HEADER/);
+  assert.match(text({ names: null }), /okunamadı/);
+  assert.match(text({ names: both, github: ['NETGSM_API_KEY'] }), /üzerine yazar/);
+  assert.match(text({ names: both, mode: 'staging' }), /gerçek SMS göndermez/);
+  for (const names of [both, [], null]) assert.doesNotMatch(text({ names }), /KAPALI/i);
+  assert.equal(secretNames('okunamadi'), null);
+  assert.equal(secretNames('{"error":1}'), null);
+  assert.deepEqual(secretNames('[{"name":"A","type":"secret_text"}]'), ['A']);
+  // Dosya hiç yoksa da 0 ile biter (yayını bozmaz)
+  const cli = spawnSync(process.execPath, [fileURLToPath(new URL('./sms-durumu.mjs', import.meta.url)), '/yok/boyle.json', '--mode', 'domain'], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /okunamadı/);
+});
 
 test('beyaz liste kapısı: apps/api configSchema\'daki her anahtar container\'a geçer ya da gerekçeli kapsam dışıdır', () => {
   const env = containerEnv('domain', FULL_INPUTS, { PLATFORM_WA_PROVIDER: 'mock' });

@@ -19,6 +19,8 @@ export const RETENTION_DAYS = {
   branchEvents: 7,
   waWebhookEvents: 30,
   otpVerifications: 30,
+  /** Siparişe bağlı olmayan telefon doğrulaması (işletme kaydı, yönetici testi) */
+  phoneVerifications: 30,
   /** SMS gönderim kaydı: süre dolunca telefon maskelenir ve gövde boşaltılır; durum, amaç ve kota/maliyet alanları kalır (08 §2.8 satır 19) */
   smsMessages: 90,
   /** İşletme bildirimi (panel, web push, platform WA, SMS, log): silinir (07 §9, 08 §2.8 satır 22) */
@@ -201,6 +203,7 @@ export async function runRetention(db: Database, log: FastifyBaseLogger): Promis
   await step('retention.technical.branch_events', sql`delete from branch_events where created_at < now() - make_interval(days => ${r.branchEvents}) returning seq`);
   await step('retention.technical.wa_webhook_events', sql`delete from wa_webhook_events where received_at < now() - make_interval(days => ${r.waWebhookEvents}) returning id`);
   await step('retention.technical.otp_verifications', sql`delete from otp_verifications where created_at < now() - make_interval(days => ${r.otpVerifications}) returning id`);
+  await step('retention.technical.phone_verifications', sql`delete from phone_verifications where created_at < now() - make_interval(days => ${r.phoneVerifications}) returning id`);
   // SMS gönderim kaydı silinmez: telefon maskelenir, gövde boşaltılır; durum, amaç, sağlayıcı ve kota alanı (maliyet raporu) kalır
   await record('retention.technical.sms_messages', null, () => redactOldSmsMessages(db));
   await step(

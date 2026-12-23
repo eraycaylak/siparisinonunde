@@ -24,7 +24,7 @@ const META = {
   META_APP_SECRET: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
   WA_PHONE: '+90 532 123 45 67',
 };
-const NETGSM = { NETGSM_USERCODE: '8501234567', NETGSM_PASSWORD: "p@ss#word$1", NETGSM_HEADER: 'YEMEKGELSIN' };
+const NETGSM = { NETGSM_API_KEY: '11111111-2222-3333-4444-555555555555', NETGSM_HEADER: 'YEMEKGELSIN' };
 /** 360dialog (varsayılan yol, 15 §6.2): yalnız API anahtarı ve numara */
 const D360 = { D360_API_KEY: 'd360-api-anahtari-0123456789', WA_PHONE: '0532 123 45 67' };
 /** Twilio (15 §6.2d, docs/16): Account SID + Auth Token + numara */
@@ -114,6 +114,27 @@ describe('canlı ortam, Cloudflare container ortamı → API yapılandırması',
     // Taklit kanallar canlıda hiçbir yere göndermez: alarm zinciri bunları "gitti" saymaz (jobs/order runAlarmStep)
     expect(channelDelivers(config, 'platform_wa')).toBe(false);
     expect(channelDelivers(config, 'sms')).toBe(false);
+  });
+
+  it('Netgsm secret\'ları tam: SMS kendiliğinden açılır; yarım ya da biçimsizse container yine açılır (mock + uyarı)', () => {
+    const env = (sms: Record<string, string>) => ({ ...cloudflareApiEnv('domain', {}), ...containerEnv('domain', { ...CF_SECRETS, ...sms }, {}) });
+    const on = loadConfig(env(NETGSM));
+    expect(on.SMS_PROVIDER).toBe('netgsm');
+    expect(on.NETGSM_HEADER).toBe('YEMEKGELSIN');
+    expect(channelDelivers(on, 'sms')).toBe(true);
+    expect(productionConfigWarnings(on).join(' ')).not.toMatch(/SMS_PROVIDER=mock/);
+    // Doğrulama kodunun kanalı: varsayılan normal SMS; geçersiz değer container'ı düşürmez, sms + uyarı olur
+    for (const [value, channel, warns] of [[undefined, 'sms', false], ['sms', 'sms', false], [' OTP ', 'otp', false], ['otb', 'sms', true]] as const) {
+      const c = loadConfig(env({ ...NETGSM, ...(value === undefined ? {} : { NETGSM_OTP_CHANNEL: value }) }));
+      expect(c.NETGSM_OTP_CHANNEL).toBe(channel);
+      expect(/NETGSM_OTP_CHANNEL geçersiz/.test(productionConfigWarnings(c).join(' '))).toBe(warns);
+    }
+    for (const sms of [{}, { NETGSM_API_KEY: NETGSM.NETGSM_API_KEY }, { NETGSM_HEADER: 'X' }, { ...NETGSM, NETGSM_API_KEY: 'bozuk' }] as Record<string, string>[]) {
+      const off = loadConfig(env(sms));
+      expect(off.SMS_PROVIDER).toBe('mock');
+      expect(off.NETGSM_API_KEY).toBeUndefined();
+      expect(productionConfigWarnings(off).join(' ')).toMatch(/SMS_PROVIDER=mock/);
+    }
   });
 
   it('gerçek WhatsApp (META secret\'ları tam): üretimde açılır, ortak numara gösterilir, webhook imzası zorunlu', () => {
@@ -267,7 +288,7 @@ describe('isteğe bağlı Türkiye VPS\'i: .env → API yapılandırması', () =
         // Canlı ortamda mock iken geliştirme numarası gösterilmez
         expect(platformDisplayPhone(config)).toBeNull();
       }
-      if (expected.sms === 'netgsm') expect(config.NETGSM_PASSWORD).toBe(NETGSM.NETGSM_PASSWORD);
+      if (expected.sms === 'netgsm') expect(config.NETGSM_API_KEY).toBe(NETGSM.NETGSM_API_KEY);
     });
   }
 });

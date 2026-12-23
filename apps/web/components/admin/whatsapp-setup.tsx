@@ -35,7 +35,7 @@ import { InfoRow, QueryError } from './common';
 const TONE_BADGE: Record<AdminWaSetupTone, 'success' | 'warning' | 'danger' | 'info'> = { ok: 'success', warn: 'warning', bad: 'danger', info: 'info' };
 const TONE_ICON = { ok: CircleCheck, warn: TriangleAlert, bad: CircleX, info: Info } as const;
 
-function ToneBadge({ tone, children }: { tone: AdminWaSetupTone; children: ReactNode }) {
+export function ToneBadge({ tone, children }: { tone: AdminWaSetupTone; children: ReactNode }) {
   const Icon = TONE_ICON[tone];
   return (
     <Badge variant={TONE_BADGE[tone]} size="sm">
@@ -46,7 +46,7 @@ function ToneBadge({ tone, children }: { tone: AdminWaSetupTone; children: React
 }
 
 /** Tek seferlik istek durumu (yükleniyor / sonuç / hata). */
-function useAction<T>() {
+export function useAction<T>() {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
@@ -71,7 +71,7 @@ function useAction<T>() {
   return { data, error, loading, run, reset };
 }
 
-function ActionError({ error }: { error: unknown }) {
+export function ActionError({ error }: { error: unknown }) {
   if (!error) return null;
   return (
     <Alert variant="danger" title="İşlem tamamlanamadı">
@@ -80,7 +80,7 @@ function ActionError({ error }: { error: unknown }) {
   );
 }
 
-function StepCard({ step, title, description, children }: { step: number; title: string; description: ReactNode; children: ReactNode }) {
+export function StepCard({ step, title, description, children }: { step: number; title: string; description: ReactNode; children: ReactNode }) {
   return (
     <Card>
       <CardHeader>

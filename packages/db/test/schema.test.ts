@@ -25,6 +25,10 @@ const PLATFORM_TABLES = new Set([
   'shared_wa_messages',
   // Twilio içerik kaynakları (16 §2.3): platformun Twilio hesabına aittir, işletmeye değil; kişisel veri içermez
   'wa_content_templates',
+  // SMS sağlayıcısı hesabı (18 §2): platformun Netgsm hesabının token'ı ve kanal durumu; işletmeye ait değil, kişisel veri yok
+  'sms_provider_accounts',
+  // Siparişe bağlı olmayan telefon doğrulaması: işletme kaydında tenant henüz yoktur (tenant_id boş olabilir; 30 gün)
+  'phone_verifications',
 ]);
 
 describe('şema', () => {

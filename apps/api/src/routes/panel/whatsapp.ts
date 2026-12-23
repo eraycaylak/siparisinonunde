@@ -30,7 +30,7 @@ import type { FastifyInstance } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { platformDisplayPhone } from '../../config';
+import { channelDelivers, platformDisplayPhone } from '../../config';
 import { audit, auditActor } from '../../lib/audit';
 import { AppError, badRequest, conflict, notFound } from '../../lib/errors';
 import { isFlagEnabled } from '../../lib/flags';
@@ -87,7 +87,8 @@ function sharedModeConflict(): AppError {
 
 async function buildResponse(app: FastifyInstance, tenantId: string, acc: WaAccountRow | undefined): Promise<PanelWhatsappResponse> {
   const t = await loadTenantRow(app.db, tenantId);
-  const platformEnabled = await isFlagEnabled(app.db, 'sms_fallback');
+  // Bayrak açık olsa da taklit sağlayıcı canlı ortamda SMS göndermez: panel "SMS gönderimi açık" demez
+  const platformEnabled = channelDelivers(app.config, 'sms') && (await isFlagEnabled(app.db, 'sms_fallback'));
   let sent = 0;
   let failed = 0;
   let lastOutboundAt: Date | null = null;

@@ -127,6 +127,8 @@ export interface SurumKaydi {
   eskiSurum?: string | null;
   /** `vazgecildi` nedeni; `tamam` aşamasında `ortam_esdeger` (rollout yarışı, aşağıda `ortamEsdegerMi`). */
   neden?: string;
+  /** Yeniden başlatma sürüm için değil SMS ayarı değiştiği için: ulaşılmak istenen `smsOzeti` (aşağıda "SMS ayarı"). */
+  smsHedefi?: string;
   /** Erteleme uyarısı (yedek zinciri / R2) bu kayıt için gönderildi mi (tekrarlanmasın). */
   yedekUyarildi?: boolean;
   /** Son kapanışın R2 kanıtı ve süresi (yeni container sonraki turda doğrulanırsa uyarıya girer). */
@@ -196,6 +198,8 @@ export interface KararGirdisi {
    * `APP_VERSION` DIŞINDA aynı (`ortamEsdegerMi`). O zaman yeniden başlatma gereksizdir: güncel sayılır.
    */
   ortamEsdeger?: boolean;
+  /** Çalışan container'ın SMS ayarı bu Worker'ınkinden farklıysa ulaşılmak istenen `smsOzeti` (aşağıda "SMS ayarı"). */
+  smsFarki?: string | null;
   simdiMs: number;
   ayar: SurumAyari;
 }
@@ -275,6 +279,8 @@ export interface BaslatmaKaydi {
   surum: string;
   /** `ortamOzeti(envVars)`. */
   ortamOzeti: string;
+  /** `smsOzeti(envVars)`; 23.12.2026'dan önceki kayıtta yok. */
+  smsOzeti?: string;
   ms: number;
 }
 
@@ -295,7 +301,30 @@ export function baslatmaKaydiCoz(ham: unknown): BaslatmaKaydi | null {
   if (typeof o.surum !== 'string' || !o.surum.trim() || typeof o.ortamOzeti !== 'string' || !o.ortamOzeti) return null;
   const ms = sayi(o.ms);
   if (ms === undefined) return null;
-  return { surum: o.surum.trim(), ortamOzeti: o.ortamOzeti, ms };
+  const kayit: BaslatmaKaydi = { surum: o.surum.trim(), ortamOzeti: o.ortamOzeti, ms };
+  if (typeof o.smsOzeti === 'string' && o.smsOzeti) kayit.smsOzeti = o.smsOzeti;
+  return kayit;
+}
+
+// --- SMS ayarı: Cloudflare panelinden girilen Netgsm secret'ı (23.12.2026) ---------------------------------------
+//
+// Panelden secret girmek yeni bir Worker sürümü oluşturur ama APP_VERSION aynı kalır: `version` ve `imageVersion`
+// hedefte olduğu için yukarıdaki kural "güncel" der ve container ESKİ ortamıyla (SMS kapalı) çalışmayı sürdürürdü; aynı
+// commit'i yeniden dağıtmak da bunu değiştirmezdi. Bu yüzden container'ı başlatan DO, SMS ayarının (SMS_PROVIDER +
+// NETGSM_*) özetini de kaydeder; bu Worker'ınkinden farklıysa container AYNI güvenli yoldan (yerleşme beklemesi, yedek
+// kapısı, SIGTERM → çıkış → başlatma, deneme sınırı) bir kez yenilenir. Yalnız SMS ayarına bakılır: başka bir değişken
+// değişti diye canlı container kendiliğinden yeniden başlatılmaz. Kayıt yoksa/eskiyse karar verilmez. Özet günlüğe ve
+// uyarıya YAZILMAZ.
+
+/** Container'ın SMS ayarının özeti (`ortamOzeti` ile aynı biçim). */
+export function smsOzeti(ortam: Record<string, string | undefined>): Promise<string> {
+  return ortamOzeti(Object.fromEntries(Object.entries(ortam).filter(([k]) => k === 'SMS_PROVIDER' || k.startsWith('NETGSM_'))));
+}
+
+/** Çalışan container başka bir SMS ayarıyla başlatılmışsa istenen özet; aynıysa ya da bilinmiyorsa null. */
+export function smsFarki(kayit: BaslatmaKaydi | null, okuma: SurumOkumasi, ozet: string | null): string | null {
+  if (!kayit?.smsOzeti || !ozet || !okuma.okundu || kayit.surum !== okuma.surum) return null;
+  return kayit.smsOzeti === ozet ? null : ozet;
 }
 
 /**
@@ -376,6 +405,7 @@ export function kayitCoz(ham: unknown): SurumKaydi | null {
   if (yin !== undefined) kayit.sinyalYineleme = Math.floor(yin);
   if (typeof o.eskiSurum === 'string' || o.eskiSurum === null) kayit.eskiSurum = o.eskiSurum;
   if (typeof o.neden === 'string') kayit.neden = o.neden;
+  if (typeof o.smsHedefi === 'string' && o.smsHedefi) kayit.smsHedefi = o.smsHedefi;
   if (o.yedekUyarildi === true) kayit.yedekUyarildi = true;
   const kanit = KANITLAR.find((k) => k === o.kapanisYedegi);
   if (kanit) kayit.kapanisYedegi = kanit;
@@ -460,7 +490,7 @@ export function surumKarari(g: KararGirdisi): Karar {
 }
 
 function olaganKarar(g: KararGirdisi, hedef: string, dagitim: string): Karar {
-  const { okuma, simdiMs, ayar } = g;
+  const { okuma, simdiMs } = g;
   if (!g.calisiyor) return { eylem: 'yok', neden: 'container_calismiyor' };
   if (g.durum !== 'healthy') return { eylem: 'yok', neden: 'saglikli_degil' };
   if (!okuma.okundu) return { eylem: 'yok', neden: 'surum_okunamadi' };
@@ -468,9 +498,12 @@ function olaganKarar(g: KararGirdisi, hedef: string, dagitim: string): Karar {
 
   const k = buDagitimin(g.kayit, hedef, dagitim) ? g.kayit : null;
   if (guncelMi(okuma, hedef)) {
-    if (k && k.asama !== 'tamam') {
+    const fark = g.smsFarki ?? null;
+    if (k && k.asama !== 'tamam' && !(fark && k.smsHedefi)) {
       return { eylem: 'tamam', neden: k.deneme > 0 ? 'yenilendi' : 'kendiliginden_esitlendi', kayit: { ...k, asama: 'tamam' } };
     }
+    // Sürüm aynı, SMS ayarı değişti: deneme hakkı her yeni ayar için baştan başlar (değiştiren bir insandır).
+    if (fark) return uyumsuzlukKarari(g, k?.smsHedefi === fark ? k : null, hedef, dagitim, okuma.surum, fark);
     return { eylem: 'yok', neden: 'surum_ayni' };
   }
   // Rollout yarışı: imaj hedefte, ortam APP_VERSION dışında aynı → yeniden başlatma yok (yalnız etiket eski).
@@ -482,22 +515,29 @@ function olaganKarar(g: KararGirdisi, hedef: string, dagitim: string): Karar {
   }
 
   // Uyumsuzluk: çalışan container başka bir sürüm (ortam ya da imaj).
+  return uyumsuzlukKarari(g, k, hedef, dagitim, okuma.surum);
+}
+
+/** Gözlem → yerleşme beklemesi → durdurma; `smsHedefi` verilmişse neden sürüm değil SMS ayarıdır. */
+function uyumsuzlukKarari(g: KararGirdisi, k: SurumKaydi | null, hedef: string, dagitim: string, calisanSurum: string | null, smsHedefi?: string): Karar {
+  const { simdiMs, ayar } = g;
   if (k && k.asama === 'vazgecildi') return { eylem: 'yok', neden: 'vazgecildi' };
   if (k && k.deneme >= ayar.enCokDeneme) {
     return { eylem: 'vazgec', neden: 'deneme_hakki_doldu', kayit: { ...k, asama: 'vazgecildi', neden: 'deneme_hakki_doldu' } };
   }
   if (!k || k.asama === 'tamam') {
-    const yeni: SurumKaydi = { hedef, asama: 'gozlendi', ilkUyumsuzlukMs: simdiMs, deneme: k ? k.deneme : 0, eskiSurum: okuma.surum };
+    const yeni: SurumKaydi = { hedef, asama: 'gozlendi', ilkUyumsuzlukMs: simdiMs, deneme: k ? k.deneme : 0, eskiSurum: calisanSurum };
     if (dagitim) yeni.dagitim = dagitim;
-    return { eylem: 'gozlem', neden: 'uyumsuzluk_goruldu', kayit: yeni };
+    if (smsHedefi) yeni.smsHedefi = smsHedefi;
+    return { eylem: 'gozlem', neden: smsHedefi ? 'sms_ayari_degisti' : 'uyumsuzluk_goruldu', kayit: yeni };
   }
   const gecen = simdiMs - k.ilkUyumsuzlukMs;
   if (gecen < ayar.yerlesmeMs) return { eylem: 'yok', neden: 'yerlesme_bekleniyor' };
-  const durdurulacak: SurumKaydi = { ...k, asama: 'durduruluyor', sigtermMs: simdiMs, deneme: k.deneme + 1, eskiSurum: okuma.surum };
+  const durdurulacak: SurumKaydi = { ...k, asama: 'durduruluyor', sigtermMs: simdiMs, deneme: k.deneme + 1, eskiSurum: calisanSurum };
   delete durdurulacak.sinyalYineleme;
   delete durdurulacak.kapanisYedegi;
   delete durdurulacak.kapanisSn;
-  return { eylem: 'durdur', neden: 'surum_farkli', kayit: durdurulacak };
+  return { eylem: 'durdur', neden: smsHedefi ? 'sms_ayari_degisti' : 'surum_farkli', kayit: durdurulacak };
 }
 
 // --- Tur (yan etkiler dışarıdan verilir) ----------------------------------------------------------------------
@@ -532,6 +572,8 @@ export interface SurumTuruBagimliliklari {
   baslatmaKaydiOku?(): Promise<unknown>;
   /** Bu Worker'ın container ortamının özeti (`ortamOzeti`). */
   ortamOzeti?(): Promise<string | null>;
+  /** Bu Worker'ın SMS ayarının özeti (`smsOzeti`); yoksa SMS ayarı denetlenmez. */
+  smsOzeti?(): Promise<string | null>;
   /** R2'deki son veritabanı yedeği `sigtermMs`'ten sonra KAPANIŞ yedeği olarak mı yazıldı (bkz. KapanisKaniti). */
   kapanisYedegi(sigtermMs: number): Promise<KapanisKaniti>;
   uyar(olay: UyariOlayi, ayrinti: UyariAyrinti): Promise<unknown>;
@@ -552,6 +594,9 @@ function calisanMetni(okuma: SurumOkumasi): string {
   const imaj = okuma.imaj === undefined ? 'alan_yok' : kisaSurum(okuma.imaj);
   return ` calisan=${kisaSurum(okuma.surum)} imaj=${imaj}`;
 }
+
+/** Uyarıda eski ve yeni sürüm aynı görünür: nedeni yazılsın (özet yazılmaz). */
+const yenilemeNedeni = (k: SurumKaydi): UyariAyrinti => (k.smsHedefi ? { neden: 'sms_ayari_degisti' } : {});
 
 const ERTELEME_NEDENI: Record<Exclude<YedekGuvenligi, 'guvenli' | 'sinirli'>, string> = {
   eskimis: 'yedek_eskimis',
@@ -594,7 +639,15 @@ export async function surumEsitlemeTuru(d: SurumTuruBagimliliklari): Promise<Tur
       ortamEsdeger = false;
     }
   }
-  const karar = surumKarari({ hedef, dagitim, kayit, calisiyor: durum.calisiyor, durum: durum.durum, okuma, ortamEsdeger, simdiMs: d.simdi(), ayar });
+  let fark: string | null = null;
+  if (guncelMi(okuma, hedef) && d.baslatmaKaydiOku && d.smsOzeti) {
+    try {
+      fark = smsFarki(baslatmaKaydiCoz(await d.baslatmaKaydiOku()), okuma, await d.smsOzeti());
+    } catch {
+      fark = null;
+    }
+  }
+  const karar = surumKarari({ hedef, dagitim, kayit, calisiyor: durum.calisiyor, durum: durum.durum, okuma, ortamEsdeger, smsFarki: fark, simdiMs: d.simdi(), ayar });
 
   switch (karar.eylem) {
     case 'yok':
@@ -628,13 +681,13 @@ export async function surumEsitlemeTuru(d: SurumTuruBagimliliklari): Promise<Tur
         const kapanisSn = Math.round((d.simdi() - kayit.sigtermMs) / 1000);
         ek = `; kapanis_yedegi=${kanit}`;
         await d.kayitYaz({ ...yeni, kapanisYedegi: kanit, kapanisSn });
-        await d.uyar('container_surum_yenilendi', { eskiSurum: kisaSurum(kayit.eskiSurum), yeniSurum: kisaSurum(hedef), kapanisSn, kapanisYedegi: kanit });
+        await d.uyar('container_surum_yenilendi', { ...yenilemeNedeni(kayit), eskiSurum: kisaSurum(kayit.eskiSurum), yeniSurum: kisaSurum(hedef), kapanisSn, kapanisYedegi: kanit });
       } else {
         await d.kayitYaz(yeni);
         if (karar.neden === 'ortam_esdeger') {
           log(`sürüm eşitleme: imaj hedefte, ortam APP_VERSION dışında aynı (rollout yarışı: container'ı eski Worker sürümünün DO'su başlattı); yeniden başlatılmıyor — version etiketi ${kisaSurum(okuma.okundu ? okuma.surum : null)} kalır`);
         } else if (yeni.deneme > 0) {
-          const ayrinti: UyariAyrinti = { eskiSurum: kisaSurum(yeni.eskiSurum), yeniSurum: kisaSurum(hedef) };
+          const ayrinti: UyariAyrinti = { ...yenilemeNedeni(yeni), eskiSurum: kisaSurum(yeni.eskiSurum), yeniSurum: kisaSurum(hedef) };
           if (yeni.kapanisYedegi) ayrinti.kapanisYedegi = yeni.kapanisYedegi;
           if (yeni.kapanisSn !== undefined) ayrinti.kapanisSn = yeni.kapanisSn;
           await d.uyar('container_surum_yenilendi', ayrinti);
@@ -723,7 +776,7 @@ async function baslatVeDogrula(
   const okuma = await d.surumOku();
   if (guncelMi(okuma, hedef)) {
     await d.kayitYaz({ ...tasinan, asama: 'tamam' });
-    await d.uyar('container_surum_yenilendi', { eskiSurum: kisaSurum(k.eskiSurum), yeniSurum: kisaSurum(hedef), kapanisSn, kapanisYedegi: kanit });
+    await d.uyar('container_surum_yenilendi', { ...yenilemeNedeni(k), eskiSurum: kisaSurum(k.eskiSurum), yeniSurum: kisaSurum(hedef), kapanisSn, kapanisYedegi: kanit });
     log(`sürüm eşitleme: tamam (yenilendi) hedef=${kisaSurum(hedef)}`);
     return { eylem: 'tamam', neden: 'yenilendi' };
   }

@@ -174,8 +174,8 @@ describe('config', () => {
       expect(() => loadConfig({ ...prod, WA_VERIFY_TOKEN: undefined })).toThrow(/WA_VERIFY_TOKEN/);
     });
     it('seçilen gerçek sağlayıcının anahtarları eksikse reddedilir', () => {
-      expect(() => loadConfig({ ...prod, SMS_PROVIDER: 'netgsm', NETGSM_USERCODE: 'u', NETGSM_PASSWORD: '' })).toThrow(/NETGSM/);
-      expect(loadConfig({ ...prod, SMS_PROVIDER: 'netgsm', NETGSM_USERCODE: 'u', NETGSM_PASSWORD: 'p', NETGSM_HEADER: 'YEMEKGELSIN' }).SMS_PROVIDER).toBe('netgsm');
+      expect(() => loadConfig({ ...prod, SMS_PROVIDER: 'netgsm', NETGSM_API_KEY: '', NETGSM_HEADER: 'H' })).toThrow(/NETGSM/);
+      expect(loadConfig({ ...prod, SMS_PROVIDER: 'netgsm', NETGSM_API_KEY: 'k', NETGSM_HEADER: 'YEMEKGELSIN' }).SMS_PROVIDER).toBe('netgsm');
       expect(() => loadConfig({ ...prod, PLATFORM_WA_PROVIDER: 'd360', PLATFORM_WA_API_KEY: '' })).toThrow(/PLATFORM_WA_API_KEY/);
       expect(() => loadConfig({ ...prod, PLATFORM_WA_PROVIDER: 'cloud', PLATFORM_WA_API_KEY: 'k' })).toThrow(/PLATFORM_WA_PHONE_NUMBER_ID/);
       // Ortak numara (00 §12a madde 8): gerçek platform sağlayıcısında gösterim numarası ve webhook belirteci zorunlu
@@ -210,7 +210,7 @@ describe('config', () => {
       const c = loadConfig(dev);
       expect(c.DEV_TOOLS).toBe(true);
       expect(devToolsAllowed(c)).toBe(true);
-      expect(() => loadConfig({ ...dev, SMS_PROVIDER: 'netgsm', NETGSM_USERCODE: 'u', NETGSM_PASSWORD: 'p', NETGSM_HEADER: 'H' })).toThrow(/DEV_TOOLS/);
+      expect(() => loadConfig({ ...dev, SMS_PROVIDER: 'netgsm', NETGSM_API_KEY: 'k', NETGSM_HEADER: 'H' })).toThrow(/DEV_TOOLS/);
       expect(() => loadConfig({ ...dev, PLATFORM_WA_PROVIDER: 'd360', PLATFORM_WA_API_KEY: 'k' })).toThrow(/DEV_TOOLS/);
       expect(() => loadConfig({ ...dev, WA_DEFAULT_PROVIDER: 'd360' })).toThrow(/DEV_TOOLS/);
       // Dev dağıtımı zayıf gizli anahtarları affetmez

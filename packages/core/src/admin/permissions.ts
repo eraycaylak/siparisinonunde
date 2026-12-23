@@ -44,6 +44,8 @@ export const ADMIN_PERMISSIONS = {
    * webhook aboneliği, şablon gönderimi). Yalnız platform sahibi; her aksiyon denetim kaydına yazılır.
    */
   'whatsapp:setup': ['platform_owner'],
+  /** "SMS (Netgsm) kurulumu": başlık ve bakiye denetimi, yöneticinin kendi numarasına deneme (docs/18 §2). Yalnız platform sahibi. */
+  'sms:setup': ['platform_owner'],
   /** A-11 DLQ görüntüleme (SA okuma). */
   'jobs:read': ['platform_owner', 'platform_admin', 'support_agent'],
   /** A-11 yeniden işleme. */

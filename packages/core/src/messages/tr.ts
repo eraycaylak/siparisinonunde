@@ -13,6 +13,7 @@ import type {
 } from '../enums';
 import { MEAL_CARD_BRAND_LABELS, PAYMENT_METHOD_LABELS } from '../enums';
 import { formatTL } from '../money';
+import { fitSingleSms } from '../sms-text';
 
 // ---------------------------------------------------------------------------
 // Ortak tipler ve biçimleyiciler
@@ -750,27 +751,42 @@ export function orderCodePrefillText(code: string): string {
 export const ORDER_CODE_PATTERN = /\b([A-HJ-NP-Z2-9]{6})\b/;
 
 // ---------------------------------------------------------------------------
-// SMS metinleri (03 §9.5)
+// SMS metinleri (03 §9.5). Hepsi tek SMS'e sığar (fitSingleSms: uzun işletme adı ve serbest sebep kısalır), işletme
+// adıyla başlar, promosyon içermez (CLAUDE.md kural 8). Doğrulama kodu ASCII ve tek satır gider (smsOtpText);
+// gönderici başlığı başka bir ad olabildiği için (ör. LAZIMLOJSTK) işletme adı metinde her zaman yazar.
 
-export function sms01Otp(v: { isletme: string; kod: string; slug?: string | null; domain?: string }): string {
-  const base = `${v.isletme} sipariş doğrulama kodunuz: ${v.kod}. 5 dakika geçerlidir, kimseyle paylaşmayın.`;
-  if (!v.slug) return base;
-  return `${base}\n@${v.slug}.${v.domain ?? 'yemekgelsin.net'} #${v.kod}`;
+export function sms01Otp(v: { isletme: string; kod: string }): string {
+  return fitSingleSms((ad) => `${ad} sipariş doğrulama kodunuz: ${v.kod}. 5 dakika geçerlidir, kimseyle paylaşmayın.`, v.isletme);
 }
 
 export function sms02Accepted(v: { isletme: string; no: string; saat: string; takipLink: string }): string {
-  return `${v.isletme}: ${v.no} numaralı siparişiniz onaylandı. Tahmini teslim ${v.saat}. Takip: ${v.takipLink}`;
+  return fitSingleSms((ad) => `${ad}: ${v.no} numaralı siparişiniz onaylandı. Tahmini teslim ${v.saat}. Takip: ${v.takipLink}`, v.isletme);
 }
 
 export function sms03aRejected(v: { isletme: string; no: string; sebep: string; subeTel: string }): string {
-  return `${v.isletme}: ${v.no} numaralı siparişiniz alınamadı. Sebep: ${v.sebep}. Bilgi: ${v.subeTel}`;
+  return fitSingleSms((ad, sebep) => `${ad}: ${v.no} numaralı siparişiniz alınamadı. Sebep: ${sebep}. Bilgi: ${v.subeTel}`, v.isletme, v.sebep);
 }
 
 export function sms03bCancelled(v: { isletme: string; no: string; sebep: string; subeTel: string; reason?: CancelReason }): string {
   if (v.reason === 'tenant_no_response') {
-    return `${v.isletme}: ${v.no} numaralı siparişiniz zamanında onaylanamadığı için iptal edildi, özür dileriz. Telefonla sipariş için: ${v.subeTel}`;
+    return fitSingleSms((ad) => `${ad}: ${v.no} numaralı siparişiniz zamanında onaylanamadığı için iptal edildi, özür dileriz. Telefonla sipariş için: ${v.subeTel}`, v.isletme);
   }
-  return `${v.isletme}: ${v.no} numaralı siparişiniz iptal edildi. Sebep: ${v.sebep}. Bilgi: ${v.subeTel}`;
+  return fitSingleSms((ad, sebep) => `${ad}: ${v.no} numaralı siparişiniz iptal edildi. Sebep: ${sebep}. Bilgi: ${v.subeTel}`, v.isletme, v.sebep);
+}
+
+/** İşletme sahibine 5. dakika alarmı (00 §10 t=5 dk). */
+export function smsOwnerAlarm(v: { isletme: string; no: string; tutar: string }): string {
+  return fitSingleSms((ad) => `Yemek Gelsin: ${ad} için ${v.no} numaralı sipariş (${v.tutar}) 5 dakikadır onay bekliyor. Lütfen paneli açın.`, v.isletme);
+}
+
+/** Platformun kendi telefon doğrulama kodu (işletme kaydı, yönetici testi). */
+export function smsPlatformOtp(v: { kod: string; dakika: number }): string {
+  return `Yemek Gelsin doğrulama kodunuz: ${v.kod}. ${v.dakika} dakika geçerlidir, kimseyle paylaşmayın.`;
+}
+
+/** Yöneticinin "bilgilendirme SMS'i" denemesi (admin > SMS kurulumu). */
+export function smsAdminTest(v: { saat: string }): string {
+  return `Yemek Gelsin: bilgilendirme SMS'i denemesi (${v.saat}). Bu mesajı gördüyseniz sipariş SMS'leri çalışıyor.`;
 }
 
 // ---------------------------------------------------------------------------

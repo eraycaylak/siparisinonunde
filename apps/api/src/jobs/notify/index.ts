@@ -36,7 +36,7 @@ export function registerNotifyJobs(): void {
   // SMS (OTP, kritik durum, alarm)
   registerJobHandler<SmsSendPayload>('sms.send', async (payload, { db, config, log, job }) => {
     if (!payload.to || !payload.body) return;
-    await handleSmsSend({ db, config, log, lastAttempt: job.attempts >= job.maxAttempts }, payload);
+    await handleSmsSend({ db, config, log, lastAttempt: job.attempts >= job.maxAttempts, idempotencyKey: job.id }, payload);
   });
 
   // Yeni sipariş Web Push (t=0): şubeye erişen panel kullanıcılarının cihazları (ana şerit; istek başına 10 sn üst süre)

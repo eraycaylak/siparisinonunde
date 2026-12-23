@@ -13,8 +13,12 @@
 // Çalıştır: node --test .github/workflows/deploy-gate.test.mjs  (testler.yml "Dağıtım kapısı değişmezleri" adımı)
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const ROOT = new URL('../../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
@@ -323,10 +327,163 @@ test('dağıtım iş akışlarında gizli değer ya da kişisel veri sabitlenmem
     // Yorum satırlarındaki örnek numara (ör. "905321234567") kasıtlı belgedir; secret ATAMASI olmamalı.
     const assignments = text
       .split('\n')
-      .filter((l) => /^\s*(WA_PHONE|VPS_PASSWORD|DEV_PASSWORD|ADMIN_PASSWORD|CLOUDFLARE_API_TOKEN|TWILIO_AUTH_TOKEN|D360_API_KEY|META_WA_TOKEN|META_APP_SECRET|SSHPASS):/.test(l))
+      .filter((l) => /^\s*(WA_PHONE|VPS_PASSWORD|DEV_PASSWORD|ADMIN_PASSWORD|CLOUDFLARE_API_TOKEN|TWILIO_AUTH_TOKEN|D360_API_KEY|NETGSM_API_KEY|NETGSM_HEADER|META_WA_TOKEN|META_APP_SECRET|SSHPASS):/.test(l))
       .filter((l) => !/\$\{\{\s*secrets\./.test(l))
       // Bir adımda iş düzeyindeki secret'ı BOŞALTMAK (`DEV_PASSWORD: ''`) değer sabitlemek değildir (tanı adımı)
       .filter((l) => !/:\s*''\s*$/.test(l));
     assert.deepEqual(assignments, [], `${name}: gizli değer secret dışından geliyor → ${assignments.join(' | ')}`);
   }
+});
+
+// --- Netgsm secret'ları Cloudflare panelinden girilir: iş akışı onları SİLEMEZ (docs/18 §2; 23.12.2026) ---------------
+
+/** Bir adımın metni (sonraki adıma kadar). */
+function step(text, name) {
+  const start = text.indexOf(`- name: ${name}`);
+  assert.ok(start > 0, `"${name}" adımı bulunamadı`);
+  const rest = text.slice(start);
+  const end = rest.slice(1).search(/\n {6}(- |#)/);
+  return end < 0 ? rest : rest.slice(0, end + 1);
+}
+/** Adımın `run: |` betiği (girintisiz). */
+function runScript(stepText) {
+  const at = stepText.indexOf('        run: |\n');
+  assert.ok(at > 0, 'adımda run bloğu yok');
+  return stepText.slice(at + '        run: |\n'.length).replace(/^ {10}/gm, '');
+}
+
+test('Netgsm secret\'ı silen hiçbir satır yok; silme döngüsü yalnız WhatsApp adlarıdır', () => {
+  for (const [name, text] of [[CF, src(CF)], [VPS, src(VPS)]]) {
+    const code = text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+    const steps = code.split(/\n {6}- /).filter((x) => /secret (delete|bulk)|\/secrets\/|--keep-vars=false/.test(x));
+    if (name === VPS) assert.equal(steps.length, 0);
+    else {
+      assert.equal(steps.length, 1, 'secret silen tek adım olmalı');
+      const loops = [...steps[0].matchAll(/for name in ([^;]*); do/g)].map((m) => m[1].trim());
+      assert.deepEqual(loops, ['D360_API_KEY TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN META_WA_TOKEN META_WA_PHONE_NUMBER_ID META_WA_WABA_ID META_APP_SECRET WA_PHONE']);
+      assert.equal([...steps[0].matchAll(/secret delete/g)].length, 1);
+      // NETGSM adı yalnız `env:` atamasında geçer, betikte hiç geçmez
+      assert.doesNotMatch(steps[0].slice(steps[0].indexOf('run: |')), /NETGSM/i);
+    }
+  }
+  assert.doesNotMatch(src(CF), /SMS KAPALI/);
+});
+
+test('davranış: gizli değer adımı gerçekten koşturulunca paneldeki Netgsm secret\'larına dokunmaz (canlı + staging)', { skip: spawnSync('jq', ['--version']).status !== 0 && 'jq yok' }, () => {
+  const script = runScript(step(src(CF), 'Yapılandırma ve gizli değerler'));
+  const cwd = fileURLToPath(new URL('deploy/cloudflare/', ROOT));
+  const config = join(cwd, 'wrangler.generated.jsonc');
+  const before = existsSync(config) ? readFileSync(config, 'utf8') : null;
+  const run = (mode, extra = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), 'gizli-degerler-'));
+    const calls = join(dir, 'npx.log');
+    // Sahte npx: çağrıları yazar, `secret list` için panelden girilmiş secret'ları döndürür. Sahte node: yalnız
+    // prepare-config'i atlar (depoya dosya yazmasın), secrets.mjs gerçektir.
+    writeFileSync(join(dir, 'npx'), `#!/bin/bash\necho "$*" >> "${calls}"\nif [ "$2 $3" = "secret list" ]; then echo '[{"name":"NETGSM_API_KEY"},{"name":"NETGSM_HEADER"},{"name":"WA_PHONE"}]'; fi\n`);
+    writeFileSync(join(dir, 'node'), `#!/bin/bash\nif [ "$1" = "scripts/prepare-config.mjs" ]; then exit 0; fi\nexec "${process.execPath}" "$@"\n`);
+    for (const f of ['npx', 'node']) chmodSync(join(dir, f), 0o755);
+    const r = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
+      cwd,
+      encoding: 'utf8',
+      env: { PATH: `${dir}${delimiter}${process.env.PATH}`, RUNNER_TEMP: dir, MODE: mode, DEV_PASSWORD: 'parola-12345', SITE_URL: 'https://yemekgelsin.net', DEPLOY_SHA: 'a', GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1', ...extra },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return { log: readFileSync(calls, 'utf8'), secrets: JSON.parse(readFileSync(join(dir, 'secrets.json'), 'utf8')) };
+  };
+  for (const mode of ['domain', 'staging']) {
+    const { log, secrets } = run(mode);
+    assert.match(log, /secret delete WA_PHONE/, 'denetim gerçekten silme döngüsünü koşmalı');
+    assert.doesNotMatch(log, /NETGSM/);
+    assert.equal(Object.keys(secrets).some((k) => k.startsWith('NETGSM')), false);
+  }
+  const github = run('domain', { NETGSM_HEADER: 'YEMEKGELSIN' });
+  assert.equal(github.secrets.NETGSM_HEADER, 'YEMEKGELSIN');
+  assert.doesNotMatch(github.log, /NETGSM/);
+  assert.equal(existsSync(config) ? readFileSync(config, 'utf8') : null, before);
+});
+
+test('SMS özeti yalnız adları okur ve dağıtımın sonucunu değiştiremez', () => {
+  const text = src(CF);
+  const adim = step(text, "SMS secret'ları (Cloudflare; yalnız adlar)");
+  assert.ok(text.indexOf("- name: SMS secret'ları") > text.indexOf('id: duman'), 'duman testinden sonra koşmalı (kırmızısı geri alma tetiklemesin)');
+  assert.match(adim, /continue-on-error: true/);
+  assert.match(adim, /if: \$\{\{ steps\.duman\.outcome == 'success' \}\}/);
+  assert.match(adim, /wrangler secret list/);
+  assert.doesNotMatch(runScript(adim), /secret (put|delete|bulk)|\$NETGSM/);
+});
+
+// --- Geri alma ve secret'lar (23.12.2026) ----------------------------------------------------------------------------
+// Panelden secret girmek de bir Worker dağıtımıdır ve secret'lar sürümün parçasıdır. Kimliksiz `wrangler rollback` son
+// dağıtımdan öncekine döner: sürüm yükleyemeden düşen bir yayın, panelden girilmiş secret'ları geri alırdı.
+
+const jqYok = spawnSync('jq', ['--version']).status !== 0 && 'jq yok';
+
+/** Adımın betiğini sahte `npx` ile koşar; `npx` gövdesi bash, çağrılar `npx.log`a yazılır. */
+function kos(adimAdi, npx, env = {}, dosyalar = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'is-akisi-'));
+  writeFileSync(join(dir, 'npx'), `#!/bin/bash\necho "$*" >> "${dir}/npx.log"\n${npx}\n`);
+  writeFileSync(join(dir, 'node'), `#!/bin/bash\nif [ "$1" = "scripts/prepare-config.mjs" ]; then exit 0; fi\nexec "${process.execPath}" "$@"\n`);
+  for (const f of ['npx', 'node']) chmodSync(join(dir, f), 0o755);
+  for (const [ad, icerik] of Object.entries({ 'npx.log': '', ozet: '', cikti: '', ...dosyalar })) writeFileSync(join(dir, ad), icerik);
+  const r = spawnSync('bash', ['-e', '-c', runScript(step(src(CF), adimAdi))], {
+    cwd: fileURLToPath(new URL('deploy/cloudflare/', ROOT)),
+    encoding: 'utf8',
+    env: { PATH: `${dir}${delimiter}${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: join(dir, 'cikti'), GITHUB_STEP_SUMMARY: join(dir, 'ozet'), GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1', DEPLOY_SHA: 'abc', MODE: 'domain', SITE_URL: 'https://yemekgelsin.net', ZONE: 'yemekgelsin.net', DEV_PASSWORD: 'parola-12345', LISTE_BEKLEME_SN: '0', ...env },
+  });
+  const oku = (ad) => (existsSync(join(dir, ad)) ? readFileSync(join(dir, ad), 'utf8') : null);
+  return { status: r.status, cikis: r.stdout + r.stderr, log: oku('npx.log'), ozet: oku('ozet'), cikti: oku('cikti'), oku };
+}
+const DURUM = (id) => `if [ "$2 $3" = "deployments status" ]; then echo '{"versions":[{"version_id":"${id}","percentage":100}]}'; exit 0; fi`;
+
+test('davranış: secret listesi okunamazsa dağıtım durur, ENCRYPTION_KEY yeniden üretilmez', { skip: jqYok }, () => {
+  const ariza = kos('Yapılandırma ve gizli değerler', 'echo "A request to the Cloudflare API failed [code: 10013]" >&2; exit 1');
+  assert.equal(ariza.status, 1);
+  assert.match(ariza.cikis, /::error::Worker'daki secret listesi okunamadı/);
+  assert.equal(ariza.oku('secrets.json'), null);
+  assert.doesNotMatch(ariza.log, /secret delete/);
+  // Biçimsiz çıktı da boş liste sayılmaz
+  assert.equal(kos('Yapılandırma ve gizli değerler', 'echo "<html>"').status, 1);
+  // Worker hiç yok (ilk dağıtım): wrangler 4.140 metni
+  const ilk = kos('Yapılandırma ve gizli değerler', `echo '✘ [ERROR] Worker "siparisinonunde-dev" not found.' >&2; exit 1`);
+  assert.equal(ilk.status, 0, ilk.cikis);
+  assert.ok(JSON.parse(ilk.oku('secrets.json')).ENCRYPTION_KEY);
+});
+
+test('davranış: deploy adımı önceki sürümü kaydeder ve düz metin girilmiş anahtarı günlüğe yazmaz', { skip: jqYok }, () => {
+  const r = kos('Dağıt (Worker + container imajı; canlı ortamda özel alan adı)', `${DURUM('v-panel')}\necho '  -    NETGSM_API_KEY: "0b0b0b0b-gizli"'\necho '  -    NETGSM_HEADER: "BASLIK-X"'\necho '  +    A: "1"'\necho '[ERROR] imaj derlenemedi'; exit 7`);
+  assert.equal(r.status, 7, 'wrangler deploy çıkış kodu korunmalı');
+  assert.match(r.cikti, /^onceki=v-panel$/m);
+  assert.doesNotMatch(r.cikis + r.oku('deploy.log'), /gizli|BASLIK-X/);
+  assert.match(r.oku('deploy.log'), /NETGSM_API_KEY: "\*\*\*"[\s\S]*A: "1"[\s\S]*imaj derlenemedi/);
+  // Önceki sürüm okunamazsa dağıtım yine sürer
+  const okunamadi = kos('Dağıt (Worker + container imajı; canlı ortamda özel alan adı)', 'if [ "$2" = "deployments" ]; then exit 1; fi');
+  assert.equal(okunamadi.status, 0, okunamadi.cikis);
+  assert.match(okunamadi.cikti, /^onceki=$/m);
+});
+
+test('davranış: geri alma, panelden girilmiş secret\'ı taşıyan önceki sürüme döner; sürüm değişmediyse hiçbir şey yapmaz', { skip: jqYok }, () => {
+  const ad = "Duman testi kırmızı → Worker'ı geri al (wrangler rollback)";
+  const liste = `if [ "$2 $3" = "secret list" ]; then echo '[{"name":"ENCRYPTION_KEY"},{"name":"NETGSM_API_KEY"},{"name":"NETGSM_HEADER"}]'; exit 0; fi`;
+  const tam = { 'existing.json': '[{"name":"ENCRYPTION_KEY"},{"name":"NETGSM_API_KEY"},{"name":"NETGSM_HEADER"}]' };
+
+  const ayni = kos(ad, `${DURUM('v-panel')}\n${liste}`, { ONCEKI: 'v-panel' }, tam);
+  assert.equal(ayni.status, 0, ayni.cikis);
+  assert.doesNotMatch(ayni.log, /rollback/);
+  assert.match(ayni.ozet, /hiç değişmemişti/);
+
+  const yeni = kos(ad, `${DURUM('v-bozuk')}\n${liste}`, { ONCEKI: 'v-panel' }, tam);
+  assert.match(yeni.log, /wrangler rollback v-panel -c /);
+  assert.match(yeni.ozet, /\*\*başarılı\*\*/);
+  assert.doesNotMatch(yeni.ozet, /SMS:/);
+
+  // Dağıtım sürerken girilen secret önceki sürümde yoktur: özet yeniden girilmesini ister (yalnız ad)
+  const arada = kos(ad, `${DURUM('v-bozuk')}\n${liste}`, { ONCEKI: 'v-panel' }, { 'existing.json': '[{"name":"ENCRYPTION_KEY"},{"name":"NETGSM_API_KEY"}]' });
+  assert.match(arada.ozet, /\*\*SMS:\*\* NETGSM_HEADER bu dağıtım başladıktan sonra/);
+
+  // Kimlik okunamadıysa wrangler'ın varsayılanı + uyarı; geri alma hatası iş akışını bozmaz
+  const bilinmiyor = kos(ad, 'if [ "$2" = "rollback" ]; then exit 3; fi; exit 1', { ONCEKI: '' });
+  assert.equal(bilinmiyor.status, 0, bilinmiyor.cikis);
+  assert.match(bilinmiyor.log, /wrangler rollback -c /);
+  assert.match(bilinmiyor.ozet, /BAŞARISIZ/);
+  assert.match(bilinmiyor.ozet, /önceki sürüm okunamadığı/);
 });

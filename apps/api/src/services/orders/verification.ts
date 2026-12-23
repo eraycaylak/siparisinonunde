@@ -7,6 +7,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { channelDelivers, type Config } from '../../config';
 import { isFlagEnabled } from '../../lib/flags';
 import { generateOrderCode } from '../../lib/tokens';
+import { isOtpChannelBlocked, type OtpHealthConfig } from '../../sms/otp-health';
 import { whatsappLinkFor } from '../messaging/shared';
 import type { TenantRow } from './store-context';
 
@@ -23,13 +24,14 @@ export interface VerificationChannels {
   /**
    * SMS OTP yedeği kullanılabilir mi: işletme ayarı + `sms_fallback` bayrağı + **kanalın gerçekten teslim etmesi**.
    * Üçüncü koşul olmadan canlı ortamda `SMS_PROVIDER=mock` iken müşteriye SMS yedeği teklif ediliyor, kod
-   * istediğinde "gönderildi" deniyor ama hiçbir SMS gitmiyordu (denetim 2026-10-04 madde 4.4).
+   * istediğinde "gönderildi" deniyor ama hiçbir SMS gitmiyordu (denetim 2026-10-04 madde 4.4). Aynı gerekçeyle Netgsm
+   * hesabı OTP'yi reddediyorsa (başlık, bakiye, hizmet) kanal kısa süre kapalı sayılır (sms/otp-health.ts).
    */
   smsAvailable: boolean;
 }
 
 /** `smsAvailable` kararını etkileyen yapılandırma alanları (`channelDelivers`). */
-export type VerificationConfig = Pick<Config, 'NODE_ENV' | 'DEPLOY_ENV' | 'PLATFORM_WA_PROVIDER' | 'SMS_PROVIDER'>;
+export type VerificationConfig = Pick<Config, 'NODE_ENV' | 'DEPLOY_ENV' | 'PLATFORM_WA_PROVIDER'> & OtpHealthConfig;
 
 /**
  * `config` ZORUNLUDUR (isteğe bağlı bırakılırsa unutulan bir çağrı yeri sessizce eski yalana döner): taklit
@@ -49,7 +51,7 @@ export async function loadVerificationChannels(
     .orderBy(desc(waAccounts.updatedAt));
   const acc = accounts.find((a) => a.branchId === branchId) ?? accounts[0];
   const waConnected = Boolean(acc && acc.status === 'connected' && acc.displayPhone);
-  const smsAvailable = tenant.smsFallbackEnabled && channelDelivers(config, 'sms') && (await isFlagEnabled(db, 'sms_fallback'));
+  const smsAvailable = tenant.smsFallbackEnabled && channelDelivers(config, 'sms') && (await isFlagEnabled(db, 'sms_fallback')) && !(await isOtpChannelBlocked(db, config));
   return {
     waConnected,
     waDisplayPhone: waConnected ? (acc!.displayPhone ?? null) : null,

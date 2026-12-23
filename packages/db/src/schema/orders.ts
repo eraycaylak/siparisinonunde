@@ -379,7 +379,7 @@ export const otpVerifications = pgTable(
     verifiedAt: tstz('verified_at'),
     createdAt: createdAt(),
   },
-  (t) => [index('otp_verifications_order_idx').on(t.orderId), index('otp_verifications_phone_idx').on(t.phoneE164, t.createdAt)],
+  (t) => [index('otp_verifications_order_idx').on(t.orderId), index('otp_verifications_phone_idx').on(t.phoneE164, t.createdAt), index('otp_verifications_created_idx').on(t.createdAt)],
 );
 
 /** Akış A "Menüyü aç" token'ları. */

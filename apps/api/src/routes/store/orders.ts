@@ -39,7 +39,7 @@ import type { Config } from '../../config';
 import { alert } from '../../lib/alert';
 import { AppError, conflict, notFound } from '../../lib/errors';
 import { enqueueJob } from '../../lib/jobs';
-import { RATE_LIMITS, clientIp, createRateLimiter, enforceRateLimit } from '../../lib/rate-limit';
+import { RATE_LIMITS, clientIp, createRateLimiter, enforceRateLimit, rateLimitIp } from '../../lib/rate-limit';
 import { generateNumericCode, hmacSha256Hex, safeEqual } from '../../lib/tokens';
 import { parseTrackingToken, trackingUrl } from '../../lib/tracking';
 import {
@@ -51,6 +51,7 @@ import {
 } from '../../services/orders/create-order';
 import { expectedTotalProblem, expectedTotalRequired } from '../../services/orders/expected-total';
 import { legalGateAlertMessage, legalOrderingBlocked, legalOrderingGate } from '../../services/orders/legal-gate';
+import { alertOtpHourlyCap, OTP_LOCK_KEY, otpHourlyCap } from '../../services/orders/otp-limits';
 import { fieldError, validatePayment } from '../../services/orders/payment';
 import { quoteForBranch, toQuoteResponse } from '../../services/orders/pricing-context';
 import {
@@ -208,7 +209,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     '/:slug/quote',
     { schema: { params: slugParams, body: quoteRequestSchema, response: { 200: quoteResponseSchema } } },
     async (request) => {
-      enforceRateLimit(quoteLimiter, clientIp(request));
+      enforceRateLimit(quoteLimiter, rateLimitIp(request));
       const store = await loadStoreBySlug(app.db, request.params.slug);
       if (!store) throw notFound('İşletme bulunamadı.');
       const { quote } = await quoteForBranch(app.db, { tenantId: store.tenant.id, branch: store.branch, request: request.body });
@@ -259,7 +260,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       // `sms.send` alt katmanı artık bunu reddeder, burası da kullanıcıya ucu açık söz vermeyi bırakıyor.
       const phone = normalizeTrMobile(rawPhone);
       if (!phone) throw fieldError('customerPhone', 'Telefon numarası 10 haneli olmalı (5xx xxx xx xx).');
-      enforceRateLimit(ipLimiter, clientIp(request));
+      enforceRateLimit(ipLimiter, rateLimitIp(request));
       enforceRateLimit(phoneLimiter, phone);
 
       if (tenantOrderingBlocked(tenant)) throw orderingClosed({ orderingState: 'paused' });
@@ -405,30 +406,37 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         );
       }
 
-      const [last] = await app.db
-        .select()
-        .from(otpVerifications)
-        .where(eq(otpVerifications.orderId, order.id))
-        .orderBy(desc(otpVerifications.createdAt))
-        .limit(1);
-      if (last && Date.now() - last.createdAt.getTime() < OTP_RESEND_MS) {
-        const wait = Math.ceil((OTP_RESEND_MS - (Date.now() - last.createdAt.getTime())) / 1000);
-        throw new AppError(429, 'rate_limited', `Yeni kod için ${wait} sn bekleyin.`, { retryAfterSec: wait });
-      }
-      enforceRateLimit(otpIpLimiter, clientIp(request));
-      enforceRateLimit(otpPhoneLimiter, phone);
-      enforceRateLimit(otpPhoneDayLimiter, phone);
-
       const code = generateNumericCode(6);
       const expiresAt = new Date(Date.now() + OTP_TTL_MS);
-      await app.db.transaction(async (tx) => {
-        await tx.insert(otpVerifications).values({
-          tenantId: order.tenantId,
-          orderId: order.id,
-          phoneE164: phone,
-          codeHash: hmacSha256Hex(app.config.SESSION_SECRET, `otp:${order.id}:${code}`),
-          expiresAt,
-        });
+      const capped = await app.db.transaction(async (tx) => {
+        // Sayım + ekleme tek sırada: eşzamanlı istekler sınırı birlikte aşamasın
+        await tx.execute(sql`select pg_advisory_xact_lock(${OTP_LOCK_KEY})`);
+        const [last] = await tx
+          .select()
+          .from(otpVerifications)
+          .where(eq(otpVerifications.orderId, order.id))
+          .orderBy(desc(otpVerifications.createdAt))
+          .limit(1);
+        if (last && Date.now() - last.createdAt.getTime() < OTP_RESEND_MS) {
+          const wait = Math.ceil((OTP_RESEND_MS - (Date.now() - last.createdAt.getTime())) / 1000);
+          throw new AppError(429, 'rate_limited', `Yeni kod için ${wait} sn bekleyin.`, { retryAfterSec: wait });
+        }
+        enforceRateLimit(otpIpLimiter, rateLimitIp(request));
+        enforceRateLimit(otpPhoneLimiter, phone);
+        enforceRateLimit(otpPhoneDayLimiter, phone);
+        const cap = await otpHourlyCap(tx, order.tenantId);
+        if (cap) return cap;
+
+        const [otp] = await tx
+          .insert(otpVerifications)
+          .values({
+            tenantId: order.tenantId,
+            orderId: order.id,
+            phoneE164: phone,
+            codeHash: hmacSha256Hex(app.config.SESSION_SECRET, `otp:${order.id}:${code}`),
+            expiresAt,
+          })
+          .returning({ id: otpVerifications.id });
         await enqueueJob(tx, {
           queue: 'notify',
           type: 'sms.send',
@@ -440,9 +448,16 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             body: sms01Otp({ isletme: tenant!.name, kod: code }),
             purpose: 'otp',
             countsTowardQuota: true,
+            notAfter: expiresAt.toISOString(),
+            otpId: otp!.id,
           },
         });
+        return null;
       });
+      if (capped) {
+        alertOtpHourlyCap({ log: request.log, config: app.config }, capped, order.tenantId);
+        throw new AppError(429, 'rate_limited', 'Şu an çok fazla doğrulama kodu isteniyor. Lütfen işletmeyi arayın.');
+      }
       return { ok: true as const, phoneMasked: maskPhone(phone), expiresAt: expiresAt.toISOString(), resendAfterSec: 60 };
     },
   );
@@ -452,7 +467,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     '/orders/:orderId/sms-verify',
     { schema: { params: orderIdParams, body: smsVerifyRequestSchema, response: { 200: smsVerifyResponseSchema } } },
     async (request) => {
-      enforceRateLimit(verifyIpLimiter, clientIp(request));
+      enforceRateLimit(verifyIpLimiter, rateLimitIp(request));
       const [order] = await app.db.select().from(orders).where(eq(orders.id, request.params.orderId));
       if (!order) throw notFound('Sipariş bulunamadı.');
       const url = trackingUrl(app.config.APP_BASE_URL, order.id, app.config.TRACKING_SECRET);

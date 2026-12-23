@@ -9,6 +9,7 @@ export * from './phone';
 export * from './slug';
 export * from './text';
 export * from './shared-wa';
+export * from './sms-text';
 export * from './calculator';
 export * from './messages/tr';
 export * from './contracts';

@@ -61,9 +61,18 @@ export const configSchema = z.object({
     message: 'PLATFORM_WA_WEBHOOK_TOKEN 8–200 karakter olmalı (harf, rakam, - ve _): openssl rand -hex 24',
   }),
   SMS_PROVIDER: z.enum(['mock', 'netgsm']).default('mock'),
-  NETGSM_USERCODE: optionalString,
-  NETGSM_PASSWORD: optionalString,
+  /** Netgsm portalından alınan API anahtarı (Abonelik İşlemleri > API İşlemleri; yalnız Yemek Gelsin'in alt kullanıcısı, 18 §2) */
+  NETGSM_API_KEY: optionalString,
+  /** Netgsm'de kayıtlı gönderici başlığı, birebir aynı yazımla (ör. YEMEKGELSIN) */
   NETGSM_HEADER: optionalString,
+  /**
+   * Doğrulama kodunun Netgsm kanalı: `sms` (varsayılan; normal SMS, OTP hizmeti gerekmez) | `otp` (hesapta OTP hizmeti ve
+   * paketi gerekir). Geçersiz değer açılışı düşürmez: `sms` sayılır ve uyarılır (`otpChannelInvalid`).
+   */
+  NETGSM_OTP_CHANNEL: z
+    .string()
+    .optional()
+    .transform((v): 'sms' | 'otp' => (v?.trim().toLowerCase() === 'otp' ? 'otp' : 'sms')),
   /**
    * E-posta kanalı (18 §3): `mock` hiçbir e-posta göndermez (geliştirme/test; canlıda uyarı üretir), `resend` HTTP
    * API'siyle gönderir. Kanal "sessizce yutmaz": yapılandırılmamışken çağrı `skipped` döner, `log.error` yazar ve
@@ -134,6 +143,8 @@ export type Config = Omit<z.infer<typeof configSchema>, 'ADMIN_TOTP_REQUIRED'> &
   pushEnabled: boolean;
   /** Çerezde Secure bayrağı (üretim ya da https kök adres) */
   cookieSecure: boolean;
+  /** NETGSM_OTP_CHANNEL tanınmayan bir değerdi (`sms` kullanılıyor) */
+  otpChannelInvalid: boolean;
   /** Mutlak yükleme dizini */
   uploadDirAbs: string;
 };
@@ -178,8 +189,8 @@ export function productionConfigErrors(c: ParsedConfig): string[] {
   if (!c.WA_VERIFY_TOKEN.trim() || c.WA_VERIFY_TOKEN === 'dev-verify') {
     errors.push('WA_VERIFY_TOKEN boş ya da varsayılan olamaz (openssl rand -hex 16)');
   }
-  if (c.SMS_PROVIDER === 'netgsm' && (!c.NETGSM_USERCODE || !c.NETGSM_PASSWORD || !c.NETGSM_HEADER)) {
-    errors.push('SMS_PROVIDER=netgsm için NETGSM_USERCODE, NETGSM_PASSWORD ve NETGSM_HEADER zorunlu');
+  if (c.SMS_PROVIDER === 'netgsm' && (!c.NETGSM_API_KEY || !c.NETGSM_HEADER)) {
+    errors.push('SMS_PROVIDER=netgsm için NETGSM_API_KEY ve NETGSM_HEADER zorunlu');
   }
   // E-posta: gerçek sağlayıcı seçildiyse anahtarı ve gönderici adresi olmadan açılmaz (yarım yapılandırmayla her
   // gönderim çalışma anında patlar; fail-fast burada daha ucuz)
@@ -218,7 +229,7 @@ export function productionConfigErrors(c: ParsedConfig): string[] {
  * göndermez (kurulum aşamasında bilerek seçilebilir; canlıya çıkmadan önce değiştirilmeli).
  */
 export function productionConfigWarnings(
-  c: Pick<Config, 'NODE_ENV' | 'SMS_PROVIDER' | 'WA_DEFAULT_PROVIDER' | 'PLATFORM_WA_PROVIDER' | 'EMAIL_PROVIDER'>,
+  c: Pick<Config, 'NODE_ENV' | 'SMS_PROVIDER' | 'WA_DEFAULT_PROVIDER' | 'PLATFORM_WA_PROVIDER' | 'EMAIL_PROVIDER' | 'otpChannelInvalid'>,
 ): string[] {
   if (c.NODE_ENV !== 'production') return [];
   const out: string[] = [];
@@ -226,6 +237,9 @@ export function productionConfigWarnings(
     out.push(
       "SMS_PROVIDER=mock: SMS OTP ve alarm SMS'leri gönderilmez. Müşteriye SMS yedeği TEKLİF EDİLMEZ (vitrinde \"işletmeyi arayın\" görünür) ve alarm zincirinin SMS basamağı 'sms_unavailable' notuyla atlanır",
     );
+  }
+  if (c.SMS_PROVIDER === 'netgsm' && c.otpChannelInvalid) {
+    out.push('NETGSM_OTP_CHANNEL geçersiz (sms ya da otp olmalı): doğrulama kodu normal SMS (sms) olarak gönderiliyor (18 §2)');
   }
   if (c.PLATFORM_WA_PROVIDER === 'mock') {
     out.push("PLATFORM_WA_PROVIDER=mock: ortak numara kapalı (vitrinde, QR'da ve sipariş onayında WhatsApp bağlantısı gösterilmez) ve işletme sahibine platform WhatsApp uyarıları gönderilmez");
@@ -315,6 +329,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ADMIN_TOTP_REQUIRED: c.ADMIN_TOTP_REQUIRED ?? c.NODE_ENV === 'production',
     pushEnabled: isPushConfigured(c),
     cookieSecure: c.NODE_ENV === 'production' || c.APP_BASE_URL.startsWith('https://'),
+    otpChannelInvalid: !['', 'sms', 'otp'].includes((env.NETGSM_OTP_CHANNEL ?? '').trim().toLowerCase()),
     uploadDirAbs: resolve(process.cwd(), c.UPLOAD_DIR),
   };
 }
