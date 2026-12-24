@@ -129,7 +129,7 @@ jobs:
       # pnpm sürümü package.json "packageManager" alanından okunur (10.33.0): sürüm tek yerde tanımlı kalır.
       - uses: pnpm/action-setup@v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
