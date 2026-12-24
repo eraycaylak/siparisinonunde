@@ -26,7 +26,7 @@ import {
   type SuspensionReason,
   type WaMode,
 } from '@siparis/core';
-import { auditLog, retiredWaCodes, subscriptions, tenants, type Database } from '@siparis/db';
+import { auditLog, retiredWaCodes, subscriptionRequests, subscriptions, tenants, type Database } from '@siparis/db';
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -197,6 +197,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         if (t.lifecycleStage === 'read_only' && targetStage === 'trial' && nextTrialEnd && trialDeadline(nextTrialEnd) <= now) {
           const message = 'Deneme bitişi geçmişte kalıyor; işletme ertesi sabah yeniden durur. İleri bir deneme bitişi yazın.';
           throw new AppError(400, 'trial_end_required', message, { issues: [{ path: '/trialEndsAt', message }] });
+        }
+        // Ödemesi kayıtlı işletme denemeye alınırsa abonelik "deneme"ye düşer ve ödenmiş dönem yanardı
+        if (t.lifecycleStage === 'onboarding' && targetStage === 'trial' && sub?.status === 'active' && sub.currentPeriodEnd && sub.currentPeriodEnd > now) {
+          const way = t.webLiveAt ? 'Aktif olması için son ödeme kaydını geri alıp yeniden kaydedin.' : 'Yayına çıkınca kendiliğinden aktif olur.';
+          throw conflict('paid_period', `İşletmenin ödenmiş dönemi sürüyor; denemeye alınamaz. ${way}`);
         }
         if (targetStage !== t.lifecycleStage) {
           if (!canTransitionLifecycle(t.lifecycleStage, targetStage)) {
@@ -394,7 +399,15 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             });
           }
         }
-        await syncDataDeletionDate(tx, tenantId, now);
+        const closing = targetStage === 'churned' && t.lifecycleStage !== 'churned';
+        // Kapanan işletmenin bekleyen paket talebi hükümsüzdür (kalsaydı verisinin silinmesini süresiz durdururdu)
+        if (closing) {
+          await tx
+            .update(subscriptionRequests)
+            .set({ status: 'withdrawn', resolvedAt: now, resolvedByUserId: actor.userId })
+            .where(and(eq(subscriptionRequests.tenantId, tenantId), eq(subscriptionRequests.status, 'pending')));
+        }
+        await syncDataDeletionDate(tx, tenantId, now, { closing });
       });
       await saved.catch((err: unknown) => {
         // Eşzamanlı aynı kod: benzersiz indeks (tenants_wa_code_uk / retired_wa_codes_code_uk)

@@ -368,3 +368,10 @@ export function etaRange(parts: { zoneEtaMinutes?: number | null; prepMinutes?: 
   const max = min + 10;
   return { minMinutes: min, maxMinutes: max, label: `${min}–${max} dk` };
 }
+
+/** Adres seçilmeden gösterilen aralık (03 §5.4): en yakın bölgenin alt, en uzak bölgenin üst sınırı ("45–75 dk"); bölge yoksa null. */
+export function zonesEtaText(parts: { zoneEtaMinutes: readonly number[]; prepMinutes?: number | null; busyExtraMinutes?: number | null }): string | null {
+  if (!parts.zoneEtaMinutes.length) return null;
+  const at = (zoneEtaMinutes: number) => etaRange({ ...parts, zoneEtaMinutes });
+  return `${at(Math.min(...parts.zoneEtaMinutes)).minMinutes}–${at(Math.max(...parts.zoneEtaMinutes)).maxMinutes} dk`;
+}

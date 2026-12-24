@@ -137,6 +137,11 @@ export const configSchema = z.object({
    * satırlarını denetleyin (15 §13).
    */
   TENANT_DELETION_ENABLED: bool01.default(false),
+  /**
+   * Üyeliksiz panel hesabını anonimleştiren işin sigortası (services/auth/user-retention.ts): bir turda bundan çok hesap
+   * düşerse hiçbirine dokunulmaz ve kritik uyarı gider. Yalnız uyarı incelendikten sonra geçici olarak yükseltilir (15 §13).
+   */
+  USER_ANONYMIZE_MAX_PER_RUN: z.preprocess((v) => (typeof v === 'string' && !v.trim() ? undefined : v), z.coerce.number().int().min(0).default(10)),
   /** Platform yöneticileri için TOTP zorunlu (00 §12a madde 7). Verilmezse: üretimde açık, diğer ortamlarda kapalı. */
   ADMIN_TOTP_REQUIRED: optionalBool01,
   /**

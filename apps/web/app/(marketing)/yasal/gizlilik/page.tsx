@@ -39,6 +39,7 @@ export default function PrivacyPage() {
             <ul>
               <li>Demo talebi: ad soyad, işletme adı, telefon, il/ilçe, işletme türü ve formda verdiğiniz diğer bilgiler.</li>
               <li>Hesap ve abonelik: işletme yetkilisinin adı, e-postası, telefonu, parola özeti (parolanın kendisi saklanmaz), oturum ve güvenlik kayıtları, seçtiğiniz paket ve ödeme kayıtları. Kart bilgisi almayız. İsterseniz telefon numaranızı SMS koduyla doğrularsınız.</li>
+              <li>Destek: destek adresimize yazdığınız e-postalar, adınız ve e-posta adresiniz.</li>
               <li>Site kullanımı: yalnız hizmetin çalışması için gerekli teknik kayıtlar. Reklam veya analitik çerezi kullanmıyoruz.</li>
             </ul>
           ),
@@ -53,8 +54,16 @@ export default function PrivacyPage() {
                 pazarlama yapmaz.
               </p>
               <p>
-                {WA_DEFAULT_NOTICE} Ortak numaraya yazılan mesajlar siparişi yürütmek için ilgili işletmenin panelinde görünür ve işletme adına
-                saklanır.
+                {WA_DEFAULT_NOTICE} Ortak numaraya yazılan mesajlar, hangi işletmeye yazıldığı belli olduğunda o işletmenin panelinde görünür ve
+                işletme adına saklanır.
+              </p>
+              <p>
+                Hiçbir işletmeye bağlanamayan mesajlar ve mesajı doğru işletmeye ileten yönlendirme kaydı bakımından veri sorumlusu{' '}
+                {SITE_NAME}’dir. Neyin, ne kadar tutulduğu{' '}
+                <Link href="/yasal/kvkk-aydinlatma" className="font-semibold underline underline-offset-4">
+                  KVKK aydınlatma metninde
+                </Link>{' '}
+                yazılıdır.
               </p>
               <p>
                 İşletmenin telefonundaki kendi WhatsApp hesabı bunun dışındadır: o yazışmalar işletme ile Meta arasındadır; {SITE_NAME} bu
@@ -78,8 +87,12 @@ export default function PrivacyPage() {
                 üzerinden iletilir. Bu e-postalarda işletmenin müşterilerine ait veri bulunmaz; reklam ve izleme amacıyla kullanılmaz.
               </p>
               <p>
-                Yurt dışına aktarım, 6698 sayılı KVKK’nın 9. maddesi uyarınca Kişisel Verileri Koruma Kurulu’nun ilan ettiği standart sözleşmeye
-                dayanır; Kurum’a bildirimi {SITE_NAME} imzadan itibaren 5 iş günü içinde yapar. Standart sözleşmenin imzası ve bildirim
+                Destek adresimize yazdığınız e-postalar Cloudflare üzerinden gelir, Google LLC (Gmail, yurt dışı) hizmetinde alınır ve
+                yanıtlanır. Gmail’e aktarımın KVKK m.9 kapsamındaki dayanağı henüz tamamlanmadı.
+              </p>
+              <p>
+                Diğer yurt dışı aktarımlar, 6698 sayılı KVKK’nın 9. maddesi uyarınca Kişisel Verileri Koruma Kurulu’nun ilan ettiği standart
+                sözleşmeye dayanır; Kurum’a bildirimi {SITE_NAME} imzadan itibaren 5 iş günü içinde yapar. Standart sözleşmenin imzası ve bildirim
                 hazırlanıyor, henüz tamamlanmadı; tamamlandığında tarihleri{' '}
                 <Link href="/yasal/alt-isleyenler" className="font-semibold underline underline-offset-4">
                   alt işleyen listesinde
@@ -108,7 +121,8 @@ export default function PrivacyPage() {
           body: (
             <p>
               Veriler işleme amacının gerektirdiği süre kadar saklanır ve süre dolduğunda otomatik olarak silinir ya da anonimleştirilir. Örneğin
-              demo talepleri 12 ay hareketsizlikten, uygulama kayıtları 30 gün sonra silinir. Hizmetten ayrılan işletmenin verileri, en az 30 gün önce haber verilerek kullanım koşullarındaki sürelerin sonunda silinir; sözleşme ve ödeme kayıtları yasal saklama süresi boyunca kalır.
+              demo talepleri 12 ay hareketsizlikten, uygulama kayıtları 30 gün sonra silinir. Destek e-postaları son
+              yazışmadan itibaren en çok 2 yıl saklanır; sözleşme ve ödemeyle ilgili olanlar yasal saklama süresi boyunca kalır. Hizmetten ayrılan işletmenin verileri, en az 30 gün önce haber verilerek kullanım koşullarındaki sürelerin sonunda silinir; sözleşme ve ödeme kayıtları yasal saklama süresi boyunca kalır.
             </p>
           ),
         },

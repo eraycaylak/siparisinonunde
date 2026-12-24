@@ -239,3 +239,186 @@ describe('canlı açık/kapalı durumu', () => {
     screen.unmount();
   });
 });
+
+describe('hata yazıları sorun giderilince kalkar', () => {
+  const disabled = () => (button('Siparişi onayla') as HTMLButtonElement).disabled;
+  const submit = async () => {
+    await act(async () => button('Siparişi onayla')!.click());
+    await settle(30);
+  };
+
+  it('düzeltilen alanın uyarısı gider, diğerleri kalır; alan yeniden boşalınca gönderime kadar uyarı çıkmaz', async () => {
+    await open();
+    await submit();
+    for (const t of ['Mahallenizi seçin.', 'Sokak, bina no ve daire bilgisini yazın.', 'Adınızı yazın.', 'Ödeme yöntemini seçin.']) expect(text()).toContain(t);
+    act(() => type('customerName', 'A'));
+    expect(text()).toContain('Adınızı yazın.');
+    act(() => type('customerName', 'Ayşe'));
+    expect(text()).not.toContain('Adınızı yazın.');
+    expect(text()).toContain('Mahallenizi seçin.');
+    act(() => type('customerName', ''));
+    expect(text()).not.toContain('Adınızı yazın.');
+    fill();
+    await settle(480);
+    for (const t of ['Sokak, bina no ve daire bilgisini yazın.', 'Ödeme yöntemini seçin.', 'Ön bilgilendirmeyi onaylayın.', 'Telefon numarası 10 haneli']) expect(text()).not.toContain(t);
+    expect(text().match(/Mahallenizi seçin/g)).toHaveLength(1); // yalnız seçim kutusunun boş seçeneği
+    expect(sent).toHaveLength(0);
+    screen.unmount();
+  });
+
+  it('sunucunun alan hatası başka alan değişince kalır, o alan değişince genel uyarıyla birlikte gider', async () => {
+    await open();
+    fill();
+    await settle(480);
+    order = async () => res(400, { error: { code: 'validation_error', message: 'Telefonu kontrol edin.', details: { issues: [{ path: ['customerPhone'], message: 'Numara geçersiz.' }] } } });
+    await submit();
+    expect(text()).toContain('Numara geçersiz.');
+    act(() => type('customerName', 'Ayşe Yılmaz'));
+    expect(text()).toContain('Numara geçersiz.');
+    act(() => type('customerPhone', '0532 111 22 34'));
+    expect(text()).not.toContain('Numara geçersiz.');
+    expect(text()).not.toContain('Telefonu kontrol edin.');
+    screen.unmount();
+  });
+
+  it('dükkan yeniden açılınca "sipariş almıyor" hatası kalkar', async () => {
+    vi.useFakeTimers();
+    screen = renderForAudit(<CheckoutPage slug={SLUG} store={makeStore()} />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(500)));
+    fill();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(500)));
+    live = makeStore({ orderingState: 'paused' });
+    order = async () => res(409, { error: { code: 'ordering_closed', message: 'x' } });
+    await act(async () => button('Siparişi onayla')!.click());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+    expect(text()).toContain('İşletme şu an sipariş almıyor.');
+    live = makeStore();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(20_500)));
+    expect(disabled()).toBe(false);
+    expect(text()).not.toContain('İşletme şu an sipariş almıyor.');
+    screen.unmount();
+  });
+
+  it('yoklama kapanışı hiç görmediyse de hata sonraki taze yanıtta kalkar', async () => {
+    vi.useFakeTimers();
+    screen = renderForAudit(<CheckoutPage slug={SLUG} store={makeStore()} />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(500)));
+    fill();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(500)));
+    order = async () => res(409, { error: { code: 'ordering_closed', message: 'x' } });
+    await act(async () => button('Siparişi onayla')!.click());
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
+    // Vitrin yanıtı 15 sn önbellekten gelebilir: "açık" yazması henüz kanıt değildir
+    expect(text()).toContain('İşletme şu an sipariş almıyor.');
+    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+    expect(text()).not.toContain('İşletme şu an sipariş almıyor.');
+    screen.unmount();
+  });
+
+  it('sepet sorunu kendiliğinden çözülürse "uyarıya bakın" yazısı da kalkar', async () => {
+    await open();
+    fill();
+    await settle(480);
+    const gone = [{ code: 'item_unavailable', message: 'Pide şu an satışta değil.', productId: P }];
+    problems = () => gone;
+    order = async () => res(422, { error: { code: 'cart_invalid', message: 'x', details: { problems: gone } } });
+    await submit();
+    await settle(480);
+    expect(text()).toContain('Özet bölümündeki uyarıya bakın');
+    problems = () => [];
+    act(() => type('neighborhood', ''));
+    act(() => type('neighborhood', 'Çarşı'));
+    await settle(480);
+    expect(text()).not.toContain('Özet bölümündeki uyarıya bakın');
+    // Aynı sepet, ürün geri geldi: taze tutar sorunsuzsa yazı kalmaz
+    order = async () => res(422, { error: { code: 'cart_invalid', message: 'x', details: { problems: gone } } });
+    await submit();
+    await settle(480);
+    expect(text()).not.toContain('Özet bölümündeki uyarıya bakın');
+    expect(disabled()).toBe(false);
+    screen.unmount();
+  });
+
+  it('değişen tutar uyarısı yeni tutar gelince durur, müşteri teslim türünü değiştirince kalkar', async () => {
+    await open();
+    fill();
+    await settle(480);
+    order = async () => res(409, { error: { code: 'cart_changed', message: 'x', details: { totalKurus: 23000 } } });
+    await submit();
+    await settle(480);
+    expect(disabled()).toBe(false);
+    expect(text()).toContain('yeni tutar: 230,00');
+    act(() => screen.container.querySelector<HTMLInputElement>('input[value="pickup"]')!.click());
+    await settle(480);
+    expect(text()).not.toContain('yeni tutar');
+    screen.unmount();
+  });
+
+  it('nakit tutarına yazılan telefon numarası gönderilmez, alan hatası olur', async () => {
+    await open();
+    fill();
+    await settle(480);
+    act(() => screen.container.querySelector<HTMLInputElement>('[data-field="changeForKurus"] input[value="other"]')!.click());
+    const amount = screen.container.querySelector<HTMLInputElement>('[data-field="changeForKurus"] input[inputmode="decimal"]')!;
+    const write = (v: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(amount, v);
+        amount.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    write('05321112233');
+    await submit();
+    expect(sent).toHaveLength(0);
+    expect(text()).toContain('Tutar çok yüksek.');
+    write('500');
+    expect(text()).not.toContain('Tutar çok yüksek.');
+    await submit();
+    expect(sent[0]).toMatchObject({ changeForKurus: 50000 });
+    screen.unmount();
+  });
+});
+
+describe('"Bu cihazı unut" (ödeme sayfası)', () => {
+  const remembered = { customer: null, lastOrder: null, linkStatus: 'none', lastOrderSource: null, prefill: { source: 'device', name: 'Ayşe Yılmaz', phone: '+905321112233', phoneMasked: '0*** *** 22 33', phoneKnown: true, address: { neighborhood: 'Çarşı', addressLine: 'Lise Cad. 5 D:3', directions: null } } };
+  const deletes = () => vi.mocked(fetch).mock.calls.filter(([, i]) => i?.method === 'DELETE').length;
+
+  it('sipariş teslim edilmeden de görünür; basınca dolu gelen alanlar boşalır, sepet ve seçimler durur', async () => {
+    session = remembered;
+    await open();
+    expect(field('customerName').value).toBe('Ayşe Yılmaz');
+    act(() => {
+      type('addressLine', 'Yeni Sok. 1');
+      field('paymentMethod').click();
+    });
+    await act(async () => button('Bu cihazı unut')!.click());
+    await settle(30);
+    expect(deletes()).toBe(1);
+    expect([field('customerName').value, field('customerPhone').value, field('neighborhood').value]).toEqual(['', '', '']);
+    expect(field('addressLine').value).toBe('Yeni Sok. 1'); // müşterinin kendi yazdığı durur
+    expect(field('paymentMethod').checked).toBe(true);
+    expect(button('Bu cihazı unut')).toBeUndefined();
+    screen.unmount();
+  });
+
+  it('silinemezse alanlar ve düğme durur, silinmiş gibi gösterilmez', async () => {
+    session = remembered;
+    await open();
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (u, i) => (i?.method === 'DELETE' ? res(500, { error: { code: 'internal_error', message: 'x' } }) : real(u, i)));
+    await act(async () => button('Bu cihazı unut')!.click());
+    await settle(30);
+    expect(field('customerName').value).toBe('Ayşe Yılmaz');
+    expect(button('Bu cihazı unut')).toBeTruthy();
+    screen.unmount();
+  });
+
+  it('kayıtlı bilgi yokken ve WhatsApp bağlantısında görünmez', async () => {
+    await open();
+    expect(button('Bu cihazı unut')).toBeUndefined();
+    screen.unmount();
+    session = { ...remembered, customer: { name: 'Ayşe', phoneMasked: '0*** *** 22 33' }, linkStatus: 'active', prefill: { ...remembered.prefill, source: 'link', phone: null } };
+    await open();
+    expect(button('Ben değilim')).toBeTruthy();
+    expect(button('Bu cihazı unut')).toBeUndefined();
+    screen.unmount();
+  });
+});

@@ -14,7 +14,7 @@ import { afterPasswordChange } from '../auth/account-tokens';
 import { COURIER_LINK_TTL_MS } from '../auth/sessions';
 import { isoOrNull, validationError } from '../settings/common';
 import { assertPlanAllows } from '../settings/plan-limits';
-import { invitePending, inviteVoided, notPendingInvite, visibleIdentity, voidPendingInvites } from './invitations';
+import { invitePending, inviteVoided, linkOnlyMember, notPendingInvite, visibleIdentity, voidPendingInvites } from './invitations';
 
 type UserRow = typeof users.$inferSelect;
 type MembershipRow = typeof memberships.$inferSelect;
@@ -25,13 +25,16 @@ export interface StaffActor {
   role: TenantRole;
 }
 
-/** Hesabı başka bir işletmede de kullanılanlar. Yanıtlanmamış davet sayılmaz: davet eden, hesabı kilitleyemesin. */
-async function sharedAccountIds(db: Database, tenantId: string, userIds: string[]): Promise<Set<string>> {
+/**
+ * Hesabı başka bir işletmede de kullanılanlar. Yanıtlanmamış ya da yalnız kurye bağlantısıyla kabul edilmiş davet sayılmaz
+ * (bağlantıyı davet eden de açabilir): davet eden, hesabı kilitleyemesin. `any`: bağlantıyla kabul edilen üyelikler de sayılır.
+ */
+async function sharedAccountIds(db: Database, tenantId: string, userIds: string[], any = false): Promise<Set<string>> {
   if (!userIds.length) return new Set();
   const rows = await db
     .select({ userId: memberships.userId })
     .from(memberships)
-    .where(and(inArray(memberships.userId, userIds), ne(memberships.tenantId, tenantId), notPendingInvite));
+    .where(and(inArray(memberships.userId, userIds), ne(memberships.tenantId, tenantId), notPendingInvite, any ? undefined : isNull(memberships.inviteName)));
   const out = new Set(rows.map((r) => r.userId));
   const admins = await db.select({ id: users.id }).from(users).where(and(inArray(users.id, userIds), eq(users.isPlatformAdmin, true)));
   for (const a of admins) out.add(a.id);
@@ -46,10 +49,10 @@ function toStaffDto(m: MembershipRow, u: UserRow, actorUserId: string, shared: b
     role: m.role,
     branchId: m.branchId ?? null,
     disabled: !pending && (m.disabledAt != null || u.disabledAt != null),
-    lastLoginAt: m.inviteName == null ? isoOrNull(u.lastLoginAt) : null,
+    lastLoginAt: isoOrNull(m.inviteName == null ? u.lastLoginAt : m.linkLoginAt),
     createdAt: m.createdAt.toISOString(),
     isSelf: u.id === actorUserId,
-    sharedAccount: shared,
+    sharedAccount: shared || linkOnlyMember(m),
     invitePending: pending,
     inviteVoided: inviteVoided(m),
   };
@@ -100,7 +103,10 @@ async function dropTenantSessions(db: Database, tenantId: string, userId: string
   await db.delete(sessions).where(and(eq(sessions.userId, userId), eq(sessions.tenantId, tenantId)));
 }
 
-/** Kişi daha önce bu işletmenin personeli olarak kaldırıldı mı (kabul edilmemiş davetin geri çekilmesi sayılmaz). */
+/**
+ * Kişi daha önce bu işletmenin personeli olarak kaldırıldı mı. Kabul edilmemiş davetin geri çekilmesi ve yalnız kurye
+ * bağlantısıyla kabul edilmiş üyelik sayılmaz: kişi o işletmeye kaydını hiç göstermemiştir.
+ */
 async function formerMember(db: Database, tenantId: string, userId: string): Promise<boolean> {
   const [r] = await db
     .select({ id: auditLog.id })
@@ -111,10 +117,16 @@ async function formerMember(db: Database, tenantId: string, userId: string): Pro
         eq(auditLog.action, 'staff.remove'),
         eq(auditLog.entityId, userId),
         sql`coalesce(${auditLog.data}->>'invitePending', 'false') <> 'true'`,
+        sql`coalesce(${auditLog.data}->>'linkOnly', 'false') <> 'true'`,
       ),
     )
     .limit(1);
   return Boolean(r);
+}
+
+/** Parolayı kişi değil işletmesi yazıyor: o parolayla başka işletmenin daveti kabul edilemez (00 §4). */
+async function passwordByOther(tenantId: string, password: string) {
+  return { passwordHash: await hashPassword(password), passwordSetByOtherAt: new Date(), passwordSetByTenantId: tenantId };
 }
 
 export interface CreateStaffResult {
@@ -157,19 +169,29 @@ export async function createStaff(tx: Database, actor: StaffActor, body: StaffCr
           : m.disabledAt ? 'Bu kişi zaten personel listesinde (devre dışı). Listeden yeniden etkinleştirin.' : 'Bu kişi zaten personel listesinde.',
       );
     }
+    // Bu arada anonimleşen hesaba (services/auth/user-retention.ts) üyelik açılmaz; satır kilidi iki işi sıraya koyar
+    const [alive] = await tx.update(users).set({ memberlessSince: null }).where(and(eq(users.id, user.id), isNull(users.disabledAt))).returning();
+    if (!alive) throw conflict('user_disabled', 'Bu hesap kapatılmış; eklenemez.');
+    user = alive;
   } else {
     if (body.role !== 'courier' && !body.password) throw validationError('Parola en az 8 karakter olmalı.', 'password');
     const [created] = await tx
       .insert(users)
-      .values({ email, phone, name: body.name, passwordHash: body.password ? await hashPassword(body.password) : null })
+      .values({ email, phone, name: body.name, emailSetByTenantId: email ? actor.tenantId : null, ...(body.password ? await passwordByOther(actor.tenantId, body.password) : { passwordHash: null }) })
       .returning();
     user = created!;
   }
   await assertPlanAllows(tx, actor.tenantId, body.role === 'courier' ? 'courier' : 'user');
   // Var olan hesap ancak kişinin kendi onayıyla personel olur (services/staff/invitations.ts). Tek istisna: başka hiçbir
-  // işletmede üyeliği olmayan ve daha önce bu işletmede çalışmış kişi yeniden eklenirken onay beklenmez.
+  // işletmede üyeliği olmayan ve daha önce bu işletmede çalışmış kişi yeniden eklenirken onay beklenmez. Parolasını başka bir
+  // işletme belirlediyse ya da e-postasını o yazdıysa (parola bağlantısı onun kutusuna gidebilir) yine beklenir: eski iş yeri
+  // bu işletmenin paneline girerdi.
+  const foreignPassword =
+    (user.passwordSetByOtherAt != null && user.passwordSetByTenantId != null && user.passwordSetByTenantId !== actor.tenantId) ||
+    (user.emailSetByTenantId != null && user.emailSetByTenantId !== actor.tenantId);
   const invite =
-    existingUser && ((await sharedAccountIds(tx, actor.tenantId, [user.id])).has(user.id) || !(await formerMember(tx, actor.tenantId, user.id)));
+    existingUser &&
+    (foreignPassword || (await sharedAccountIds(tx, actor.tenantId, [user.id], true)).has(user.id) || !(await formerMember(tx, actor.tenantId, user.id)));
   const now = new Date();
   const [m] = await tx
     .insert(memberships)
@@ -198,6 +220,13 @@ export async function patchStaff(tx: Database, actor: StaffActor, userId: string
 
   if (body.role !== undefined && body.role !== m.role) {
     if (isSelf) throw conflict('self_change', 'Kendi rolünüzü değiştiremezsiniz.');
+    // Bağlantıyı işletme de açabilir: kişi onaylamadan personel sayılırsa asıl işletmesinin giriş bağlantıları kapanırdı
+    if (linkOnlyMember(m) && body.role !== 'courier') {
+      throw conflict(
+        'link_only_member',
+        'Bu kişi daveti kurye giriş bağlantısıyla kabul etti; kurye olarak kalır. Başka görev için listeden çıkarıp yeni görevle yeniden davet edin; kişi kendi hesabından kabul eder.',
+      );
+    }
     if (body.role === 'owner' && actor.role !== 'owner') throw forbidden('Sahip rolünü yalnız işletme sahibi verebilir.');
     if (m.role === 'owner' && (await activeOwnerCount(tx, actor.tenantId, userId)) === 0) {
       throw conflict('last_owner', 'İşletmenin en az bir sahibi olmalı.');
@@ -233,13 +262,19 @@ export async function patchStaff(tx: Database, actor: StaffActor, userId: string
     if (shared && !isSelf) {
       throw conflict('shared_account', 'Bu kişi başka işletmelerde de kayıtlı; adını ve parolasını yalnız kendisi değiştirebilir.');
     }
+    const linkOnly = linkOnlyMember(m);
+    if (linkOnly && !isSelf && body.password !== undefined) {
+      throw conflict('shared_account', 'Bu hesabı siz açmadınız; parolasını yalnız kendisi belirleyebilir. Kuryeye giriş bağlantısı gönderin.');
+    }
     if (body.name !== undefined && body.name !== visibleIdentity(m, u).name) {
-      uPatch.name = body.name;
-      if (m.inviteName != null) mPatch.inviteName = body.name;
+      // Hesabı bu işletme açmadıysa yalnız kendi gördüğü ad değişir
+      if (!linkOnly || isSelf) uPatch.name = body.name;
+      if (linkOnly) mPatch.inviteName = body.name;
       changes.push('name');
     }
     if (body.password !== undefined) {
-      uPatch.passwordHash = await hashPassword(body.password);
+      // Kendi oturumundan değiştirmek işareti SİLMEZ: o oturumu ilk parolayı veren de açabilir (kanıt yalnız e-posta bağlantısı)
+      Object.assign(uPatch, isSelf ? { passwordHash: await hashPassword(body.password) } : await passwordByOther(actor.tenantId, body.password));
       changes.push('password');
     }
   }
@@ -270,7 +305,7 @@ export async function patchStaff(tx: Database, actor: StaffActor, userId: string
   return { staff: toStaffDto(m2, u2, actor.userId, shared), changes };
 }
 
-export async function removeStaff(tx: Database, actor: StaffActor, userId: string): Promise<{ role: TenantRole; name: string; invitePending: boolean }> {
+export async function removeStaff(tx: Database, actor: StaffActor, userId: string): Promise<{ role: TenantRole; name: string; invitePending: boolean; linkOnly: boolean }> {
   const { m, u } = await loadMember(tx, actor.tenantId, userId);
   if (userId === actor.userId) throw conflict('self_change', 'Kendinizi personel listesinden çıkaramazsınız.');
   if (m.role === 'owner') {
@@ -280,7 +315,7 @@ export async function removeStaff(tx: Database, actor: StaffActor, userId: strin
   await tx.delete(memberships).where(eq(memberships.id, m.id));
   await dropTenantSessions(tx, actor.tenantId, userId);
   await tx.delete(courierLoginLinks).where(and(eq(courierLoginLinks.tenantId, actor.tenantId), eq(courierLoginLinks.userId, userId)));
-  return { role: m.role, name: visibleIdentity(m, u).name, invitePending: invitePending(m) };
+  return { role: m.role, name: visibleIdentity(m, u).name, invitePending: invitePending(m), linkOnly: linkOnlyMember(m) };
 }
 
 // ---------------------------------------------------------------------------
@@ -293,20 +328,19 @@ async function assertCourier(db: Database, tenantId: string, userId: string): Pr
 }
 
 /**
- * Magic link (parolasız kurye oturumu) verilebilir mi: platform yöneticisine hiçbir koşulda verilmez; parolası olan
- * hesaba yalnız her yerde kurye ise verilir. Böylece bir işletme, başka yerde sahip/personel olan birinin (parolalı)
- * hesabına parola ve TOTP olmadan oturum açamaz. Parolasız hesabın bağlantıdan başka giriş yolu yoktur; oturum
- * zaten bağlantının işletmesine ve kurye rolüne bağlıdır (switch-tenant kapalı). Üretimde ve kullanımda (exchange)
- * ayrı ayrı kontrol edilir.
+ * Magic link (parolasız kurye oturumu) verilebilir mi: platform yöneticisine hiçbir koşulda verilmez; ötekilere yalnız her
+ * yerde kurye ise verilir. Böylece bir işletme, başka yerde sahip/personel olan birinin hesabına (parolasını henüz
+ * belirlememiş yeni işletme sahibi dahil) parola ve TOTP olmadan oturum açamaz. Üretimde ve kullanımda (exchange) ayrı ayrı
+ * kontrol edilir. Kişinin kendisinin onaylamadığı üyelik (bekleyen ya da yalnız bağlantıyla kabul edilmiş) engel sayılmaz:
+ * davet eden, asıl işletmenin bağlantılarını kapatamasın.
  */
 export async function courierLinkAllowed(db: Database, userId: string): Promise<boolean> {
-  const [u] = await db.select({ isPlatformAdmin: users.isPlatformAdmin, passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId));
+  const [u] = await db.select({ isPlatformAdmin: users.isPlatformAdmin }).from(users).where(eq(users.id, userId));
   if (!u || u.isPlatformAdmin) return false;
-  if (!u.passwordHash) return true;
   const [other] = await db
     .select({ id: memberships.id })
     .from(memberships)
-    .where(and(eq(memberships.userId, userId), ne(memberships.role, 'courier'), notPendingInvite))
+    .where(and(eq(memberships.userId, userId), ne(memberships.role, 'courier'), notPendingInvite, isNull(memberships.inviteName)))
     .limit(1);
   return !other;
 }
@@ -321,11 +355,13 @@ export async function createCourierLoginLink(
   const { m, u } = await assertCourier(tx, actor.tenantId, userId);
   const pending = invitePending(m);
   if (inviteVoided(m)) throw conflict('invite_voided', 'Bu davet geçersiz oldu. Kuryeyi "Kurye ekle" ile yeniden davet edin.');
-  if (pending && u.passwordHash) {
+  const allowed = await courierLinkAllowed(tx, userId);
+  // Bekleyen davette sebep söylenmez: kişinin başka bir işletmesi olduğu davet edene sızmasın
+  if (pending && (u.passwordHash || !allowed)) {
     throw conflict('invite_pending', 'Kurye daveti henüz kabul etmedi. Kendi e-posta/telefon ve parolasıyla giriş yapıp daveti kabul etmeli.');
   }
   if ((m.disabledAt && !pending) || u.disabledAt) throw new AppError(409, 'courier_disabled', 'Kurye devre dışı; önce etkinleştirin.');
-  if (!(await courierLinkAllowed(tx, userId))) {
+  if (!allowed) {
     throw conflict(
       'courier_link_not_allowed',
       'Bu kişinin başka bir işletmede personel hesabı var; giriş bağlantısı gönderilemez. Kendi e-posta/telefon ve parolasıyla giriş yapmalı.',
@@ -385,7 +421,7 @@ export async function listCouriers(db: Database, tenantId: string, now = new Dat
     disabled: !invitePending(m) && (m.disabledAt != null || u.disabledAt != null),
     invitePending: invitePending(m),
     inviteVoided: inviteVoided(m),
-    lastLoginAt: m.inviteName == null ? isoOrNull(u.lastLoginAt) : null,
+    lastLoginAt: isoOrNull(m.inviteName == null ? u.lastLoginAt : m.linkLoginAt),
     activeSession: liveSet.has(u.id),
     deliveredToday: deliveredMap.get(u.id) ?? 0,
     activeOrders: active

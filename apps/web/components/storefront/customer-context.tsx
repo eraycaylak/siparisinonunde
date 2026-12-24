@@ -43,6 +43,21 @@ export function CustomerGreeting({ session, onForget, forgetting }: { session: S
   );
 }
 
+/**
+ * "Bu cihazda hatırla" kaydı (03 §4.4): bilgiler bu cihazda durduğu sürece silme yolu görünür; sipariş teslim edilmemiş,
+ * reddedilmiş ya da iptal edilmiş olsa da. Yalnız cihazdaki kaydı siler, verilmiş siparişe ve takibine dokunmaz.
+ */
+export function DeviceMemoryNotice({ onForget, forgetting }: { onForget: () => void; forgetting: boolean }) {
+  return (
+    <p className="flex flex-wrap items-center justify-between gap-x-3 rounded-lg border border-border bg-surface px-3 text-sm text-fg-muted">
+      <span className="py-1">Bilgileriniz bu cihazda kayıtlı.</span>
+      <button type="button" onClick={onForget} disabled={forgetting} className="min-h-hit-sf font-semibold text-fg underline underline-offset-4 disabled:opacity-60">
+        Bu cihazı unut
+      </button>
+    </p>
+  );
+}
+
 export interface LastOrderCardProps {
   lastOrder: NonNullable<StoreSessionView['lastOrder']>;
   source: StoreSessionView['lastOrderSource'];

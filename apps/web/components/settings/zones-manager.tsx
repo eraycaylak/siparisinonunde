@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { Check, MapPin, MapPinned, Pencil, Plus, Search, Trash2, Undo2 } from 'lucide-react';
 import { DELIVERY_ZONE_KIND_LABELS, formatTL, parseTRY, type DeliveryZoneKind } from '@siparis/core';
 import type { ZoneCreate, ZoneDto } from '@siparis/core/settings/contracts';
+import { etaRange } from '@siparis/core/pricing';
 import { ZONE_RADIUS_LIMITS, polygonFromPoints, validatePolygon } from '@siparis/core/settings/validation';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,6 +19,7 @@ import { RadioGroup } from '@/components/ui/radio-group';
 import { Sheet } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { apiFetch, errorMessage } from '@/lib/api';
+import { useFieldErrors } from '@/lib/use-field-errors';
 import { SETTINGS_KEYS, useBranchId, useBranchSettings, useZones } from './api';
 import { ZoneMap } from './map/zone-map';
 import { Section, SettingsError, SettingsLoading, issuesOf } from './settings-shell';
@@ -119,7 +121,7 @@ export function ZonesManager() {
                   </span>
                   <span className="truncate text-sm text-fg-muted">{summary(z)}</span>
                   <span className="text-sm text-fg">
-                    Ücret {z.feeKurus ? formatTL(z.feeKurus) : 'ücretsiz'} · En az {formatTL(z.minOrderKurus)} · {z.etaMinutes} dk
+                    Ücret {z.feeKurus ? formatTL(z.feeKurus) : 'ücretsiz'} · En az {formatTL(z.minOrderKurus)} · yol {z.etaMinutes} dk
                   </span>
                 </div>
                 <Button variant="secondary" onClick={() => setDraft(fromZone(z))}>
@@ -152,6 +154,7 @@ export function ZonesManager() {
             draft={draft}
             setDraft={(fn) => setDraft((d) => (d ? fn(d) : d))}
             center={center}
+            prepMinutes={branch.data.defaultPrepMinutes}
             otherZones={items.filter((z) => z.id !== draft.id)}
             onClose={() => setDraft(null)}
           />
@@ -166,6 +169,7 @@ function ZoneEditor({
   draft,
   setDraft,
   center,
+  prepMinutes,
   otherZones,
   onClose,
 }: {
@@ -173,13 +177,23 @@ function ZoneEditor({
   draft: Draft;
   setDraft: (fn: (d: Draft) => Draft) => void;
   center: { lat: number; lng: number } | null;
+  /** Şubenin hazırlık süresi: müşteriye yol süresiyle toplanıp gösterilir. */
+  prepMinutes: number;
   otherZones: ZoneDto[];
   onClose: () => void;
 }) {
   const qc = useQueryClient();
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useFieldErrors({
+    name: draft.name,
+    neighborhoods: JSON.stringify([draft.kind, draft.neighborhoods]),
+    polygon: JSON.stringify([draft.kind, draft.points, draft.closed]),
+    radiusM: JSON.stringify([draft.kind, draft.radiusKm]),
+    feeKurus: draft.fee,
+    minOrderKurus: draft.min,
+    etaMinutes: draft.eta,
+  });
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
 
   const radiusM = Math.round(Number(draft.radiusKm.replace(',', '.')) * 1000);
@@ -353,7 +367,13 @@ function ZoneEditor({
         <Field label="En az sepet (TL)" error={errors.minOrderKurus}>
           <Input value={draft.min} onChange={(e) => set('min', e.target.value.replace(/[^\d,.]/g, ''))} inputMode="decimal" />
         </Field>
-        <Field label="Tahmini süre (dk)" error={errors.etaMinutes}>
+        <Field
+          label="Tahmini süre (dk)"
+          error={errors.etaMinutes}
+          hint={`Yalnız yol süresi. Şubenizin hazırlık süresi (${prepMinutes} dk) buna eklenir${
+            draft.eta ? `; müşteri ${etaRange({ zoneEtaMinutes: Number(draft.eta), prepMinutes }).label} görür` : ''
+          }.`}
+        >
           <Input value={draft.eta} onChange={(e) => set('eta', e.target.value.replace(/\D/g, ''))} inputMode="numeric" maxLength={3} />
         </Field>
       </div>
@@ -404,7 +424,7 @@ function ZoneCheck() {
       const m = res.match;
       setResult(
         m
-          ? `Evet · ${m.zoneName} bölgesi · ${m.feeKurus ? formatTL(m.feeKurus) : 'ücretsiz teslimat'} · en az ${formatTL(m.minOrderKurus)} · ${m.etaMinutes} dk`
+          ? `Evet · ${m.zoneName} bölgesi · ${m.feeKurus ? formatTL(m.feeKurus) : 'ücretsiz teslimat'} · en az ${formatTL(m.minOrderKurus)} · yol ${m.etaMinutes} dk`
           : 'Hayır · bu mahalle hiçbir bölgede yok. Müşteriye gel-al önerilir.',
       );
     } catch (err) {

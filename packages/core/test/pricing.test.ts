@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { etaRange, quoteCart, type PricingProduct } from '../src/pricing';
+import { deliveryEtaText, type LegalStore } from '../src/legal/store-legal';
+import { etaRange, quoteCart, zonesEtaText, type PricingProduct } from '../src/pricing';
 
 const porsiyon = {
   id: 'g-porsiyon',
@@ -177,5 +178,13 @@ describe('quoteCart', () => {
   it('ETA aralığı', () => {
     expect(etaRange({ zoneEtaMinutes: 25, prepMinutes: 20 }).label).toBe('45–55 dk');
     expect(etaRange({ zoneEtaMinutes: 10, prepMinutes: 12, busyExtraMinutes: 15 })).toMatchObject({ minMinutes: 35, maxMinutes: 45 });
+  });
+
+  it('bütün bölgelerin aralığı vitrin metniyle aynıdır (mesaj ve vitrin ayrı düşmesin)', () => {
+    for (const [etas, prepMinutes, busyExtraMinutes] of [[[25, 45], 20, 0], [[45, 25, 30], 20, 15], [[12], 13, 0], [[], 20, 0]] as const) {
+      const store = { branch: { acceptsDelivery: true, prepMinutes, busyExtraMinutes }, zones: etas.map((etaMinutes) => ({ etaMinutes })) } as unknown as LegalStore;
+      expect(zonesEtaText({ zoneEtaMinutes: etas, prepMinutes, busyExtraMinutes })).toBe(deliveryEtaText(store));
+    }
+    expect(zonesEtaText({ zoneEtaMinutes: [25, 45], prepMinutes: 20 })).toBe('45–75 dk');
   });
 });

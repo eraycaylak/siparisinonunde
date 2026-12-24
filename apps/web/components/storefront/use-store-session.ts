@@ -15,6 +15,9 @@ export type StoreSessionState =
   | { status: 'ready'; data: StoreSessionView }
   | { status: 'error'; data: null };
 
+/** "Bu cihazı unut" sonrası: yalnız cihazdaki kayıt silinir, sipariş kaydı işletmede kalır. */
+export const FORGOTTEN_TEXT = 'Bilgileriniz bu cihazdan silindi.';
+
 const EMPTY_SESSION: StoreSessionView = { customer: null, lastOrder: null, linkStatus: 'none', lastOrderSource: null };
 
 export function useStoreSession(slug: string) {

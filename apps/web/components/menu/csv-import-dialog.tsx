@@ -13,6 +13,7 @@ import { TBody, TD, TH, THead, TR, Table } from '@/components/ui/table';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatMoney } from '@/lib/format';
+import { CSV_ENCODING_ERROR, CSV_ENCODING_WARNING, decodeCsv } from './csv-encoding';
 import { DRAFT_APPROVAL_LABEL, canPublishDraft, publishFailureKind, publishableCount } from './csv-import-model';
 import { EXPORT_CSV_URL, menuApi, useInvalidateMenu } from './menu-api';
 
@@ -45,6 +46,8 @@ function ImportForm({ onClose }: { onClose: () => void }) {
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Harfler yanlış okunmuş olabilir: önizleme açılır ama uyarı çıkar. */
+  const [doubtful, setDoubtful] = useState(false);
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
@@ -52,11 +55,13 @@ function ImportForm({ onClose }: { onClose: () => void }) {
     setPreview(null);
     setApproved(false);
     if (file.size > 1_400_000) return setError('Dosya çok büyük (en fazla ~1,4 MB).');
-    const text = await file.text();
-    setCsv(text);
     setFileName(file.name);
     setBusy(true);
     try {
+      const { text, quality } = decodeCsv(await file.arrayBuffer());
+      setDoubtful(quality === 'doubtful');
+      if (quality === 'broken') return setError(CSV_ENCODING_ERROR);
+      setCsv(text);
       setPreview(await menuApi.previewCsv(text));
     } catch (err) {
       setError(errorMessage(err, 'Dosya okunamadı.'));
@@ -116,6 +121,11 @@ function ImportForm({ onClose }: { onClose: () => void }) {
           <Alert variant="info" title="Taslak: henüz menünüzde yayınlanmadı">
             Satırları ve fiyatları kontrol edin. Ürünler yalnız siz onaylayınca menünüze eklenir ya da güncellenir.
           </Alert>
+          {doubtful ? (
+            <Alert variant="warning" title="Türkçe harfler yanlış okunmuş olabilir">
+              {CSV_ENCODING_WARNING}
+            </Alert>
+          ) : null}
           <div className="flex flex-wrap gap-2" role="status">
             <Badge variant="info">Yeni: {s.create}</Badge>
             <Badge variant="warning">Güncellenecek: {s.update}</Badge>
@@ -142,6 +152,9 @@ function ImportForm({ onClose }: { onClose: () => void }) {
                     <span className="font-semibold">{r.name || '—'}</span>
                     {r.error ? <span className="block text-sm font-semibold text-destructive">{r.error}</span> : null}
                     {r.restrictedSuggested ? <span className="block text-sm text-warning">Online satılamaz (alkol/tütün) olarak işaretlenecek</span> : null}
+                    {r.priceKurus === 0 && (r.action === 'create' || r.action === 'update') ? (
+                      <span className="block text-sm text-warning">0,00 TL&apos;den satılacak</span>
+                    ) : null}
                   </TD>
                   <TD className="text-end tabular-nums">
                     {r.action === 'update' && r.previousPriceKurus != null && r.previousPriceKurus !== r.priceKurus ? (

@@ -1,10 +1,12 @@
 // Ayrılan işletmenin verisinin silinmesi (00 §9; 08 §2.8 satır 12/14). TEHLİKELİ İŞ: varsayılan kapalıdır, aktif
 // işletmeye hiçbir koşulda dokunmaz, komşu işletmenin verisi satır satır aynı kalır, bildirim gitmeden silmez.
 
+import { LEGAL_DOCUMENT_VERSION, planPrice } from '@siparis/core';
 import { customers, emailMessages, legalAcceptances, orders, products, retentionRuns, subscriptionPayments, subscriptions, tenants, users } from '@siparis/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runAccountEmails } from '../src/services/account-email/schedule';
+import { runSubscriptionWatch } from '../src/services/admin/billing';
 import {
   DELETED_TABLES,
   KEPT_TABLES,
@@ -220,6 +222,55 @@ describe('silme', () => {
     expect(await ctx.db.select().from(products).where(eq(products.tenantId, gone.tenantId))).not.toHaveLength(0);
   });
 
+  it('paket seçmiş (ödemesi beklenen) işletme silinmez; talep kapanınca en az 30 gün daha verilir', async () => {
+    await leave(gone, { lifecycleStage: 'read_only', trialEndsAt: days(-91) });
+    await ctx.db.update(subscriptions).set({ status: 'read_only' }).where(eq(subscriptions.tenantId, gone.tenantId));
+    const res = await ctx.request({
+      method: 'POST',
+      url: '/api/v1/panel/subscription/plan-request',
+      cookie: gone.ownerCookie,
+      body: { planCode: 'esnaf', billingPeriod: 'monthly', shownGrossKurus: planPrice('esnaf', 'monthly').grossKurus, documentVersion: LEGAL_DOCUMENT_VERSION, acceptTerms: true },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await run()).toEqual([{ tenantId: gone.tenantId, status: 'blocked', blocker: 'pending_plan_request' }]);
+    expect(await ctx.db.select().from(products).where(eq(products.tenantId, gone.tenantId))).not.toHaveLength(0);
+
+    // Ödeme gelmeyecekse yönetici talebi gerekçeyle kapatır; engel kalkar ama veri ertesi gün silinmez
+    const close = (id: string, cookie = admin.platform_owner.cookie) =>
+      ctx.request({ method: 'POST', url: `/api/v1/admin/tenants/${id}/plan-request/close`, cookie, body: { reason: 'işletme vazgeçtiğini yazdı' } });
+    expect((await close(gone.tenantId, admin.support_agent.cookie)).statusCode).toBe(403);
+    expectError(await close(stay.tenantId), 409, 'no_pending_request');
+    const closed = await close(gone.tenantId);
+    expect(closed.statusCode, closed.body).toBe(200);
+    expect(closed.json().billing.pendingRequest).toBeNull();
+    expect((await tenantRow(gone.tenantId)).dataDeletionAt!.getTime()).toBeGreaterThanOrEqual(now.getTime() + 30 * DAY);
+    expect(await run()).toEqual([]);
+  });
+
+  it('yönetici ileri tarihli iptal yazınca bekleyen talep kapanır ama veri o gece silinmez: en az iptal günü + 30 gün', async () => {
+    await leave(gone, { lifecycleStage: 'read_only', trialEndsAt: days(-91) });
+    await ctx.db.update(subscriptions).set({ status: 'read_only' }).where(eq(subscriptions.tenantId, gone.tenantId));
+    const req = await ctx.request({
+      method: 'POST',
+      url: '/api/v1/panel/subscription/plan-request',
+      cookie: gone.ownerCookie,
+      body: { planCode: 'esnaf', billingPeriod: 'monthly', shownGrossKurus: planPrice('esnaf', 'monthly').grossKurus, documentVersion: LEGAL_DOCUMENT_VERSION, acceptTerms: true },
+    });
+    expect(req.statusCode, req.body).toBe(200);
+    const cancelAt = days(10);
+    const res = await ctx.request({
+      method: 'POST',
+      url: `/api/v1/admin/tenants/${gone.tenantId}/cancellation`,
+      cookie: admin.platform_owner.cookie,
+      body: { action: 'schedule', cancelAt: cancelAt.toISOString(), reason: 'işletme e-postayla iptal istedi' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((await runSubscriptionWatch(ctx.db, now)).churned).toEqual([]);
+    expect(await run()).toEqual([]);
+    expect((await tenantRow(gone.tenantId)).dataDeletionAt).toEqual(new Date(cancelAt.getTime() + 30 * DAY));
+    expect(await ctx.db.select().from(customers).where(eq(customers.tenantId, gone.tenantId))).not.toHaveLength(0);
+  });
+
   it('bildirim ancak 30 gün önce gittiyse ya da alıcı kalıcı olarak yoksa sayılır', () => {
     const base = { status: 'sent' as const, lastErrorClass: null, lastErrorCode: null, sentAt: days(-31), createdAt: days(-31) };
     expect(noticeCounts(base, now)).toBe(true);
@@ -242,6 +293,26 @@ describe('silme tarihi ve bildirim', () => {
     await ctx.db.update(tenants).set({ lifecycleStage: 'active' }).where(eq(tenants.id, gone.tenantId));
     expect(await syncAllDataDeletionDates(ctx.db, now)).toBe(1);
     expect((await tenantRow(gone.tenantId)).dataDeletionAt).toBeNull();
+  });
+
+  it('silme günü yaklaşmışken iptal eden işletmede tarih kapanıştan 30 gün sonraya kayar; sonraki turlarda sabit kalır, ileri tarih öne çekilmez', async () => {
+    await ctx.db.update(tenants).set({ lifecycleStage: 'read_only', trialEndsAt: days(-88), dataDeletionAt: days(2) }).where(eq(tenants.id, gone.tenantId));
+    const res = await ctx.request({ method: 'POST', url: '/api/v1/panel/subscription/cancel', cookie: gone.ownerCookie, body: { confirm: true } });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((await runSubscriptionWatch(ctx.db, days(1))).churned).toEqual([gone.tenantId]);
+    expect((await tenantRow(gone.tenantId)).dataDeletionAt).toEqual(days(31));
+    for (const d of [2, 3, 10]) await syncAllDataDeletionDates(ctx.db, days(d));
+    expect((await tenantRow(gone.tenantId)).dataDeletionAt).toEqual(days(31));
+
+    // Yönetici kapatırsa da aynı kural; daha ileri (ertelenmiş) tarih korunur
+    const churn = async (at: Date) => {
+      await ctx.db.update(tenants).set({ lifecycleStage: 'read_only', trialEndsAt: days(-88), dataDeletionAt: at }).where(eq(tenants.id, stay.tenantId));
+      const r = await ctx.request({ method: 'PATCH', url: `/api/v1/admin/tenants/${stay.tenantId}`, cookie: admin.platform_owner.cookie, body: { lifecycleStage: 'churned', reason: 'işletme kapandı' } });
+      expect(r.statusCode, r.body).toBe(200);
+      return (await tenantRow(stay.tenantId)).dataDeletionAt!;
+    };
+    expect((await churn(days(2))).getTime()).toBeGreaterThanOrEqual(now.getTime() + 30 * DAY);
+    expect(await churn(days(200))).toEqual(days(200));
   });
 
   it('30 ve 7 gün kala birer bildirim; ertelenince yeni tarih için yeniden; öne çekilemez, yetkisiz erteleyemez', async () => {

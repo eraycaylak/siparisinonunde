@@ -184,7 +184,7 @@ export function OrderCardView({ card, now, usePreparingStep, alarming, onSeen, a
       {!kitchen && card.totalKurus != null ? (
         <p className="text-base">
           <span className="font-bold tabular-nums">{formatMoney(card.totalKurus)}</span>
-          <span className="text-fg-muted"> · {paymentShort(card.paymentMethod, card.mealCardBrand)}</span>
+          <span className="text-fg-muted"> · {paymentShort(card.paymentMethod, card.mealCardBrand, card.fulfillmentType)}</span>
           {changeText(card.totalKurus, card.changeForKurus) ? <span className="block text-sm text-fg-muted">{changeText(card.totalKurus, card.changeForKurus)}</span> : null}
         </p>
       ) : null}

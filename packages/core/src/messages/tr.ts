@@ -11,7 +11,7 @@ import type {
   PaymentMethod,
   RejectionReason,
 } from '../enums';
-import { MEAL_CARD_BRAND_LABELS, PAYMENT_METHOD_LABELS } from '../enums';
+import { MEAL_CARD_BRAND_LABELS, paymentMethodLabel } from '../enums';
 import { formatTL } from '../money';
 import { fitSingleSms } from '../sms-text';
 
@@ -100,12 +100,10 @@ export function formatItemsList(items: readonly MessageItem[], max = 5): string 
   return shown.join('\n');
 }
 
-/** {odeme}: ödeme yöntemi etiketi (yemek kartında marka). */
-export function paymentText(method: PaymentMethod, mealCardBrand?: MealCardBrand | null): string {
-  if (method === 'meal_card_on_delivery' && mealCardBrand) {
-    return `${PAYMENT_METHOD_LABELS[method]} · ${MEAL_CARD_BRAND_LABELS[mealCardBrand]}`;
-  }
-  return PAYMENT_METHOD_LABELS[method];
+/** {odeme}: ödeme yöntemi etiketi (yemek kartında marka; gel-al'da "kapıda" denmez). */
+export function paymentText(method: PaymentMethod, mealCardBrand?: MealCardBrand | null, fulfillment?: FulfillmentType | null): string {
+  const label = paymentMethodLabel(method, fulfillment);
+  return method === 'meal_card_on_delivery' && mealCardBrand ? `${label} · ${MEAL_CARD_BRAND_LABELS[mealCardBrand]}` : label;
 }
 
 /** {odeme_detay} (M09): para üstü, POS, yemek kartı markası. */

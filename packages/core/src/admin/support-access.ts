@@ -73,3 +73,31 @@ export const adminPasswordResetResponseSchema = z.object({
   at: iso,
 });
 export type AdminPasswordResetResponse = z.infer<typeof adminPasswordResetResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Kurtarma e-postası (00 §4 "Personel daveti"): e-postası olmayan kişi "Parolamı unuttum"u kullanamaz ve başkasının
+// belirlediği parolayla davet kabul edemez. Destek ekibi kişinin kimliğini doğrulayıp KENDİ e-postasını ekler; parolayı
+// destek değil kişi, o adrese giden bağlantıyla belirler. Yanıtta parola ya da bağlantı YOKTUR.
+
+export const adminRecoveryEmailRequestSchema = z.object({
+  email: z.email().trim().max(254),
+  /** Gerekçe zorunlu; denetim kaydına yazılır. */
+  reason: adminReasonSchema,
+  /** Kişinin kimliği başka bir kanaldan doğrulandı (kayıtlı telefondan geri arama). */
+  identityConfirmed: z.literal(true),
+  /** Hesapta kimsenin doğrulamadığı bir adres varsa değiştirilmesi ayrıca onaylanır (yoksa 409 `unverified_email_confirm`). */
+  replaceUnverified: z.boolean().optional(),
+});
+export type AdminRecoveryEmailRequest = z.input<typeof adminRecoveryEmailRequestSchema>;
+
+export const adminRecoveryEmailResponseSchema = z.object({
+  ok: z.literal(true),
+  userId: id,
+  userName: z.string(),
+  emailMasked: z.string(),
+  /** Bağlantının geçerlilik sonu. */
+  expiresAt: iso,
+  /** `not_ready`: e-posta kanalı kapalı, bağlantı gitmeyebilir. */
+  emailChannel: z.enum(['ready', 'unknown', 'not_ready']),
+});
+export type AdminRecoveryEmailResponse = z.infer<typeof adminRecoveryEmailResponseSchema>;

@@ -51,7 +51,7 @@ import { clearAdminStashCookie } from '../services/admin/impersonation';
 import { writeSupportEndNotice } from '../services/admin/support-access';
 import { enqueueEmail } from '../services/account-email/index';
 import { loadAccountStatus } from '../services/auth/account';
-import { buildMe, listMemberships, toTenantDto, toUserDto } from '../services/auth/dto';
+import { buildMe, listMemberships, openToPasswordSession, toTenantDto, toUserDto } from '../services/auth/dto';
 import {
   SESSION_COOKIE,
   SESSION_TTL,
@@ -415,7 +415,8 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
       const [m] = await app.db
         .select({ role: memberships.role })
         .from(memberships)
-        .where(and(eq(memberships.tenantId, request.body.tenantId), eq(memberships.userId, auth.user.id), isNull(memberships.disabledAt)));
+        .innerJoin(users, eq(users.id, memberships.userId))
+        .where(and(eq(memberships.tenantId, request.body.tenantId), eq(memberships.userId, auth.user.id), isNull(memberships.disabledAt), openToPasswordSession));
       if (!m) throw notFound('İşletme bulunamadı.');
       await app.db.update(sessions).set({ tenantId: request.body.tenantId }).where(eq(sessions.id, auth.session.id));
       const refreshed = await resolveSession(app.db, request.cookies[SESSION_COOKIE]!);
@@ -529,6 +530,11 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
         ip: clientIp(request),
         userAgent: request.headers['user-agent'] ?? null,
       });
+      await app.db.update(users).set({ lastLoginAt: now }).where(eq(users.id, link.userId));
+      await app.db
+        .update(memberships)
+        .set({ linkLoginAt: now })
+        .where(and(eq(memberships.tenantId, link.tenantId), eq(memberships.userId, link.userId)));
       setSessionCookie(reply, app.config, token, session.expiresAt);
       const auth = await resolveSession(app.db, token);
       if (!auth) throw unauthorized();

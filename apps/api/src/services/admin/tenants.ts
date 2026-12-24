@@ -304,6 +304,8 @@ export async function loadTenantDetail(
       userId: users.id,
       name: users.name,
       email: users.email,
+      emailVerifiedAt: users.emailVerifiedAt,
+      emailSetByTenantId: users.emailSetByTenantId,
       phone: users.phone,
       role: memberships.role,
       branchId: memberships.branchId,
@@ -458,6 +460,8 @@ export async function loadTenantDetail(
       userId: m.userId,
       name: m.name,
       email: m.email ?? null,
+      // İşletmenin yazdığı adres kişiyi kanıtlamaz: destek ekibi kişinin kendi adresini ekleyebilsin (00 §4)
+      emailVerified: m.emailVerifiedAt != null && m.emailSetByTenantId == null,
       phone: m.phone ? formatPhone(m.phone) : null,
       role: m.role,
       branchId: m.branchId ?? null,

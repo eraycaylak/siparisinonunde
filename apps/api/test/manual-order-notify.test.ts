@@ -61,6 +61,16 @@ describe('tek biçim (notify-consent)', () => {
   });
 });
 
+describe('panel kartı: müşteriye mesaj gider mi (04 §4.7, §4.9)', () => {
+  it('onaysız telefon siparişinde customerNotifiable false, onaylıda true; tam numara ayrıntıda gelir', async () => {
+    const silent = await placeManual('0533 444 55 21', false);
+    const consented = await placeManual('0533 444 55 22', true);
+    const detail = async (id: string) => (await ctx.request({ method: 'GET', url: `/api/v1/panel/orders/${id}`, cookie: cashier })).json();
+    expect(await detail(silent.id)).toMatchObject({ customerPhone: '+905334445521', card: { customerNotifiable: false } });
+    expect(await detail(consented.id)).toMatchObject({ card: { customerNotifiable: true } });
+  });
+});
+
 describe('telefon siparişi + WhatsApp bildirimi (uçtan uca)', () => {
   it('onaylı: kolonlar yazılır, "onaylandı" şablonu müşterinin telefonuna gider; sonraki durum da gider', async () => {
     const phone = '0533 444 55 01';

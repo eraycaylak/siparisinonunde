@@ -17,6 +17,7 @@ import { maskSupportResponses } from '../../services/admin/support-mask';
 import { humanModeActive, windowOpen, type ConversationRow } from '../../services/messaging/customers';
 import { emitConversationUpdated, queueOutbound } from '../../services/messaging/outbound';
 import { messageViewSchema, toMessageView } from '../../services/messaging/views';
+import { tenantVisibleName } from '../../services/staff/invitations';
 
 const ROLES = ['owner', 'manager', 'cashier'] as const;
 /** Operatör yazınca bot susma süresi (02 §6.10) */
@@ -219,7 +220,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       const cursor = decodeCursor(request.query.cursor);
       if (cursor) conds.push(sql`(${messages.createdAt}, ${messages.id}) < (${cursor.at.toISOString()}::timestamptz, ${cursor.id}::uuid)`);
       const rows = await app.db
-        .select({ m: messages, userName: users.name, orderNumber: orders.number })
+        .select({ m: messages, userName: tenantVisibleName(messages.tenantId), orderNumber: orders.number })
         .from(messages)
         .leftJoin(users, eq(users.id, messages.sentByUserId))
         .leftJoin(orders, and(eq(orders.id, messages.orderId), eq(orders.tenantId, auth.tenantId)))
@@ -292,7 +293,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         return q.messageId;
       });
       const [row] = await app.db
-        .select({ m: messages, userName: users.name })
+        .select({ m: messages, userName: tenantVisibleName(messages.tenantId) })
         .from(messages)
         .leftJoin(users, eq(users.id, messages.sentByUserId))
         .where(eq(messages.id, messageId));

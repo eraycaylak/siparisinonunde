@@ -21,6 +21,7 @@ import { scrubPersonal, stripPrices } from '../../lib/sse';
 import { loadDeliveryFailures } from './courier';
 import { loadItemsChanges } from './items-change';
 import { toOrderSummary, type OrderRow } from './summary';
+import { tenantVisibleName } from '../staff/invitations';
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
@@ -78,7 +79,11 @@ export async function buildCards(db: Database, rows: OrderRow[]): Promise<OrderC
         .where(and(inArray(customers.id, customerIds), sql`not exists (select 1 from customer_erasures e where e.customer_id = ${customers.id})`))
     : [];
   const courierIds = [...new Set(rows.map((r) => r.courierUserId).filter((x): x is string => Boolean(x)))];
-  const courierRows = courierIds.length ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, courierIds)) : [];
+  const courierNames = new Map<string, string | null>();
+  for (const tenantId of courierIds.length ? new Set(rows.map((r) => r.tenantId)) : []) {
+    const named = await db.select({ id: users.id, name: tenantVisibleName(tenantId) }).from(users).where(inArray(users.id, courierIds));
+    for (const c of named) courierNames.set(`${tenantId}:${c.id}`, c.name);
+  }
   const zoneIds = [...new Set(rows.map((r) => r.zoneId).filter((x): x is string => Boolean(x)))];
   const zoneRows = zoneIds.length
     ? await db.select({ id: deliveryZones.id, etaMinutes: deliveryZones.etaMinutes }).from(deliveryZones).where(inArray(deliveryZones.id, zoneIds))
@@ -115,7 +120,6 @@ export async function buildCards(db: Database, rows: OrderRow[]): Promise<OrderC
   );
 
   const custMap = new Map(custRows.map((c) => [c.id, c]));
-  const courierMap = new Map(courierRows.map((c) => [c.id, c.name]));
   const reqMap = new Map(reqRows.map((r) => [r.orderId, r.id]));
   const alarmMap = new Map(alarmRows.map((a) => [a.order_id, a.step == null ? null : Number(a.step)]));
   const NOTICE_BY_STEP: Record<number, 'owner_wa' | 'owner_sms' | 'customer'> = { 3: 'owner_wa', 4: 'owner_sms', 5: 'customer' };
@@ -149,7 +153,8 @@ export async function buildCards(db: Database, rows: OrderRow[]): Promise<OrderC
       changeForKurus: r.changeForKurus,
       customerOrderCount: c ? c.orderCount : null,
       customerBlocked: c?.isBlocked ?? false,
-      courierName: r.courierUserId ? (courierMap.get(r.courierUserId) ?? null) : null,
+      customerNotifiable: r.statusNotifyChannel !== 'none',
+      courierName: r.courierUserId ? (courierNames.get(`${r.tenantId}:${r.courierUserId}`) ?? null) : null,
       cancelRequestId: reqMap.get(r.id) ?? null,
       alarmStep: alarmMap.get(r.id) ?? null,
       alarmNotice: noticeMap.get(r.id) ?? null,
@@ -194,7 +199,7 @@ export async function buildOrderDetail(db: Database, order: OrderRow, opts: { tr
       fromStatus: orderEvents.fromStatus,
       toStatus: orderEvents.toStatus,
       actorType: orderEvents.actorType,
-      actorName: users.name,
+      actorName: tenantVisibleName(orderEvents.tenantId),
       reason: orderEvents.reason,
       note: orderEvents.note,
       createdAt: orderEvents.createdAt,
@@ -259,7 +264,7 @@ export async function buildOrderDetail(db: Database, order: OrderRow, opts: { tr
     .limit(1);
   const [review] = await db.select().from(reviews).where(eq(reviews.orderId, order.id));
   const acks = await db
-    .select({ userName: users.name, deviceLabel: orderAcks.deviceLabel, ackedAt: orderAcks.ackedAt })
+    .select({ userName: tenantVisibleName(order.tenantId), deviceLabel: orderAcks.deviceLabel, ackedAt: orderAcks.ackedAt })
     .from(orderAcks)
     .leftJoin(users, eq(users.id, orderAcks.userId))
     .where(eq(orderAcks.orderId, order.id))

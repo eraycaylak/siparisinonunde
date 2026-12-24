@@ -4,6 +4,7 @@
 import { auditLog, memberships, sessions } from '@siparis/db';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { rawAccountToken, issueAccountToken } from '../src/services/auth/account-tokens';
 import { cookieFrom, createTestContext, expectError, type TestContext, type TestTenant } from './helpers';
 import { resetMemberPassword } from '../src/services/admin/recovery';
 import { createPlatformUsers, type PlatformUsers } from './admin-helpers';
@@ -26,6 +27,14 @@ async function hire(t: TestTenant, body: Record<string, unknown>): Promise<strin
   const res = await panel('POST', '/staff', t.ownerCookie, body);
   expect(res.statusCode, res.body).toBe(201);
   return res.json().staff.userId;
+}
+
+/** Kişi parolasını kendi e-postasındaki bağlantıyla belirler; bağlantı gerçek yoldan üretilir. */
+async function setOwnPassword(userId: string, email: string, password: string): Promise<string> {
+  const t = await ctx.db.transaction((tx) => issueAccountToken(tx, ctx.config, { userId, purpose: 'reset_password', now: new Date() }));
+  const res = await ctx.request({ method: 'POST', url: '/api/v1/auth/password/complete', body: { token: rawAccountToken(ctx.config, t.id), password } });
+  expect(res.statusCode, res.body).toBe(200);
+  return (await ctx.loginAs(email, password)).cookie;
 }
 
 beforeAll(async () => {
@@ -77,7 +86,7 @@ describe('personel daveti', () => {
       expect((await me(cookie)).invitations).toBeUndefined();
     }
     expect((await answer('', rival.tenantId, 'accept')).statusCode).toBe(401);
-    const { cookie } = await ctx.loginAs('emre@ornek.com', 'emre-parola');
+    const cookie = await setOwnPassword(id, 'emre@ornek.com', 'emre-kendi-1');
     // Davet etmeyen işletmeye "kabul" ile girilemez
     expectError(await answer(cookie, third.tenantId, 'accept'), 404, 'not_found');
     const ok = await answer(cookie, rival.tenantId, 'accept');
@@ -144,10 +153,13 @@ describe('personel daveti', () => {
     expect(JSON.stringify(log!.data)).not.toContain(home.tenantId);
     expectError(await panel('PATCH', `/staff/${id}`, rival.ownerCookie, { disabled: false }), 409, 'invite_pending');
 
-    // Yeniden davet yeni satırdır; kişi parolasını kendisi değiştirince davet yaşar
+    // Yeniden davet yeni satırdır. Patronun parolası onu da kabul edemez; kişi kendi parolasını belirleyince davet yaşar
     expect((await panel('POST', '/staff', rival.ownerCookie, { name: 'Can', email: 'can@ornek.com', role: 'manager' })).json().staff).toMatchObject({ invitePending: true, inviteVoided: false });
     expect((await me(cookie)).invitations).toHaveLength(1);
-    expect((await answer(cookie, rival.tenantId, 'accept')).statusCode).toBe(200);
+    expectError(await answer(cookie, rival.tenantId, 'accept'), 409, 'own_password_required');
+    expect((await membership(rival.tenantId, id))!.disabledAt).not.toBeNull();
+    const own = await setOwnPassword(id, 'can@ornek.com', 'can-kendi-parola');
+    expect((await answer(own, rival.tenantId, 'accept')).statusCode).toBe(200);
     // Artık paylaşılan hesap: parolasını işletme değiştiremez
     expectError(await panel('PATCH', `/staff/${id}`, home.ownerCookie, { password: 'yine-patron-1' }), 409, 'shared_account');
   });
@@ -211,8 +223,7 @@ describe('yönetici parola sıfırlaması', () => {
     expect((await membership(rival.tenantId, id))!.inviteVoidedAt).not.toBeNull();
     expect((await panel('PATCH', `/staff/${id}`, home.ownerCookie, { password: 'ortak-parola' })).statusCode).toBe(200);
     await panel('POST', '/staff', rival.ownerCookie, { name: 'Ortak', email: 'ortak@ornek.com', role: 'cashier' });
-    const { cookie } = await ctx.loginAs('ortak@ornek.com', 'ortak-parola');
-    await answer(cookie, rival.tenantId, 'accept');
+    expect((await answer(await setOwnPassword(id, 'ortak@ornek.com', 'ortak-parola'), rival.tenantId, 'accept')).statusCode).toBe(200);
 
     expectError(await reset(rival.tenantId), 409, 'shared_account_confirm');
     expect((await login('ortak-parola')).statusCode).toBe(200);

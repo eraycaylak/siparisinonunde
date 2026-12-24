@@ -4,9 +4,10 @@ import {
   CANCEL_REASON_LABELS,
   ITEM_REDUCTION_REASON_LABELS,
   MEAL_CARD_BRAND_LABELS,
-  PAYMENT_METHOD_LABELS,
+  paymentMethodLabel,
   REJECTION_REASON_LABELS,
   type CancelReason,
+  type FulfillmentType,
   type ItemReductionReason,
   type MealCardBrand,
   type OrderStatus,
@@ -59,11 +60,11 @@ export function cancelLabel(reason: CancelReason | null | undefined): string {
   return reason ? (CANCEL_CHIPS.find((c) => c.value === reason)?.label ?? CANCEL_REASON_LABELS[reason]) : '';
 }
 
-/** "Kapıda nakit", "Multinet", "Kasada" … */
-export function paymentShort(method: PaymentMethod | string, brand?: MealCardBrand | string | null): string {
+/** "Kapıda nakit", "Multinet", "Kasada"; gel-al'da "Nakit (teslim alırken)". */
+export function paymentShort(method: PaymentMethod | string, brand?: MealCardBrand | string | null, fulfillment?: FulfillmentType | null): string {
   if (method === 'meal_card_on_delivery' && brand) return MEAL_CARD_BRAND_LABELS[brand as MealCardBrand] ?? 'Yemek kartı';
   if (method === 'pay_at_counter') return 'Kasada';
-  return PAYMENT_METHOD_LABELS[method as PaymentMethod] ?? String(method);
+  return paymentMethodLabel(method as PaymentMethod, fulfillment) ?? String(method);
 }
 
 /** Kuryede büyük harfle ödeme tipi: NAKİT / KART / MULTINET. */

@@ -37,7 +37,7 @@ export default function DistanceSalesTemplatePage() {
             <ul>
               <li>Ürünlerin vergiler dahil toplam fiyatı: [toplam tutar].</li>
               <li>Teslimat ücreti: [teslimat ücreti]. Başka ek ücret (servis ücreti vb.) alınmaz.</li>
-              <li>Ödeme yöntemi: [kapıda nakit / kapıda kart / kapıda yemek kartı / kasada ödeme]. Ödeme teslimatta satıcıya yapılır.</li>
+              <li>Ödeme yöntemi: [kapıda nakit / kapıda kart / kapıda yemek kartı / kasada ödeme]. Ödeme teslimatta, gel-al siparişlerde ise teslim alırken satıcıya yapılır.</li>
             </ul>
           ),
         },
@@ -51,6 +51,15 @@ export default function DistanceSalesTemplatePage() {
             <p>
               Gıda siparişleri çabuk bozulabilen ürünler olduğundan cayma hakkı kapsamı dışındadır (Mesafeli Sözleşmeler Yönetmeliği m.15).
               Satıcı siparişi onaylamadan önce sipariş sayfasından iptal edebilirsiniz; onaydan sonra iptal talebiniz satıcının onayına tabidir.
+            </p>
+          ),
+        },
+        {
+          title: 'Onaydan sonra ürün çıkarma',
+          body: (
+            <p>
+              Satıcı, siparişi onayladıktan sonra sizinle görüşüp onayınızı alarak siparişten ürün çıkarabilir ya da adet azaltabilir. Bu durumda
+              tutar yalnız azalır; onayladığınız sözleşme örneği değişmez.
             </p>
           ),
         },

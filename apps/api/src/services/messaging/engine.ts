@@ -74,7 +74,6 @@ import {
   orderVerificationCodes,
   orders,
   reviews,
-  users,
   type Database,
 } from '@siparis/db';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
@@ -85,6 +84,7 @@ import { rememberOrderAddress } from '../orders/create-order';
 import { activationState } from '../orders/store-context';
 import { emitOrderUpdated } from '../orders/summary';
 import { transitionOrder } from '../orders/transition';
+import { courierDisplayName } from '../staff/invitations';
 import type { WaAccountRow } from '../../wa/registry';
 import type { NormalizedWaEvent, NormalizedWaMessage } from '../../wa/types';
 import {
@@ -737,7 +737,7 @@ async function welcome(ctx: Ctx, opts: { force: boolean }): Promise<void> {
       sonTarih: formatDayMonthTR(last.placedAt),
       sonKalemler: shortItems(items),
       kapanis: sched.kapanis,
-      etaAralik: ctx.branch.acceptsDelivery ? zs.etaAralik : null,
+      etaAralik: zs.etaAralik,
       menuUrl,
     });
     if (busy && zs.etaAralik) draft = { ...draft, body: `${draft.body}\nŞu an yoğunuz, tahmini teslimat ${zs.etaAralik}.` };
@@ -808,8 +808,7 @@ async function faqDraft(ctx: Ctx, intent: 'hours' | 'address' | 'zones' | 'payme
 async function statusCard(ctx: Ctx, order: OrderRow): Promise<WaDraft> {
   let courierName: string | null = null;
   if (order.courierUserId) {
-    const [u] = await ctx.tx.select({ name: users.name }).from(users).where(eq(users.id, order.courierUserId));
-    courierName = u?.name?.split(/\s+/)[0] ?? null;
+    courierName = (await courierDisplayName(ctx.tx, order.tenantId, order.courierUserId))?.split(/\s+/)[0] ?? null;
   }
   const eta = order.estimatedReadyAt ? formatClockTR(order.estimatedReadyAt) : null;
   const label = trackingStatusLabel(order.status, { fulfillmentType: order.fulfillmentType, courierName });
@@ -948,7 +947,7 @@ async function linkOrderByCode(ctx: Ctx, code: string): Promise<void> {
           no: formatOrderNo(res.order.number),
           kalemler: formatItemsList(items),
           toplam: formatTL(res.order.totalKurus),
-          odeme: paymentText(res.order.paymentMethod, res.order.mealCardBrand),
+          odeme: paymentText(res.order.paymentMethod, res.order.mealCardBrand, res.order.fulfillmentType),
           trackingUrl: orderTrackingUrl(ctx.deps.config, order.id),
           isletme: ctx.tenant.name,
         }),

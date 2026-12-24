@@ -73,8 +73,9 @@ export default function TransactionGuidePage() {
               <p>
                 Kabul ettiğiniz her sözleşme ayrı kayda geçer: işletme, kabul eden kullanıcı, metnin sürümü ve içerik özeti, zaman, IP
                 adresi ve tarayıcı bilgisi. İçerik özeti, kabul edilen metnin değiştirilmediğini gösteren parmak izidir (SHA-256). Yayımlanmış
-                bir sürümün metni değiştirilmez: metin değişirse yeni bir sürüm yayımlanır ve eski sürümün özeti silinmez. Yeni sürüm
-                yürürlüğe girmeden önce neyin değiştiği panelde ve e-postayla bildirilir; kullanım koşulları ve veri işleme sözleşmesi (DPA)
+                bir sürümün metni değiştirilmez: metin değişirse yeni bir sürüm yayımlanır ve eski sürümün özeti silinmez. Hak ve
+                yükümlülüklerinizi etkileyen değişiklik yürürlüğe girmeden en az 30 gün önce panelde ve e-postayla bildirilir. Her yeni sürümde neyin
+                değiştiği panelde yazar; kullanım koşulları ve veri işleme sözleşmesi (DPA)
                 panelde işletme sahibine yeniden sorulur.
               </p>
               <p>

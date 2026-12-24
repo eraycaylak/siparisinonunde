@@ -148,7 +148,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     group: 'setup',
     title: 'Ödeme yöntemleri',
     intro: 'Ödemeyi müşteriden doğrudan siz alırsınız; para bizim hesabımızdan geçmez. Online kartla ödeme henüz yoktur.',
-    steps: ['Ödeme yöntemleri sayfasını açın.', 'Kapıda nakit, kapıda kart, kapıda yemek kartı ve kasada ödemeden kabul ettiklerinizi açın.', 'Yemek kartı alıyorsanız hangi markalar olduğunu işaretleyin ve kaydedin.'],
+    steps: ['Ödeme yöntemleri sayfasını açın.', 'Kapıda nakit, kart ve yemek kartından kabul ettiklerinizi açın. Gel-al açıksa kasada ödeme her zaman sunulur.', 'Yemek kartı alıyorsanız hangi markalar olduğunu işaretleyin ve kaydedin.'],
     link: { href: '/panel/ayarlar/odeme', label: 'Ödeme yöntemlerini aç' },
     roles: OM,
   },

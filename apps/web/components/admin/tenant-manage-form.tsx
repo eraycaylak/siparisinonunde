@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Save } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -18,6 +18,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { apiFetch, errorMessage, fieldErrorsOf } from '@/lib/api';
 import { toIstanbulDateKey } from '@/lib/format';
 import { LIFECYCLE_STAGE_LABELS, PLAN_CODE_LABELS } from '@/lib/labels';
+import { mergeServerValues, parsePercentBp } from '@/lib/tenant-manage';
 import { SUBSCRIPTION_STATUSES, SUBSCRIPTION_STATUS_LABELS, SUSPENSION_REASONS, SUSPENSION_REASON_LABELS } from './admin-labels';
 import { useAdminAccess } from './common';
 
@@ -53,7 +54,13 @@ export function TenantManageForm({ detail }: { detail: AdminTenantDetail }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => setS(initial), [initial]);
+  // Arka plan yenilemesi yazılanı ezmez: yalnız dokunulmamış alanlar yeni sunucu değerini alır
+  const server = useRef(initial);
+  useEffect(() => {
+    const prev = server.current;
+    server.current = initial;
+    setS((cur) => mergeServerValues(cur, prev, initial));
+  }, [initial]);
 
   const canStage = detail.allowedLifecycleTransitions.length > 0;
   const canSub = can('tenants:subscription');
@@ -63,6 +70,7 @@ export function TenantManageForm({ detail }: { detail: AdminTenantDetail }) {
 
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setS((prev) => ({ ...prev, [k]: v }));
 
+  const founderBp = parsePercentBp(s.founderPct);
   const buildPatch = (): Omit<AdminTenantPatch, 'reason'> => {
     const p: Omit<AdminTenantPatch, 'reason'> = {};
     if (s.stage !== initial.stage) p.lifecycleStage = s.stage;
@@ -74,16 +82,14 @@ export function TenantManageForm({ detail }: { detail: AdminTenantDetail }) {
     if (s.trialEnd !== initial.trialEnd) p.trialEndsAt = s.trialEnd ? `${s.trialEnd}T23:59:00+03:00` : null;
     const sub: NonNullable<AdminTenantPatch['subscription']> = {};
     if (s.subStatus && s.subStatus !== initial.subStatus) sub.status = s.subStatus;
-    if (s.founderPct !== initial.founderPct) {
-      const pct = s.founderPct.trim() === '' ? null : Number(s.founderPct.replace(',', '.'));
-      sub.founderDiscountBp = pct == null || Number.isNaN(pct) ? null : Math.round(pct * 100);
-    }
+    if (founderBp !== 'invalid' && founderBp !== parsePercentBp(initial.founderPct)) sub.founderDiscountBp = founderBp;
     if (Object.keys(sub).length) p.subscription = sub;
     return p;
   };
 
   const patch = buildPatch();
-  const dirty = Object.keys(patch).length > 0;
+  // Geçersiz yüzde de "değişti" sayılır: Kaydet'e basılınca sebebi alanın altında yazar
+  const dirty = Object.keys(patch).length > 0 || founderBp === 'invalid';
 
   // Denemesi bittiği için duran işletmede denemeyi uzatmak sipariş almayı da açar (sunucu kuralı: routes/admin/tenants.ts)
   const reopens =
@@ -95,6 +101,7 @@ export function TenantManageForm({ detail }: { detail: AdminTenantDetail }) {
     const next: Record<string, string> = {};
     if (reason.trim().length < 10) next.reason = 'Gerekçe en az 10 karakter olmalı.';
     if (s.stage === 'suspended' && !s.suspensionReason) next.suspensionReason = 'Askıya alma sebebini seçin.';
+    if (founderBp === 'invalid') next.founderPct = '0 ile 100 arasında bir sayı yazın.';
     setErrors(next);
     if (Object.keys(next).length) return;
     setSaving(true);
@@ -103,6 +110,8 @@ export function TenantManageForm({ detail }: { detail: AdminTenantDetail }) {
         method: 'PATCH',
         body: { reason: reason.trim(), ...patch } satisfies AdminTenantPatch,
       });
+      server.current = fromDetail(updated);
+      setS(server.current);
       qc.setQueryData(['admin', 'tenant', detail.tenant.id], updated);
       void qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
       setReason('');
@@ -168,7 +177,7 @@ export function TenantManageForm({ detail }: { detail: AdminTenantDetail }) {
               </Field>
             ) : null}
             {canSub ? (
-              <Field label="Kurucu üye indirimi (%)" hint="Boş bırakırsanız indirim yok. Kurucu üye: %30.">
+              <Field label="Kurucu üye indirimi (%)" error={errors.founderPct} hint="Boş bırakırsanız indirim yok. Kurucu üye: %30.">
                 <Input inputMode="decimal" value={s.founderPct} onChange={(e) => set('founderPct', e.target.value)} />
               </Field>
             ) : null}

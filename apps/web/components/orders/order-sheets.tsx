@@ -352,7 +352,7 @@ export function OrderDrawer({ orderId, onClose }: { orderId: string | null; onCl
             ) : null}
             {!kitchen ? (
               <p className="text-base font-semibold">
-                {paymentShort(d.paymentMethod, d.mealCardBrand)}
+                {paymentShort(d.paymentMethod, d.mealCardBrand, d.fulfillmentType)}
                 {changeText(d.totalKurus, d.changeForKurus) ? ` · ${changeText(d.totalKurus, d.changeForKurus)}` : ''}
                 {d.paymentStatus === 'paid' ? ' · Ödendi' : ''}
               </p>

@@ -1,11 +1,13 @@
 // Ortak API şemaları (14 §6): hata biçimi, liste yanıtı, temel tipler.
 
 import { z } from 'zod';
+import { MAX_KURUS } from '../money';
 
 export const idSchema = z.uuid();
 /** Integer kuruş. */
 export const kurusSchema = z.number().int();
-export const nonNegativeKurusSchema = z.number().int().min(0);
+/** İstemciden gelen tutar; üst sınır kolonun sınırıdır (aşan değer 500 değil, alan hatası verir). */
+export const nonNegativeKurusSchema = z.number().int().min(0).max(MAX_KURUS);
 /** Yanıtlardaki tarihler ISO 8601 metin olarak gelir. */
 export const isoDateTimeSchema = z.string();
 

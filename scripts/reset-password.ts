@@ -84,7 +84,7 @@ async function main() {
     const hash = await hashPasswordForSeed(password);
     let revoked = 0;
     await sql.begin(async (tx) => {
-      await tx`update users set password_hash = ${hash}, updated_at = now() where id = ${user.id}`;
+      await tx`update users set password_hash = ${hash}, password_set_by_other_at = now(), password_set_by_tenant_id = null, updated_at = now() where id = ${user.id}`;
       // Bekleyen sıfırlama/belirleme bağlantıları (14 §12.4) bu paroladan sonra kullanılamasın
       await tx`update account_tokens set revoked_at = now() where user_id = ${user.id} and used_at is null and revoked_at is null`;
       const deleted = await tx`delete from sessions where user_id = ${user.id} returning id`;

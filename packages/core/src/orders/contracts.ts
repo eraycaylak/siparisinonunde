@@ -52,6 +52,11 @@ export const orderCardSchema = orderSummarySchema.extend({
   /** Müşterinin toplam sipariş sayısı ("5. sipariş" / "Yeni müşteri"). */
   customerOrderCount: z.number().int().nullable(),
   customerBlocked: z.boolean(),
+  /**
+   * false: bu siparişin müşterisine hiç mesaj gitmez (`status_notify_channel = none`; ör. bildirim onayı olmayan telefon
+   * siparişi). Ret ve iptal pencereleri "telefonla arayın" der (04 §4.7, §4.9).
+   */
+  customerNotifiable: z.boolean().optional(),
   courierName: z.string().nullable(),
   /** Bekleyen müşteri iptal talebi. */
   cancelRequestId: z.string().nullable(),

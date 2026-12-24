@@ -10,7 +10,7 @@ import { emailMessages, subscriptions, tenants, type Database } from '@siparis/d
 import { and, asc, desc, eq, gt, isNull, lte, notExists, notInArray, or, sql } from 'drizzle-orm';
 import { dayKey } from '../../email/templates/common';
 import { primaryOwner } from '../auth/account';
-import { recordLegalChangeNotices } from '../legal/notices';
+import { enqueueLegalChangeNotices } from '../legal/notices';
 import { emailChannelState, enqueueEmail, type OutboxDeps } from './index';
 
 const HOUR = 60 * 60_000;
@@ -170,21 +170,12 @@ async function enqueueDeletionNotices(db: Database, now: Date): Promise<number> 
   return n;
 }
 
-/** Yasal metnin esaslı değişikliği: yeni sürümü kabul etmemiş her işletmeye bir kez (services/legal/notices.ts). */
-async function enqueueLegalChangeNotices(db: Database, now: Date): Promise<number> {
-  let n = 0;
-  for (const { tenantId, version } of await recordLegalChangeNotices(db, now)) {
-    if (await enqueueEmail(db, { purpose: 'legal_change', tenantId, dedupeKey: `legal_change:${tenantId}:${version}`, data: { version } }, now)) n++;
-  }
-  return n;
-}
-
 /** Saatlik tur; gece ve sabah erken hiçbir şey üretmez. */
 export async function runAccountEmails(deps: OutboxDeps, now: Date = new Date()): Promise<AccountEmailsResult> {
   const { hour } = localParts(now);
   if (hour < HOURS.from || hour >= HOURS.to) return { setupReminder: 0, trialEnding: 0, trialEnded: 0, dataDeletion: 0, legalChange: 0 };
   const trial = await enqueueTrialEmails(deps.db, now);
   const dataDeletion = await enqueueDeletionNotices(deps.db, now);
-  const legalChange = await enqueueLegalChangeNotices(deps.db, now);
+  const legalChange = await enqueueLegalChangeNotices(deps, now);
   return { setupReminder: await enqueueSetupReminders(deps, now), ...trial, dataDeletion, legalChange };
 }

@@ -68,10 +68,14 @@ describe('personel', () => {
     const me = await ctx.request({ method: 'GET', url: '/api/v1/auth/me', cookie: before.cookie });
     expect(me.json().invitations).toMatchObject([{ tenantId: b.tenantId, role: 'kitchen' }]);
     expect((await req('PATCH', `/staff/${newUserId}`, a.ownerCookie, { name: 'Can Kasa' })).statusCode).toBe(200);
-    const accept = await ctx.request({ method: 'POST', url: `/api/v1/auth/invitations/${b.tenantId}/accept`, cookie: before.cookie });
+    const answer = () => ctx.request({ method: 'POST', url: `/api/v1/auth/invitations/${b.tenantId}/accept`, cookie: before.cookie });
+    // A'nın verdiği parola B'nin davetini kabul edemez (00 §4); kişi parolasını e-postadan belirleyince eder
+    expectError(await answer(), 409, 'own_password_required');
+    await ctx.db.update(users).set({ passwordSetByOtherAt: null, passwordSetByTenantId: null, emailVerifiedAt: new Date() }).where(eq(users.id, newUserId));
+    const accept = await answer();
     expect(accept.statusCode, accept.body).toBe(200);
     expect(accept.json().invitations).toBeUndefined();
-    // Eski parola hâlâ geçerli
+    // B'nin yazdığı parola kullanılmaz
     const login = await ctx.loginAs('can@ornek.com', 'kasa12345');
     expect(login.res.json().memberships).toHaveLength(2);
     // İşletmeler arası ele geçirme engeli: A sahibi ortak hesabın parolasını sıfırlayamaz

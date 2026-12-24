@@ -106,7 +106,7 @@ export function StaffManager() {
                     {s.inviteVoided
                       ? INVITE_VOIDED_TEXT
                       : s.invitePending
-                      ? 'Kişi kendi hesabıyla giriş yapıp daveti kabul edince çalışmaya başlar.'
+                      ? 'Kişi kendi parolasıyla girip daveti kabul edince çalışmaya başlar. Bilmiyorsa giriş ekranında “Parolamı unuttum” desin.'
                       : s.lastLoginAt
                         ? `Son giriş ${formatRelative(s.lastLoginAt)}`
                         : 'Henüz giriş yapmadı'}
@@ -239,7 +239,7 @@ function AddStaffForm({ onDone }: { onDone: () => void }) {
           ? `${res.staff.name} eklendi.`
           : courier
             ? `${res.staff.name} davet edildi. Giriş bağlantısını gönderin; hesabında parola varsa kendi hesabından kabul etmeli.`
-            : `${res.staff.name} davet edildi. Kendi hesabıyla giriş yapıp kabul etmeli; yazdığınız parola kullanılmaz.`,
+            : `${res.staff.name} davet edildi. Zaten hesabı var; yazdığınız parola kullanılmaz. Kendi parolasıyla girip daveti kabul etmeli, bilmiyorsa “Parolamı unuttum” demeli.`,
       );
       onDone();
     } catch (err) {

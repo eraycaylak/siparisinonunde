@@ -9,10 +9,11 @@ import {
   dataDeletionAt,
   defaultCancelAt,
   dunningTarget,
+  heldByAdmin,
   type DataDeletionInput,
 } from '../src/admin/lifecycle';
 import { LEGAL_DOCUMENT_VERSION, LIFECYCLE_STAGES, SUSPENSION_REASONS, type LifecycleStage } from '../src/enums';
-import { LEGAL_VERSIONS, legalEffectiveAt, legalVersionProblems, type LegalVersion } from '../src/legal/versions';
+import { LEGAL_VERSIONS, legalEffectiveAt, legalVersionProblems, legalVersionsSince, type LegalVersion } from '../src/legal/versions';
 import { PLAN_LIMITS, planLimitProblem, planLimitsFor, planPrice } from '../src/plans';
 
 const DAY = 86_400_000;
@@ -61,10 +62,23 @@ describe('iptal', () => {
     expect(defaultCancelAt({ currentPeriodEnd: null, trialEndsAt: null }, now)).toEqual(now);
   });
   it('vadesi gelmeden kapatmaz; kapanmış işletmede yeniden çalışmaz', () => {
-    expect(cancellationDue({ lifecycleStage: 'active', cancelAt: ahead(1) }, now)).toBe(false);
-    expect(cancellationDue({ lifecycleStage: 'active', cancelAt: null }, now)).toBe(false);
-    expect(cancellationDue({ lifecycleStage: 'active', cancelAt: now }, now)).toBe(true);
-    expect(cancellationDue({ lifecycleStage: 'churned', cancelAt: ago(5) }, now)).toBe(false);
+    expect(cancellationDue({ lifecycleStage: 'active', suspensionReason: null, cancelAt: ahead(1) }, now)).toBe(false);
+    expect(cancellationDue({ lifecycleStage: 'active', suspensionReason: null, cancelAt: null }, now)).toBe(false);
+    expect(cancellationDue({ lifecycleStage: 'active', suspensionReason: null, cancelAt: now }, now)).toBe(true);
+    expect(cancellationDue({ lifecycleStage: 'churned', suspensionReason: null, cancelAt: ago(5) }, now)).toBe(false);
+  });
+});
+
+describe('yönetici askısı (heldByAdmin)', () => {
+  it('politika, kötüye kullanım ve hukuk askısında vadesi gelen iptal işlemez; ödeme ve deneme kaynaklı askıda işler', () => {
+    const self = ['payment', 'trial_ended', 'pilot_ended'];
+    for (const suspensionReason of SUSPENSION_REASONS) {
+      const held = !self.includes(suspensionReason);
+      expect(heldByAdmin({ lifecycleStage: 'suspended', suspensionReason }), suspensionReason).toBe(held);
+      expect(cancellationDue({ lifecycleStage: 'suspended', suspensionReason, cancelAt: ago(5) }, now), suspensionReason).toBe(!held);
+    }
+    expect(heldByAdmin({ lifecycleStage: 'active', suspensionReason: 'legal' })).toBe(false);
+    expect(cancellationDue({ lifecycleStage: 'suspended', suspensionReason: null, cancelAt: ago(5) }, now)).toBe(true);
   });
 });
 
@@ -136,6 +150,18 @@ describe('yasal sürüm takvimi', () => {
     expect(legalVersionProblems('x', [v({ effectiveAt: '2026-12-31', material: false })])[0]).toContain('yayımlanmadan');
     expect(legalVersionProblems('x', [v({ summary: ' ' })])).toHaveLength(1);
     expect(legalVersionProblems('x', [v({}), v({})])).toHaveLength(1);
+  });
+  it('yeni sürüm, içinde taşıdığı eski sürümden önce yürürlüğe giremez', () => {
+    const older = v({ version: 'eski', effectiveAt: '2027-02-05' });
+    expect(legalVersionProblems('x', [v({ material: false, effectiveAt: '2027-02-04' }), older])[0]).toContain('"eski"');
+    expect(legalVersionProblems('x', [v({ material: false, effectiveAt: '2027-02-05' }), older])).toEqual([]);
+  });
+  it('kabul edilen sürümden sonra gelenler; bilinmeyen sürümde boş', () => {
+    const list = [v({ version: 'c' }), v({ version: 'b', material: false }), v({ version: 'a' })];
+    expect(legalVersionsSince('a', 'c', list).map((x) => x.version)).toEqual(['c', 'b']);
+    expect(legalVersionsSince('a', 'b', list).map((x) => x.version)).toEqual(['b']);
+    expect(legalVersionsSince('c', 'c', list)).toEqual([]);
+    expect(legalVersionsSince('yok', 'c', list)).toEqual([]);
   });
   it('geç bildirilen işletmede yürürlük bildirimden 30 gün sonraya kayar', () => {
     expect(legalEffectiveAt(v({}), new Date('2027-01-01T08:00:00Z'))).toEqual(new Date('2027-01-31T08:00:00Z'));

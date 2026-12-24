@@ -4,7 +4,7 @@
 import {
   FULFILLMENT_TYPE_LABELS,
   MEAL_CARD_BRAND_LABELS,
-  PAYMENT_METHOD_LABELS,
+  paymentMethodLabel,
   formatClockTR,
   formatPhone,
   formatTL,
@@ -63,10 +63,9 @@ export function buildReceipt(input: {
     order.paymentMethod === 'cash_on_delivery' && order.changeForKurus && order.changeForKurus > order.totalKurus
       ? order.changeForKurus - order.totalKurus
       : null;
+  const methodLabel = paymentMethodLabel(order.paymentMethod, order.fulfillmentType);
   const payLabel =
-    order.paymentMethod === 'meal_card_on_delivery' && order.mealCardBrand
-      ? `${PAYMENT_METHOD_LABELS[order.paymentMethod]} · ${MEAL_CARD_BRAND_LABELS[order.mealCardBrand]}`
-      : PAYMENT_METHOD_LABELS[order.paymentMethod];
+    order.paymentMethod === 'meal_card_on_delivery' && order.mealCardBrand ? `${methodLabel} · ${MEAL_CARD_BRAND_LABELS[order.mealCardBrand]}` : methodLabel;
   return {
     type,
     copy: input.copy,

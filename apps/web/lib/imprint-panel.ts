@@ -3,7 +3,7 @@
 
 import { PAYMENT_METHOD_LABELS, type PaymentMethod } from '@siparis/core/enums';
 import { LEGAL_ENTITY_KIND_LABELS, etbisVerificationUrl, findEtbisLink, parseEtbisVerification, tenantImprintWarnings } from '@siparis/core/settings/imprint';
-import type { TenantSettings } from '@siparis/core/settings/contracts';
+import type { BranchSettings, TenantSettings } from '@siparis/core/settings/contracts';
 import { HOSTING_LOCATION_TEXT, HOSTING_PROVIDER_NAME } from '@/components/storefront/legal/store-legal';
 import { formatPhone } from '@/lib/format';
 import { SITE_DOMAIN, SITE_NAME } from '@/lib/site';
@@ -54,6 +54,12 @@ export function etbisPaymentMethodsText(methods: readonly PaymentMethod[]): stri
   return labels.length ? labels.join(', ') : null;
 }
 
+/** Künyede adres boşken kullanılan şube adresi; vitrin künyesindeki yazımla aynı (api storefront/load.ts `branchAddress`). */
+export function branchImprintAddress(b: Pick<BranchSettings, 'addressLine' | 'neighborhood' | 'district' | 'city'> | null | undefined): string | null {
+  if (!b?.addressLine?.trim()) return null;
+  return [b.addressLine.trim(), b.neighborhood ? `${b.neighborhood.trim()} Mah.` : null, [b.district, b.city].filter(Boolean).join(' / ')].filter(Boolean).join(', ');
+}
+
 /**
  * ETBİS kayıt formuna girilecek bilgiler (08 §4.3). Altyapı sağlayıcı adı ve sunucu yeri aydınlatma metniyle aynı
  * kaynaktan (HOSTING_* sabitleri) gelir. Değer uydurulmaz: işletmenin girmediği alan null döner.
@@ -62,6 +68,8 @@ export function etbisRegistrationFacts(input: {
   tenant: Pick<TenantSettings, 'legalName' | 'taxNo' | 'mersisNo' | 'kepAddress' | 'email' | 'phone' | 'address' | 'legalEntityKind'>;
   storefrontUrl: string;
   paymentMethods: readonly PaymentMethod[] | null;
+  /** İşletme adresi boşsa kullanılır (künye kuralı: `tenantImprintMissing`). */
+  branchAddress?: string | null;
 }): CopyableFact[] {
   const t = input.tenant;
   return [
@@ -88,7 +96,7 @@ export function etbisRegistrationFacts(input: {
     { label: 'KEP adresi', value: t.kepAddress },
     { label: 'E-posta', value: t.email },
     { label: 'Telefon', value: t.phone ? formatPhone(t.phone) : null },
-    { label: 'Adres', value: t.address },
+    { label: 'Adres', value: t.address?.trim() || input.branchAddress || null },
   ];
 }
 

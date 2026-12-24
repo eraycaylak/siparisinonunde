@@ -39,7 +39,7 @@ import {
   type OrderStatus,
   type WaDraft,
 } from '@siparis/core';
-import { conversationBotState, conversations, customers, messages, orders, users, waAccounts, type Database } from '@siparis/db';
+import { conversationBotState, conversations, customers, messages, orders, waAccounts, type Database } from '@siparis/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Config } from '../../config';
@@ -48,6 +48,7 @@ import { cancelJobs, enqueueJob } from '../../lib/jobs';
 import { createTrackingToken } from '../../lib/tracking';
 import { hasNotifyConsent } from '../orders/notify-consent';
 import { onOrderCreated, onOrderTransition } from '../orders/transition';
+import { courierDisplayName } from '../staff/invitations';
 import { releaseStatusBudget, reserveStatusBudget } from './budget';
 import {
   branchShortAddress,
@@ -255,7 +256,7 @@ async function render(t: Target, to: OrderStatus, combined: boolean, config: Con
   const trackingUrl = orderTrackingUrl(config, o.id);
   const eta = o.estimatedReadyAt ? formatClockTR(o.estimatedReadyAt) : null;
   const dk = o.etaMinutes ?? t.branch.defaultPrepMinutes;
-  const odeme = paymentText(o.paymentMethod, o.mealCardBrand);
+  const odeme = paymentText(o.paymentMethod, o.mealCardBrand, o.fulfillmentType);
   const pickup = o.fulfillmentType === 'pickup';
   const base = {
     musteriAdi: greetingName(o.customerName) ?? UNKNOWN_CUSTOMER_NAME,
@@ -305,8 +306,7 @@ async function render(t: Target, to: OrderStatus, combined: boolean, config: Con
     case 'on_the_way': {
       let courier: string | null = null;
       if (o.courierUserId) {
-        const [u] = await tx.select({ name: users.name }).from(users).where(eq(users.id, o.courierUserId));
-        courier = u?.name ?? null;
+        courier = await courierDisplayName(tx, o.tenantId, o.courierUserId);
       }
       const remaining = o.estimatedReadyAt ? Math.max(5, Math.round((o.estimatedReadyAt.getTime() - Date.now()) / 60_000)) : 15;
       return {

@@ -6,9 +6,9 @@
 
 import { DUNNING_SUSPEND_DAYS, dunningReadOnlyAt, isOrderingBlockedStage } from '@siparis/core/admin/lifecycle';
 import type { SetupGuideCode } from '@siparis/core/onboarding/guide';
-import { PLAN_CODE_LABELS, findLegalVersion, qrLinkUrl } from '@siparis/core';
+import { PLAN_CODE_LABELS, qrLinkUrl } from '@siparis/core';
 import type { OnboardingStatus } from '@siparis/core/settings/contracts';
-import { branches, legalChangeNotices, subscriptionPayments, subscriptionRequests, type Database } from '@siparis/db';
+import { branches, subscriptionPayments, subscriptionRequests, type Database } from '@siparis/db';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { passwordChangedEmail, passwordResetEmail, verifyAdminEmail,
   verifyEmail, welcomeEmail, type AccountTemplateData, type PasswordChangedData } from '../../email/templates/account';
@@ -30,6 +30,7 @@ import { trialStopsAt } from '../admin/trial';
 import { currentSubscription } from '../admin/tenants';
 import { accountEmailLink } from '../auth/account-tokens';
 import { loadDpaStatus } from '../legal/acceptances';
+import { emailedEffectiveAt, pendingLegalChange, recordNoticeEmailed } from '../legal/notices';
 import { storefrontUrl } from '../messaging/context';
 import { onboardingStatus } from '../onboarding/index';
 import { normalizeAlarmPolicy } from '../orders/alarm-policy';
@@ -227,15 +228,19 @@ function renderDataDeletion(ctx: EmailRenderContext): EmailRenderResult {
 }
 
 async function renderLegalChange(ctx: EmailRenderContext): Promise<EmailRenderResult> {
-  const { db, tenant, row } = ctx;
-  const version = typeof row.data.version === 'string' ? findLegalVersion(row.data.version) : null;
-  if (!tenant || !version || tenant.lifecycleStage === 'churned') return NOT_NEEDED;
-  const [notice] = await db
-    .select()
-    .from(legalChangeNotices)
-    .where(and(eq(legalChangeNotices.tenantId, tenant.id), eq(legalChangeNotices.version, version.version)));
-  if (!notice || (await loadDpaStatus(db, tenant.id, version.version)).accepted) return NOT_NEEDED;
-  return finish(ctx, legalChangeEmail({ ...common(ctx), effectiveAt: notice.effectiveAt, summary: version.summary }));
+  const { db, tenant, row, now } = ctx;
+  if (!tenant || tenant.lifecycleStage === 'churned') return NOT_NEEDED;
+  const status = await loadDpaStatus(db, tenant.id);
+  const change = status.accepted ? null : pendingLegalChange(status.acceptedVersion);
+  if (!change) return NOT_NEEDED;
+  // Kuyrukta beklerken daha yeni bir sürüm yayımlandı: onun bildirimi gider
+  if (change.version !== row.data.version) return { skip: 'superseded' };
+  // Kanal kapalıyken geç giden bildirimde de 30 gün tam verilir; gün ancak e-posta gidince kaydedilir
+  const effectiveAt = await emailedEffectiveAt(db, tenant.id, change, now);
+  return {
+    ...renderEmail(legalChangeEmail({ ...common(ctx), effectiveAt, summary: change.summary }), { baseUrl: ctx.config.APP_BASE_URL, identity: platformIdentity() }),
+    onSent: (tx) => recordNoticeEmailed(tx, tenant.id, change.version, effectiveAt, now),
+  };
 }
 
 export function registerAccountEmailRenderers(): void {

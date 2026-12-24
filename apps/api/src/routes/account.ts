@@ -51,6 +51,7 @@ import { confirmPhoneVerification, consumePhoneVerification, isPhoneVerification
 import { SESSION_COOKIE, SESSION_TTL, createSession, destroySessionByToken, setSessionCookie } from '../services/auth/sessions';
 import { isTotpEnabled } from '../services/auth/totp';
 import { isUniqueViolation } from '../services/settings/common';
+import { invitationNeedsPassword } from '../services/staff/invitations';
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -140,8 +141,9 @@ const accountRoutes: FastifyPluginAsyncZod = async (app) => {
     const [u] = await app.db.select().from(users).where(eq(users.email, email));
     if (!u || !accountTokensAllowed(u)) return;
     const tenantId = await panelTenantId(app.db, u.id);
-    // Yalnız kurye olan (ya da hiçbir işletmeye üye olmayan) hesap parola kullanmaz
-    if (!tenantId) return;
+    // Yalnız kurye olan (ya da hiçbir işletmeye üye olmayan) hesap parola kullanmaz. Bekleyen daveti olan ise kullanır:
+    // eski iş yerinin verdiği parolayı bilmiyorsa daveti başka türlü kabul edemez
+    if (!tenantId && !(await invitationNeedsPassword(app.db, u))) return;
     const now = new Date();
     await app.db.transaction(async (tx) => {
       const tokenId = randomUUID();
@@ -203,7 +205,7 @@ const accountRoutes: FastifyPluginAsyncZod = async (app) => {
         const hadPassword = u.passwordHash !== null;
         await tx
           .update(users)
-          .set({ passwordHash, emailVerifiedAt: u.emailVerifiedAt ?? now })
+          .set({ passwordHash, emailVerifiedAt: u.emailVerifiedAt ?? now, passwordSetByOtherAt: null, passwordSetByTenantId: null })
           .where(eq(users.id, u.id));
         await afterPasswordChange(tx, u.id, { now, verified: true });
         const sessionsEnded = await dropUserSessions(tx, u.id);
@@ -298,6 +300,13 @@ const accountRoutes: FastifyPluginAsyncZod = async (app) => {
           const u = await lockSelf(tx, request);
           if (u.emailVerifiedAt) {
             throw conflict('email_verified', 'Doğrulanmış e-posta adresi buradan değiştirilemez. destek@yemekgelsin.net adresine yazın.');
+          }
+          // Bu oturumu parolayı veren işletme de açmış olabilir: adresi kendi kutusuna çevirip bağlantıyı oraya alamasın
+          if (u.passwordSetByOtherAt) {
+            throw conflict(
+              'own_password_required',
+              'Parolanızı siz belirlemediniz; e-postanız bu oturumdan değiştirilemez. destek@yemekgelsin.net adresine yazın.',
+            );
           }
           if (email === u.email) return;
           const now = new Date();

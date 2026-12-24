@@ -381,6 +381,15 @@ describe('CSV', () => {
     expect(again.summary).toMatchObject({ create: 0, update: 0, unchanged: 4, newCategories: [] });
   });
 
+  it('harfleri bozuk okunmuş dosya (U+FFFD) ne önizlenir ne yazılır', async () => {
+    const broken = 'kategori;ürün;açıklama;fiyat\nK\uFFFDfteler;\uFFFDi\uFFFD;;210';
+    for (const body of [{ preview: true }, { preview: false, approve: true, draftDigest: 'a'.repeat(64) }]) {
+      expectError(await post('/menu/import.csv', a.ownerCookie, { csv: broken, ...body }), 400, 'csv_encoding');
+    }
+    const rows = await ctx.db.select().from(categories).where(eq(categories.tenantId, a.tenantId));
+    expect(rows.some((c) => c.name.includes('\uFFFD'))).toBe(false);
+  });
+
   it('yalıtım: B tenant\'ının menüsü etkilenmez; kasiyer 403; boş dosya 400', async () => {
     const bRows = await ctx.db.select().from(products).where(eq(products.tenantId, b.tenantId));
     expect(bRows.find((p) => p.name === 'Sütlaç')).toBeUndefined();

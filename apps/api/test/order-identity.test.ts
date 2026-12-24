@@ -151,6 +151,24 @@ describe('"Bu cihazda hatırla" (Akış B)', () => {
     expect(deviceCookie(again)).toBeUndefined();
   });
 
+  it('teslim edilmeden de bilgiler dolu gelir; "Bu cihazı unut" yalnız çerezi siler, açık siparişin takibi sürer', async () => {
+    const phone = phoneOf();
+    const placed = (await placeOrder(ctx, s.slug, orderBody(s, { customerPhone: phone, rememberDevice: true }))).json();
+    await sendOtp(placed.orderId, phone);
+    const device = deviceCookie(await verifyOtp(placed.orderId, await codeOf(placed.orderId)))!;
+    const cookie = `${device.name}=${device.value}`;
+    const session = (c?: string) => ctx.request({ method: 'POST', url: `/api/v1/store/${s.slug}/session`, body: {}, ...(c ? { cookie: c } : {}) });
+    expect((await session(cookie)).json()).toMatchObject({ customer: null, lastOrder: null, prefill: { source: 'device', phone } });
+
+    const forgot = await ctx.request({ method: 'DELETE', url: `/api/v1/store/${s.slug}/session`, cookie });
+    expect(deviceCookie(forgot)?.value).toBe('');
+    expect((await session()).json().prefill).toBeNull();
+    const token = new URL(placed.trackingUrl).pathname.split('/t/')[1]!;
+    const track = await ctx.request({ method: 'GET', url: `/api/v1/store/track/${token}` });
+    expect(track.statusCode, track.body).toBe(200);
+    expect(track.json().order).toMatchObject({ number: placed.number, status: 'new' });
+  });
+
   it('seçim işaretlenmediyse doğrulamada da çerez yok', async () => {
     const phone = phoneOf();
     const { orderId } = (await placeOrder(ctx, s.slug, orderBody(s, { customerPhone: phone }))).json();

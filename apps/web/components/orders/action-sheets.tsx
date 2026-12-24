@@ -4,18 +4,34 @@
 // gecikme bildir, kurye ata (04 §4.7, §4.9, §4.10, §4.15).
 
 import { useEffect, useState } from 'react';
-import { Bike, CircleUserRound, PackageCheck, UserX } from 'lucide-react';
+import { Bike, CircleUserRound, PackageCheck, Phone, UserX } from 'lucide-react';
 import type { OrderDetailExt, OrderCard, CourierListResponse } from '@siparis/core/orders/contracts';
 import type { CancelReason, RejectionReason } from '@siparis/core/enums';
 import { Alert, Button, Checkbox, ConfirmDialog, Field, RadioGroup, Sheet, Spinner, Textarea } from '@/components/ui';
 import { useApiQuery } from '@/lib/api';
+import { formatPhone } from '@/lib/format';
 import { COURIERS_KEY, orderDetailKey } from './api';
-import { CANCEL_CHIPS, DELAY_CHIPS, REJECT_CHIPS, REJECT_PREVIEW } from './labels';
+import { CANCEL_CHIPS, DELAY_CHIPS, REJECT_CHIPS, REJECT_PREVIEW, telHref } from './labels';
 
 interface BaseProps {
   order: OrderCard | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+}
+
+/** Bildirim onayı olmayan sipariş: müşteriye ne WhatsApp ne SMS gider, haberi işletme verir. Tam numara ayrıntıdan gelir. */
+function CallCustomerNotice({ order }: { order: OrderCard }) {
+  const detail = useApiQuery<OrderDetailExt>(orderDetailKey(order.id), `/panel/orders/${order.id}`);
+  const phone = detail.data?.customerPhone;
+  return (
+    <Alert variant="warning" title="Bu müşteriye mesaj gitmez, telefonla arayın">
+      {telHref(phone) ? (
+        <a href={telHref(phone)} className="inline-flex min-h-hit items-center gap-2 text-base font-semibold underline underline-offset-4">
+          <Phone aria-hidden className="size-5" /> {formatPhone(phone!)}
+        </a>
+      ) : null}
+    </Alert>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -49,6 +65,7 @@ export function RejectSheet({
   }, [open, order?.id]);
 
   const noteMissing = reason === 'other' && !note.trim();
+  const silent = order?.customerNotifiable === false;
   const submit = async () => {
     if (!reason || noteMissing) return;
     setBusy(true);
@@ -90,9 +107,10 @@ export function RejectSheet({
       }
     >
       <div className="flex flex-col gap-4">
+        {silent && order ? <CallCustomerNotice order={order} /> : null}
         <RadioGroup legend="Ret sebebi" variant="chips" options={REJECT_CHIPS} value={reason} onValueChange={setReason} />
         {reason === 'other' ? (
-          <Field label="Müşteriye gidecek açıklama" required hint={`${note.length}/140`} error={noteMissing ? 'Açıklama yazın.' : undefined}>
+          <Field label={silent ? 'Açıklama' : 'Müşteriye gidecek açıklama'} required hint={`${note.length}/140`} error={noteMissing ? 'Açıklama yazın.' : undefined}>
             <Textarea value={note} maxLength={140} rows={2} onChange={(e) => setNote(e.target.value)} />
           </Field>
         ) : null}
@@ -114,7 +132,7 @@ export function RejectSheet({
         {reason === 'suspected_fake' ? (
           <Checkbox label="Müşteriyi kara listeye al" description="Ret kesinleşince bu müşteri online sipariş veremez." checked={block} onChange={(e) => setBlock(e.target.checked)} />
         ) : null}
-        {reason ? (
+        {reason && !silent ? (
           <div className="rounded-md border border-border bg-surface p-3 text-sm">
             <p className="mb-1 font-semibold text-fg-muted">Müşteriye gidecek mesaj</p>
             <p>{reason === 'other' && note.trim() ? `Siparişiniz alınamadı: ${note.trim()}` : REJECT_PREVIEW[reason]}</p>
@@ -149,6 +167,7 @@ export function CancelSheet({
   }, [open, order?.id]);
 
   const noteMissing = reason === 'other' && !note.trim();
+  const silent = order?.customerNotifiable === false;
   const run = async () => {
     if (!reason) return;
     setBusy(true);
@@ -171,7 +190,7 @@ export function CancelSheet({
         open={open && !confirm}
         onOpenChange={onOpenChange}
         title={order ? `#${order.number} siparişi iptal et` : 'İptal et'}
-        description="Onaylanmış sipariş iptal edilir ve müşteriye bilgi gider."
+        description={silent ? 'Onaylanmış sipariş iptal edilir.' : 'Onaylanmış sipariş iptal edilir ve müşteriye bilgi gider.'}
         footer={
           <>
             <Button variant="secondary" size="lg" onClick={() => onOpenChange(false)}>
@@ -184,6 +203,7 @@ export function CancelSheet({
         }
       >
         <div className="flex flex-col gap-4">
+          {silent && order ? <CallCustomerNotice order={order} /> : null}
           <RadioGroup legend="İptal sebebi" variant="chips" options={CANCEL_CHIPS} value={reason} onValueChange={setReason} />
           {reason === 'other' || reason === 'customer_request' ? (
             <Field label={reason === 'other' ? 'Açıklama' : 'Not (isteğe bağlı)'} required={reason === 'other'} error={noteMissing ? 'Açıklama yazın.' : undefined}>
@@ -199,11 +219,13 @@ export function CancelSheet({
           if (!o) setConfirm(false);
         }}
         title="Sipariş iptal edilsin mi?"
-        description="Müşteriye iptal mesajı gidecek. Bu işlem geri alınamaz."
+        description={silent ? 'Bu işlem geri alınamaz.' : 'Müşteriye iptal mesajı gidecek. Bu işlem geri alınamaz.'}
         confirmLabel="Evet, iptal et"
         onConfirm={run}
         loading={busy}
-      />
+      >
+        {silent && order ? <CallCustomerNotice order={order} /> : null}
+      </ConfirmDialog>
     </>
   );
 }

@@ -15,8 +15,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Bike, CircleAlert, FileText, MapPin, MessageCircle, Phone, RotateCcw, ShoppingBag, Store } from 'lucide-react';
 import type { StorefrontView } from '@siparis/core/menu/contracts';
 import type { CreateOrderResponse, QuoteResponse } from '@siparis/core/contracts/store';
-import { MEAL_CARD_BRAND_LABELS, PAYMENT_METHOD_LABELS, type MealCardBrand, type PaymentMethod } from '@siparis/core/enums';
+import { MEAL_CARD_BRAND_LABELS, paymentMethodLabel, type MealCardBrand, type PaymentMethod } from '@siparis/core/enums';
 import { allNeighborhoods } from '@siparis/core/zones';
+import { MAX_KURUS } from '@siparis/core/money';
 import { etaRange } from '@siparis/core/pricing';
 import { Alert, Button, Checkbox, Dialog, EmptyState, Field, Input, RadioGroup, Select, Spinner, Textarea } from '@/components/ui';
 import { ApiError, apiFetch, errorMessage, fieldErrorsOf, isApiError } from '@/lib/api';
@@ -31,7 +32,8 @@ import { orderingStatus } from '@/components/storefront/format';
 import { lineStatus, productIndex } from '@/components/storefront/menu-logic';
 import { useBackToClose } from '@/components/storefront/use-back-to-close';
 import { useStore } from '@/components/storefront/use-store';
-import { useStoreSession } from '@/components/storefront/use-store-session';
+import { FORGOTTEN_TEXT, useStoreSession } from '@/components/storefront/use-store-session';
+import { DeviceMemoryNotice } from '@/components/storefront/customer-context';
 import { checkoutDraft, clearCheckoutDraft, saveCheckoutDraft } from './draft';
 import { checkoutIdempotencyKey, clearCheckoutIdempotencyKey, rejectsAttempt } from './idempotency';
 import { VerificationScreen } from './verification-screen';
@@ -50,6 +52,15 @@ const REMOVABLE_PROBLEMS = new Set(['item_unavailable', 'product_not_found', 're
 const ORDER_TIMEOUT_MS = 15_000;
 const QUOTE_TIMEOUT_MS = 10_000;
 const SLOW_AFTER_MS = 5_000;
+/** Vitrin yanıtı 15 sn önbellekten gelebilir: "açık" bilgisi ancak bundan sonra kapanış hatasını siler. */
+const STORE_CACHE_MS = 16_000;
+
+/**
+ * Onay düğmesinin üstündeki hata ve ne zaman kalkacağı: `closed` dükkan yeniden açılınca, `cart` sepet, teslim türü ya da
+ * bölge değişince (müşteriden yeni tutarı onaylaması istendiği için tutar tazelenince DEĞİL), `form` formda herhangi bir
+ * şey değişince. `problems` = `cart` gibi; ayrıca taze tutar sorunsuz gelince (ürün yeniden satışta).
+ */
+type FormError = { text: string; clears: 'closed' | 'cart' | 'problems' | 'form'; at: number };
 
 function paymentOptions(store: StorefrontView, f: Fulfillment): PaymentMethod[] {
   const list = store.branch.paymentMethods.filter((m) => m !== 'online_card' && m !== 'pay_at_counter');
@@ -61,6 +72,8 @@ const PAYMENT_HINTS: Partial<Record<PaymentMethod, string>> = {
   meal_card_on_delivery: 'Kurye doğru cihazı getirsin diye markayı soruyoruz.',
   pay_at_counter: 'Siparişinizi alırken kasada ödersiniz.',
 };
+/** Gel-al'da kurye yoktur: kurye ipuçları yalnız pakette yazılır (03 §6). */
+const paymentHint = (m: PaymentMethod, f: Fulfillment): string | undefined => (f === 'pickup' && m !== 'pay_at_counter' ? undefined : PAYMENT_HINTS[m]);
 
 /** Toplamın üstündeki yuvarlak tutarlar (03 §6: "Tam para · 500 · 1.000 · Diğer"). */
 function changeChips(totalKurus: number): number[] {
@@ -118,7 +131,8 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitNote, setSubmitNote] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormErrorState] = useState<FormError | null>(null);
+  const setFormError = (text: string | null, clears: FormError['clears'] = 'form') => setFormErrorState(text === null ? null : { text, clears, at: Date.now() });
   /** Gönderim uzadı: müşteri sayfayı kapatmasın (aynı anahtarla yinelenir). */
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -127,6 +141,9 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
     return () => clearTimeout(t);
   }, [submitting]);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  /** Sunucudan gelen alan hataları: o an gönderilen değer. Alan değişince hata düşer. */
+  const serverErrors = useRef<Record<string, string | undefined>>({});
+  const [forgetting, setForgetting] = useState(false);
   const [result, setResult] = useState<{ res: CreateOrderResponse; token: string } | null>(null);
   /** Aynı anahtarla daha önce oluşmuş sipariş (409 order_already_created): yanıtı kaybolan ilk gönderim. */
   const [previous, setPrevious] = useState<{ number: number; trackingUrl: string } | null>(null);
@@ -164,8 +181,19 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
     if (values.directions) setDirections((v) => v || values.directions);
   }, [prefill, neighborhoods]);
 
-  /** "Ben değilim": oturum silinir, ön dolumdan gelip değiştirilmemiş alanlar boşaltılır. */
-  const forgetCustomer = () => {
+  const deviceKnown = prefill?.source === 'device';
+  /** "Ben değilim" / "Bu cihazı unut": oturum silinir, ön dolumdan gelip değiştirilmemiş alanlar boşaltılır. */
+  const forgetCustomer = async () => {
+    setForgetting(true);
+    try {
+      await session.forget();
+    } catch (e) {
+      // Çerez duruyor: alanları boşaltıp silinmiş gibi göstermeyiz
+      toast.error(errorMessage(e, 'Silinemedi. Tekrar deneyin.'));
+      return;
+    } finally {
+      setForgetting(false);
+    }
     const sv = seeded.current;
     if (sv) {
       setName((v) => (v === sv.name ? '' : v));
@@ -174,7 +202,7 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
       setAddressLine((v) => (v === sv.addressLine ? '' : v));
       setDirections((v) => (v === sv.directions ? '' : v));
     }
-    void session.forget();
+    if (deviceKnown) toast.success(FORGOTTEN_TEXT);
   };
   const status = orderingStatus(store);
   const orderingOpen = status.acceptsOrders;
@@ -282,11 +310,53 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
     if (payment === 'meal_card_on_delivery' && !mealBrand) e.mealCardBrand = 'Yemek kartı markasını seçin.';
     if (payment === 'cash_on_delivery' && changeFor === 'other') {
       if (!changeForKurus) e.changeForKurus = 'Tutarı rakamla yazın (ör. 1.000 ya da 250,50).';
+      else if (changeForKurus > MAX_KURUS) e.changeForKurus = 'Tutar çok yüksek. Rakamı kontrol edin.';
       else if (total !== null && changeForKurus < total) e.changeForKurus = 'Tutar sipariş toplamından az olamaz.';
     }
     if (!accept) e.acceptPreInfo = 'Ön bilgilendirmeyi onaylayın.';
     return e;
   };
+
+  /** Hatanın bağlı olduğu değerler (anahtarlar `validate` ve sunucunun alan adlarıyla aynı). */
+  const fieldValues: Record<string, string> = {
+    neighborhood: JSON.stringify([fulfillment, neighborhood, zoneId]),
+    zoneId: JSON.stringify([fulfillment, neighborhood, zoneId]),
+    addressLine: JSON.stringify([fulfillment, addressLine]),
+    directions,
+    customerName: name,
+    customerPhone: phone,
+    paymentMethod: JSON.stringify([fulfillment, payment]),
+    mealCardBrand: JSON.stringify([payment, mealBrand]),
+    changeForKurus: JSON.stringify([payment, changeFor, changeOther]),
+    acceptPreInfo: String(accept),
+    note,
+  };
+  const valuesKey = JSON.stringify([fieldValues, total, phoneOptional]);
+  // Düzeltilen alanın uyarısı kalkar; yeni uyarı yalnız gönderimde eklenir
+  useEffect(() => {
+    setFieldErrors((prev) => {
+      const still = validate();
+      const left = Object.entries(prev).filter(([k]) => (k in serverErrors.current ? serverErrors.current[k] === fieldValues[k] : k in still));
+      return left.length === Object.keys(prev).length ? prev : Object.fromEntries(left);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [valuesKey]);
+  const clearFormError = (...kinds: FormError['clears'][]) => setFormErrorState((e) => (e && kinds.includes(e.clears) ? null : e));
+  const formKey = JSON.stringify([fieldValues, quoteKey]);
+  useEffect(() => clearFormError('form'), [formKey]);
+  useEffect(() => clearFormError('cart', 'problems'), [quoteKey]);
+  const cartSettled = quote !== null && !quoting && blocking.length === 0;
+  useEffect(() => {
+    if (cartSettled) clearFormError('problems');
+  }, [cartSettled]);
+  // Kapanış hatası: kapalı görülüp yeniden açılınca ya da önbellek süresinden sonra gelen yanıt "açık" deyince kalkar
+  const wasOpen = useRef(orderingOpen);
+  useEffect(() => {
+    const reopened = orderingOpen && !wasOpen.current;
+    wasOpen.current = orderingOpen;
+    if (!orderingOpen) return;
+    setFormErrorState((e) => (e?.clears === 'closed' && (reopened || storeQuery.dataUpdatedAt - e.at > STORE_CACHE_MS) ? null : e));
+  }, [orderingOpen, storeQuery.dataUpdatedAt]);
 
   const submit = async () => {
     // Tutar bağı (denetim B11): sunucudan gelmiş TAZE bir toplam olmadan onay gönderilmez. Buton zaten pasiftir;
@@ -296,6 +366,7 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
       return;
     }
     const errs = validate();
+    serverErrors.current = {};
     setFieldErrors(errs);
     setFormError(null);
     setPrevious(null);
@@ -363,9 +434,9 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
           setQuoted((q) => (q ? { ...q, data: { ...q.data, problems: found } } : q));
           setQuoteNonce((n) => n + 1);
           void storeQuery.refetch();
-          setFormError('Sepetinizde değişiklik gerekiyor. Özet bölümündeki uyarıya bakın.');
+          setFormError('Sepetinizde değişiklik gerekiyor. Özet bölümündeki uyarıya bakın.', found.length ? 'problems' : 'cart');
         } else if (e.code === 'ordering_closed') {
-          setFormError('İşletme şu an sipariş almıyor. Sepetiniz saklandı.');
+          setFormError('İşletme şu an sipariş almıyor. Sepetiniz saklandı.', 'closed');
           void storeQuery.refetch();
         } else if (e.code === 'cart_changed' || e.code === 'expected_total_missing') {
           // Sunucunun toplamı ekranda görülenden farklı: sipariş OLUŞMADI. Taze quote çekilir (satırlar ve teslimat
@@ -377,9 +448,11 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
             typeof changed?.totalKurus === 'number'
               ? `Sepetiniz güncellendi, yeni tutar: ${formatMoney(changed.totalKurus)}. Tutarı kontrol edip siparişi tekrar onaylayın.`
               : errorMessage(e, 'Sipariş tutarı değişti. Tutarı kontrol edip tekrar onaylayın.'),
+            'cart',
           );
         } else {
           const fe = fieldErrorsOf(e);
+          serverErrors.current = Object.fromEntries(Object.keys(fe).map((k) => [k, fieldValues[k]]));
           setFieldErrors(fe);
           setFormError(errorMessage(e));
         }
@@ -528,6 +601,7 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
         <h2 id="iletisim" className="text-base font-bold">
           2 · İletişim
         </h2>
+        {!flowA && deviceKnown ? <DeviceMemoryNotice onForget={() => void forgetCustomer()} forgetting={forgetting} /> : null}
         <div data-field="customerName">
           <Field label="Adınız" required error={fieldErrors.customerName}>
             <Input value={name} autoComplete="name" maxLength={80} onChange={(e) => setName(e.target.value)} />
@@ -553,7 +627,7 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
             <span>
               Bu sipariş WhatsApp&apos;ta {session.data.customer.name ?? 'sizin'}
               {session.data.customer.phoneMasked ? ` (${session.data.customer.phoneMasked})` : ''} adına verilecek ·{' '}
-              <button type="button" className="font-semibold underline underline-offset-4" onClick={forgetCustomer}>
+              <button type="button" className="font-semibold underline underline-offset-4" onClick={() => void forgetCustomer()} disabled={forgetting}>
                 Ben değilim
               </button>
             </span>
@@ -574,7 +648,7 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
       {/* 3 ÖDEME */}
       <section aria-labelledby="odeme" className="flex flex-col gap-3 rounded-lg border border-border bg-surface-raised p-4">
         <h2 id="odeme" className="text-base font-bold">
-          3 · Ödeme ({fulfillment === 'pickup' ? 'kasada ya da kapıda' : 'kapıda'})
+          3 · Ödeme ({fulfillment === 'pickup' ? 'siparişinizi alırken' : 'kapıda'})
         </h2>
         <div data-field="paymentMethod">
           <RadioGroup
@@ -583,7 +657,7 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
             value={payment}
             onValueChange={(v) => setPayment(v)}
             error={fieldErrors.paymentMethod}
-            options={payOpts.map((m) => ({ value: m, label: m === 'pay_at_counter' ? 'Kasada öde' : PAYMENT_METHOD_LABELS[m], description: PAYMENT_HINTS[m] }))}
+            options={payOpts.map((m) => ({ value: m, label: paymentMethodLabel(m, fulfillment), description: paymentHint(m, fulfillment) }))}
           />
         </div>
         {payment === 'meal_card_on_delivery' ? (
@@ -748,7 +822,7 @@ export function CheckoutPage({ slug, store: initialStore }: { slug: string; stor
       </section>
 
       {formError ? (
-        <Alert variant="danger" title={formError} />
+        <Alert variant="danger" title={formError.text} />
       ) : null}
       {previous ? (
         <Alert
@@ -847,7 +921,7 @@ function PreInfo({
       </p>
       <p>
         <strong>Teslim:</strong> {fulfillment === 'delivery' ? 'Adrese teslim (paket servis)' : 'Gel-al'} ·{' '}
-        <strong>Ödeme:</strong> {payment ? (payment === 'pay_at_counter' ? 'Kasada' : PAYMENT_METHOD_LABELS[payment]) : '—'} (kapıda/kasada)
+        <strong>Ödeme:</strong> {payment ? paymentMethodLabel(payment, fulfillment) : '—'}
       </p>
       <p>{WITHDRAWAL_EXCEPTION_TEXT}</p>
       <p className="text-fg-muted">Bu sipariş {store.tenant.name} tarafından hazırlanır ve teslim edilir. Platform yalnız altyapı sağlayıcısıdır.</p>

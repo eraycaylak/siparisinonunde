@@ -468,6 +468,12 @@ describe('kurallar ve korumalar', () => {
       'meal_card_brand_unavailable',
     );
     expectError(await placeOrder(ctx, s.slug, orderBody(s, { changeForKurus: 100 })), 422, 'invalid_change');
+    // int4 sınırı: taşan tutar 500 değil, alanı gösteren 400 (tutar alanına yazılan telefon numarası)
+    for (const changeForKurus of [2_147_483_648, 532_123_456_700]) {
+      const over = await placeOrder(ctx, s.slug, orderBody(s, { changeForKurus }));
+      expectError(over, 400, 'validation_error');
+      expect(over.body).toContain('/changeForKurus');
+    }
     const ok = await placeOrder(ctx, s.slug, orderBody(s, { paymentMethod: 'meal_card_on_delivery', mealCardBrand: 'multinet', changeForKurus: undefined }));
     expect(ok.statusCode, ok.body).toBe(200);
   });

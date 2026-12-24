@@ -35,13 +35,16 @@ interface PaymentValue {
 }
 
 const selectPayment = (b: BranchSettings): PaymentValue => ({ methods: b.paymentMethods as PaymentMethod[], brands: b.mealCardBrands as MealCardBrand[] });
+/** Gel-al siparişinde kasada ödeme ayardan bağımsız sunulur (03 §6): gel-al açıkken kayda da yazılır. */
+const methodsToSave = (methods: PaymentMethod[], acceptsPickup: boolean): PaymentMethod[] =>
+  acceptsPickup && !methods.includes('pay_at_counter') ? [...methods, 'pay_at_counter'] : methods;
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 export function PaymentForm({ onSaved }: { onSaved?: () => void }) {
   const f = useBranchForm(
     selectPayment,
     (v, b) => ({
-      ...(sameSet(v.methods, b.paymentMethods) ? {} : { paymentMethods: v.methods as (typeof PHASE1_PAYMENT_METHODS)[number][] }),
+      ...(sameSet(v.methods, b.paymentMethods) ? {} : { paymentMethods: methodsToSave(v.methods, b.acceptsPickup) as (typeof PHASE1_PAYMENT_METHODS)[number][] }),
       ...(sameSet(v.brands, b.mealCardBrands) ? {} : { mealCardBrands: v.brands }),
     }),
     'Ödeme yöntemleri kaydedildi.',
@@ -50,22 +53,36 @@ export function PaymentForm({ onSaved }: { onSaved?: () => void }) {
     <Frame q={f.query}>
       {() => {
         const v = f.value;
-        if (!v) return <SettingsLoading />;
-        const none = v.methods.length === 0;
+        const b = f.query.data;
+        if (!v || !b) return <SettingsLoading />;
+        const saved = methodsToSave(v.methods, b.acceptsPickup);
+        const none = saved.length === 0;
+        const noDoorMethod = !none && b.acceptsDelivery && !saved.some((m) => m !== 'pay_at_counter');
         const mealNoBrand = v.methods.includes('meal_card_on_delivery') && v.brands.length === 0;
         const toggle = (m: PaymentMethod, on: boolean) =>
           f.setValue((x) => ({ ...x, methods: on ? [...x.methods, m] : x.methods.filter((y) => y !== m) }));
         const onSubmit = (e: FormEvent) => {
           e.preventDefault();
-          if (!none && !mealNoBrand) void f.save(onSaved);
+          if (!none && !noDoorMethod && !mealNoBrand) void f.save(onSaved);
         };
         return (
           <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
             <Section title="Müşterinin seçebileceği yöntemler">
-              {PHASE1_PAYMENT_METHODS.map((m) => (
-                <Switch key={m} checked={v.methods.includes(m)} onCheckedChange={(on) => toggle(m, on)} label={METHOD_TEXT[m].label} description={METHOD_TEXT[m].description} />
-              ))}
+              {PHASE1_PAYMENT_METHODS.map((m) => {
+                const locked = m === 'pay_at_counter' && b.acceptsPickup;
+                return (
+                  <Switch
+                    key={m}
+                    checked={saved.includes(m)}
+                    disabled={locked}
+                    onCheckedChange={(on) => toggle(m, on)}
+                    label={METHOD_TEXT[m].label}
+                    description={locked ? 'Gel-al siparişlerinde her zaman sunulur.' : METHOD_TEXT[m].description}
+                  />
+                );
+              })}
               {none ? <p className="text-sm font-medium text-destructive">En az bir ödeme yöntemi açık olmalı.</p> : null}
+              {noDoorMethod ? <p className="text-sm font-medium text-destructive">Paket servis açık: en az bir kapıda ödeme yöntemi açın.</p> : null}
               <p className="flex items-start gap-2 rounded-md bg-info-bg p-3 text-sm text-fg">
                 <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
                 Kapıda kartla ödemeye ek ücret eklenemez. Online kartla ödeme sonraki aşamada gelecek.

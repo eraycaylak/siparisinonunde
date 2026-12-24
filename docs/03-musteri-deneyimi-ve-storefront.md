@@ -476,10 +476,10 @@ Checkout **tek, kaydırılan sayfadır**. Tamamlanan bölüm tek satıra katlan�
 - **Butonun hemen altında (kilitli metin):** *"Siparişi onayla"ya bastığınızda siparişiniz kesinleşir ve ödeme yükümlülüğü doğar. Gıda siparişleri çabuk bozulabilen ürünler olduğundan cayma hakkı kapsamı dışındadır.*
 - **Linkler:** Ön bilgilendirme formu · Mesafeli satış sözleşmesi · Aydınlatma metni. Alt sayfada, sipariş verisiyle doldurulmuş olarak açılırlar (S-10). Aydınlatma bir bilgilendirmedir, onay kutusu gerektirmez ve açık rızayla aynı metinde birleştirilmez (A03 §2.4).
 - **Pazarlama izni kutusu [Faz 2]:** işaretsiz ve isteğe bağlıdır; sipariş vermek için gerekmez. Metin ve kayıt kuralı [D08 §3.4](08-mevzuat-kvkk-odeme-fatura.md)'tedir. **Faz 1'de gösterilmez:** İYS kaydı olmadan alınan onay geçersizdir.
-- **"Bu cihazda hatırla" [Faz 1, T]:** Yalnız Akış B'de görünür, **işaretsizdir**. Metin: "Adımı, telefonumu ve adresimi bu cihazda sonraki siparişlerim için hatırla." Altında: "Siparişinizi SMS koduyla doğrularsanız 90 gün hatırlanır. Menüdeki “Bu cihazı unut” ile silebilirsiniz." İşaretlenirse 90 gün süreli, host'a özel httpOnly çerez **ancak SMS kodu eşleştiğinde ve doğrulanan numaranın müşterisi için** yazılır; WhatsApp koduyla doğrulanan siparişte yazılmaz (doğrulayan kişi başka cihazda olabilir). Çerez "Son siparişin" kartını ve ön dolumu sağlar, ama Faz 1'de doğrulama adımını atlatmaz. Altbilgide "Bu cihazı unut" bağlantısı bulunur.
+- **"Bu cihazda hatırla" [Faz 1, T]:** Yalnız Akış B'de görünür, **işaretsizdir**. Metin: "Adımı, telefonumu ve adresimi bu cihazda sonraki siparişlerim için hatırla." Altında: "Siparişinizi SMS koduyla doğrularsanız 90 gün hatırlanır. Menüdeki “Bu cihazı unut” ile silebilirsiniz." İşaretlenirse 90 gün süreli, host'a özel httpOnly çerez **ancak SMS kodu eşleştiğinde ve doğrulanan numaranın müşterisi için** yazılır; WhatsApp koduyla doğrulanan siparişte yazılmaz (doğrulayan kişi başka cihazda olabilir). Çerez "Son siparişin" kartını ve ön dolumu sağlar, ama Faz 1'de doğrulama adımını atlatmaz. Kayıt cihazda durduğu sürece **"Bu cihazı unut"** hem menüde ("Son siparişin" kartında; kart yoksa "Bilgileriniz bu cihazda kayıtlı." satırında) hem ödeme sayfasının İletişim bölümünde bulunur; siparişin teslim edilmesi beklenmez. Ödeme sayfasında basılınca dolu gelen alanlar boşalır, müşterinin kendi yazdıkları ve sepet durur; açık siparişin takibi etkilenmez.
 - **Kanıt:** Metin sürüm kimlikleri, zaman, IP/cihaz ve tutar hash'i siparişe bağlanır (D08 §4.4).
 
-**Doğrulama:** Hatalar alanın altında gösterilir ve `aria-describedby` ile bağlanır; gönderimde ilk hatalı alana odaklanılır. Örnekler: "Telefon numarası 10 haneli olmalı (5xx xxx xx xx)." · "Daire numarasını yazın ya da 'Müstakil ev'i işaretleyin."
+**Doğrulama:** Hatalar alanın altında gösterilir ve `aria-describedby` ile bağlanır; gönderimde ilk hatalı alana odaklanılır. Alan düzeltilince uyarısı kalkar; yeni uyarı yalnız gönderimde çıkar. Onay düğmesinin üstündeki hata da sebebi geçince kalkar: "İşletme şu an sipariş almıyor" dükkan yeniden açılınca, "yeni tutar" uyarısı müşteri sepeti, teslim türünü ya da bölgeyi değiştirince. Örnekler: "Telefon numarası 10 haneli olmalı (5xx xxx xx xx)." · "Daire numarasını yazın ya da 'Müstakil ev'i işaretleyin."
 
 **Form kaybolmaz, sayfa bayatlamaz (24.12.2026):** menüye gidip dönünce yazılanlar durur; taslak yalnız bellektedir (cihaza yazılmaz, tam yenilemede biter, onay kutusu taslağa girmez). Açık/kapalı durumu checkout'ta da tazelenir (açıkken 60 sn, kapalıyken 20 sn); kapalıyken sebep ve [İşletmeyi ara] görünür. Yanıt gecikirse 5 sn sonra "Bağlantınız yavaş, sayfayı kapatmayın" yazar; sipariş isteği 15 sn, fiyat isteği 10 sn'de zaman aşımına uğrar ve aynı anahtarla yeniden denenir.
 
@@ -630,7 +630,7 @@ Sunucu, istemciden gelen ücret ve bölge bilgisini yok sayar ve hesabı yeniden
 | Checkout | — (adres zorunlu) | Kesin değerler |
 | Takip (onay sonrası) | — | Kesin saat: "Tahmini 20.35" |
 
-- **ETA formülü (sipariş öncesi):** `bölge.eta_minutes + şube varsayılan hazırlık süresi (+ yoğun mod ek süresi)`. Aralık olarak gösterilir; alt sınır 5 dk'ya yuvarlanır, genişlik 10 dk'dır [T] (örn. "30–40 dk").
+- **ETA formülü (sipariş öncesi):** `bölge.eta_minutes + şube varsayılan hazırlık süresi (+ yoğun mod ek süresi)`. Aralık olarak gösterilir; alt sınır 5 dk'ya yuvarlanır, genişlik 10 dk'dır [T] (örn. "30–40 dk"). Adres seçilmemişken aralık en yakın bölgenin alt, en uzak bölgenin üst sınırıdır; WhatsApp mesajlarındaki `{eta_aralik}` (M01, M02, yoğunluk cümlesi) vitrindeki aralığın aynısıdır.
 - **Onay sonrası:** İşletmenin seçtiği süreyle kesin saat hesaplanır: `accepted_at + süre`, 5 dk'ya yukarı yuvarlanır [T].
 - **Gel-al:** "Tahminen 20 dk'da hazır" → onaydan sonra "20.20'de hazır".
 - **Ücret kuralları** (bölge sabit ücreti, opsiyonel mesafe bandı, "X TL üstü ücretsiz") tek fonksiyondadır; storefront önizlemesi ve sipariş oluşturma aynı fonksiyonu kullanır ([D06 §10.2](06-teknik-mimari.md)).
@@ -649,11 +649,12 @@ Sunucu, istemciden gelen ücret ve bölge bilgisini yok sayar ve hesabı yeniden
 | Kapıda nakit | `cash_on_delivery` | **"Kaç TL ile ödeyeceksiniz?"** çipleri: Tam para · 500 · 1.000 · Diğer. Yalnız toplamın üstündeki yuvarlak tutarlar gösterilir [T]. "Diğer" sayısal alan açar (≥ toplam). | 1 |
 | Kapıda kredi/banka kartı | `card_on_delivery` | "Kurye POS cihazı getirecek." Ek ücret yok. | 1 |
 | Kapıda yemek kartı | `meal_card_on_delivery` | **Marka seçimi zorunlu**, yalnız işletmenin kabul ettikleri: Multinet, Pluxee, Edenred (Ticket), Setcard, Metropol. "Kurye doğru cihazı getirsin diye soruyoruz." | 1 |
-| Kasada öde | `pay_at_counter` | Gel-al ve masa siparişlerinde tek seçenek; gel-alda işletme kapıda yöntemleri de açabilir | 1 |
+| Kasada öde | `pay_at_counter` | Gel-al siparişinde **her zaman** sunulur (şubede gel-al açıksa ayarda kapatılamaz, [04](04-isletme-paneli.md) §7.6). İşletmenin açtığı kapıda yöntemler gel-alda da seçilebilir | 1 |
 | Online kart | `online_card` | İşletmenin **kendi** PayTR hesabının (sonra iyzico) ödeme sayfası. Taksit kapalı (gıda). | 2 |
 | Online yemek kartı | — | Markalarla ayrı iş ortaklığı gerekir. Fazı açık karardır ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §13 #9; varsayılan: Faz 1'de yalnız kapıda) | 3 |
 
 **Kurallar [Faz 1]:**
+- **Gel-alda "kapıda" denmez:** aynı kodların adı "Nakit (teslim alırken)", "Kart (teslim alırken)", "Yemek kartı (teslim alırken)" olur, kurye ipuçları yazılmaz. Vitrin, takip sayfası, panel, fiş ve mesajlar aynı adı kullanır (`paymentMethodLabel`).
 - Yalnız işletmenin açtığı yöntemler gösterilir; varsayılan seçim son siparişteki yöntemdir, yeni müşteride seçim yapılmamış gelir. Para üstü bilgisi fişe, kurye görünümüne ve M09'a yazılır: "500,00 TL'ye para üstü: 15,00 TL".
 - Kapıda ödemede `payment_status = unpaid` olur. Kurye veya kasiyer "Tahsil edildi" deyince `paid` olur ([04](04-isletme-paneli.md)).
 

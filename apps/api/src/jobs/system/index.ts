@@ -5,9 +5,11 @@ import { maskPhone } from '@siparis/core';
 import { retentionRuns, type Database } from '@siparis/db';
 import { sql, type SQL } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
+import { alert } from '../../lib/alert';
 import { registerCron, registerJobHandler } from '../../lib/jobs';
 import { safeErrorText } from '../../lib/log';
 import { JOB_PII_KEY_RE, JOB_PII_MASK, MASKED_JOB_ERROR, MASKED_JOB_PAYLOAD, PHONE_IN_TEXT } from '../../lib/job-pii';
+import { runUserRetention } from '../../services/auth/user-retention';
 import {
   ANONYMOUS_ORDER_NAME,
   CUSTOMER_INACTIVE_MONTHS,
@@ -73,6 +75,9 @@ export const RETENTION_REDACTED_BODY = 'Mesaj içeriği saklama süresi dolduğu
 
 /** Koşu özetinin `retention_runs.job_name` değeri (admin sağlık göstergesi bunu okur). */
 export const RETENTION_RUN_SUMMARY = 'cron.retention';
+
+/** Üyeliksiz panel hesabı adımının `retention_runs.job_name` değeri. */
+export const USER_RETENTION_STEP = 'retention.users';
 
 /** Mesaj yükünde metin ya da kişisel veri taşıyan anahtarlar (gelen: yanıt başlığı, profil, ham gövde; giden: gönderim tanımı ve yedekleri). */
 const WA_MESSAGE_TEXT_KEYS = ['title', 'profileName', 'username', 'referral', 'raw', 'spec', 'templateFallback', 'smsFallback'] as const;
@@ -159,7 +164,7 @@ async function eraseInactiveCustomersOfTenant(db: Database, tenantId: string): P
  * 08 §2.8 saklama adımlarını sırayla çalıştırır. Her adım idempotenttir ve sonucunu `retention_runs`'a yazar (tenant
  * bazlı adımda tenant başına bir satır). Bir adımın hatası diğerlerini durdurmaz; en sonda koşu özeti yazılır.
  */
-export async function runRetention(db: Database, log: FastifyBaseLogger): Promise<RetentionStepResult[]> {
+export async function runRetention(db: Database, log: FastifyBaseLogger, opts: { userAnonymizeMax?: number } = {}): Promise<RetentionStepResult[]> {
   const r = RETENTION_DAYS;
   const m = RETENTION_MONTHS;
   const results: RetentionStepResult[] = [];
@@ -386,6 +391,10 @@ export async function runRetention(db: Database, log: FastifyBaseLogger): Promis
     sql`delete from leads where greatest(created_at, updated_at) < now() - make_interval(months => ${m.leads}) returning id`,
   );
 
+  // Satır 14: hiçbir işletmede üyeliği ve daveti kalmayan panel hesabı 30 gün sonra anonimleşir. Beklenmedik çok hesap
+  // düşerse adım hiçbirine dokunmadan hata verir
+  await record(USER_RETENTION_STEP, null, () => runUserRetention(db, { maxPerRun: opts.userAnonymizeMax }));
+
   // Koşu özeti (admin sağlık göstergesi: son koşu 48 saatten eskiyse ya da hatalıysa alarm)
   const failed = results.filter((x) => x.error);
   const runFinishedAt = new Date();
@@ -402,8 +411,21 @@ export async function runRetention(db: Database, log: FastifyBaseLogger): Promis
 }
 
 export function registerSystemJobs(): void {
-  registerJobHandler('cron.retention', async (_payload, { db, log }) => {
-    const results = await runRetention(db, log);
+  registerJobHandler('cron.retention', async (_payload, { db, log, config }) => {
+    const results = await runRetention(db, log, { userAnonymizeMax: config.USER_ANONYMIZE_MAX_PER_RUN });
+    const users = results.find((x) => x.jobName === USER_RETENTION_STEP);
+    if (users?.error) {
+      alert(
+        { log, config },
+        {
+          kind: 'user_retention_stopped',
+          severity: 'critical',
+          message: `Üyeliksiz hesapların anonimleştirilmesi yapılamadı: ${users.error}`,
+          dedupeKey: 'user_retention_stopped',
+          cooldownMs: 12 * 60 * 60_000,
+        },
+      );
+    }
     const counts: Record<string, number> = {};
     for (const x of results) counts[x.jobName] = (counts[x.jobName] ?? 0) + x.affected;
     const failed = [...new Set(results.filter((x) => x.error).map((x) => x.jobName))];

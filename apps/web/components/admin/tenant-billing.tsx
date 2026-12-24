@@ -25,7 +25,7 @@ import { useAdminAccess } from './common';
 /** adminReasonSchema ile aynı alt sınır */
 const REASON_MIN = 10;
 
-type Action = { kind: 'payment' } | { kind: 'void'; payment: AdminPayment } | { kind: 'cancel' } | { kind: 'undo' } | { kind: 'postpone' };
+type Action = { kind: 'payment' } | { kind: 'void'; payment: AdminPayment } | { kind: 'cancel' } | { kind: 'undo' } | { kind: 'postpone' } | { kind: 'close_request' };
 
 /** Abonelik işlemleri (05 A-08): paket talebi, elle ödeme kaydı, dönem sonunda iptal ve veri silme tarihi. Hepsi gerekçeli. */
 export function TenantBillingCard({ detail }: { detail: AdminTenantDetail }) {
@@ -84,9 +84,20 @@ export function TenantBillingCard({ detail }: { detail: AdminTenantDetail }) {
           ) : null}
 
           {request ? (
-            <Alert variant="info" title={`Paket talebi: ${PLAN_CODE_LABELS[request.planCode]}, ${BILLING_PERIOD_LABELS[request.billingPeriod].toLocaleLowerCase('tr-TR')}`}>
+            <Alert
+              variant="info"
+              title={`Paket talebi: ${PLAN_CODE_LABELS[request.planCode]}, ${BILLING_PERIOD_LABELS[request.billingPeriod].toLocaleLowerCase('tr-TR')}`}
+              action={
+                canSub ? (
+                  <Button variant="secondary" size="sm" onClick={() => setAction({ kind: 'close_request' })}>
+                    Talebi kapat
+                  </Button>
+                ) : undefined
+              }
+            >
               {formatMoney(request.netKurus)} + KDV = {formatMoney(request.grossKurus)}. {request.requestedByName ?? 'İşletme sahibi'}, {formatDateLong(request.createdAt)}. Ödeme bilgisini
               kayıtlı e-postasına yazılı gönderin; para gelince ödemeyi kaydedin.
+              {dataDeletion.at ? ' Talep açık kaldıkça verisi silinmez.' : ''}
             </Alert>
           ) : null}
 
@@ -276,6 +287,7 @@ const REASON_COPY = {
   void: { title: 'Ödeme kaydı geri alınsın mı?', confirm: 'Kaydı geri al', done: 'Ödeme kaydı geri alındı.' },
   cancel: { title: 'Dönem sonunda iptal', confirm: 'İptali kaydet', done: 'İptal kaydedildi; işletmeye e-posta gidiyor.' },
   undo: { title: 'İptal geri alınsın mı?', confirm: 'İptali geri al', done: 'İptal geri alındı.' },
+  close_request: { title: 'Paket talebi kapatılsın mı?', confirm: 'Talebi kapat', done: 'Paket talebi kapatıldı.' },
   postpone: { title: 'Silmeyi ertele', confirm: 'Ertele', done: 'Silme tarihi ertelendi.' },
 } as const;
 
@@ -297,6 +309,7 @@ function ReasonDialog({ detail, action, onClose }: { detail: AdminTenantDetail; 
     const why = reason.trim();
     if (action.kind === 'void') void call(`payments/${action.payment.id}/void`, { reason: why }, copy.done);
     else if (action.kind === 'postpone') void call('data-deletion/postpone', { until: dayEnd(date), reason: why }, copy.done);
+    else if (action.kind === 'close_request') void call('plan-request/close', { reason: why }, copy.done);
     else if (action.kind === 'undo') void call('cancellation', { action: 'undo', reason: why } satisfies AdminCancellation, copy.done);
     else void call('cancellation', { action: 'schedule', reason: why, ...(date ? { cancelAt: dayEnd(date) } : {}) } satisfies AdminCancellation, copy.done);
   };
@@ -320,6 +333,7 @@ function ReasonDialog({ detail, action, onClose }: { detail: AdminTenantDetail; 
     >
       <form id="billing-reason-form" onSubmit={submit} noValidate className="flex flex-col gap-4">
         {action.kind === 'void' ? <p>İşletme bu kayıttan önceki aşamasına, paketine ve dönem sonuna döner. Kaydın tamamladığı paket talebi yeniden bekler.</p> : null}
+        {action.kind === 'close_request' ? <p>Ödemesi gelmeyecek talebi kapatır. İşletme isterse panelden yeniden paket seçer. Silme günü yakınsa 30 gün ileri alınır.</p> : null}
         {action.kind === 'cancel' ? (
           <>
             <p>

@@ -392,6 +392,10 @@ const menuToolsRoutes: FastifyPluginAsyncZod = async (app) => {
     async (request) => {
       const auth = tenantAuth(request);
       const t = auth.tenantId;
+      // Kodlaması yanlış okunmuş dosya: bozuk ad menüye yazılmaz, var olan kategoriler de eşleşmez (04 §6.6)
+      if (request.body.csv.includes('\uFFFD')) {
+        throw badRequest('Dosyadaki Türkçe harfler okunamadı. Dosyayı Excel\'de "CSV UTF-8" olarak kaydedip yeniden yükleyin.', undefined, 'csv_encoding');
+      }
       const parsed = parseMenuCsv(request.body.csv, MENU_LIMITS);
       if (!parsed.length) throw badRequest('Dosyada ürün satırı bulunamadı. Biçim: kategori;ürün;açıklama;fiyat', undefined, 'csv_empty');
       if (parsed.length > MAX_IMPORT_ROWS) throw badRequest(`En çok ${MAX_IMPORT_ROWS} satır içe aktarılabilir.`, undefined, 'csv_too_large');

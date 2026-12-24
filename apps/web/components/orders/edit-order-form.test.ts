@@ -36,6 +36,8 @@ describe('sipariş düzeltme isteği', () => {
     expect(editRequest(order, { ...form, paymentMethod: 'meal_card_on_delivery' }, 'payment')).toMatchObject({ kind: 'invalid', errors: { mealCardBrand: 'Markayı seçin.' } });
     expect(editRequest(order, { ...form, changeFor: '' }, 'payment')).toEqual({ kind: 'ok', body: { changeForKurus: null } });
     expect(editRequest(order, { ...form, changeFor: '200' }, 'payment')).toMatchObject({ kind: 'invalid' });
+    // Tutar alanına yazılan telefon numarası sunucuya gitmez
+    expect(editRequest(order, { ...form, changeFor: '05321112233' }, 'payment')).toMatchObject({ kind: 'invalid', errors: { changeForKurus: expect.stringContaining('çok yüksek') } });
   });
 
   it('ürün çıkarma: yalnız azalan satır ve yeni adedi gider, tutar gitmez; sebep ve müşteri onayı zorunlu', () => {

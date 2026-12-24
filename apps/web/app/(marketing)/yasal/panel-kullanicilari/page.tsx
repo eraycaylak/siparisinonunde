@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { KVKK_RIGHTS } from '@siparis/core/legal/kvkk-rights';
 import { pageMetadata } from '@/lib/seo';
 import { LegalPage } from '@/components/marketing/legal-page';
 import { LEGAL_ENTITY, SITE_NAME } from '@/lib/site';
@@ -47,6 +48,7 @@ export default function PanelUsersNoticePage() {
               <li>Ad, telefon, e-posta ve görev: hesabınızın açılması, giriş yapmanız, işletmenin size görev verip ulaşması.</li>
               <li>Parola özeti (parolanın kendisi saklanmaz), oturum, IP adresi ve cihaz bilgisi: hesabınızın korunması.</li>
               <li>Yaptığınız işlemlerin kaydı (örneğin siparişi onaylama, yola çıkma, teslim etme ve saati): siparişin takibi, hata ve kötüye kullanımın araştırılması.</li>
+              <li>Destek adresimize yazdığınız e-postalar: sorunuzun ya da başvurunuzun yanıtlanması.</li>
               <li>Bildirimi açtıysanız cihazınızın bildirim adresi: yeni sipariş ya da teslimat haberinin telefonunuza gelmesi. Bildirimi istediğiniz an kapatabilirsiniz.</li>
             </ul>
           ),
@@ -70,6 +72,7 @@ export default function PanelUsersNoticePage() {
             <>
               <ul>
                 <li>Cloudflare, Inc. (yurt dışı): barındırma, yedekleme ve hizmet e-postalarının iletimi.</li>
+                <li>Google LLC (Gmail, yurt dışı): destek adresimize yazdığınız e-postaların alınması ve yanıtlanması.</li>
                 <li>Netgsm (Türkiye): telefonunuza gönderilen kod ve sipariş uyarısı SMS’leri.</li>
                 <li>
                   İşletmeniz WhatsApp uyarısını sizin telefonunuza açtıysa Meta Platforms ile Twilio Inc. ya da 360dialog GmbH (yurt dışı):
@@ -87,8 +90,8 @@ export default function PanelUsersNoticePage() {
                 <li>Yetkili kamu kurumları: kanunun gerektirdiği durumlarda.</li>
               </ul>
               <p>
-                Cloudflare’e aktarımın dayanağı KVKK m.9 standart sözleşmesidir; imza ve Kurum bildirimi hazırlanıyor, henüz tamamlanmadı. Güncel
-                liste:{' '}
+                Cloudflare’e aktarımın dayanağı KVKK m.9 standart sözleşmesidir; imza ve Kurum bildirimi hazırlanıyor, henüz tamamlanmadı. Gmail’e
+                aktarımın dayanağı da henüz tamamlanmadı. İşletme verisini işleyen sağlayıcıların listesi:{' '}
                 <Link href="/yasal/alt-isleyenler" className="font-semibold underline underline-offset-4">
                   Alt işleyenler
                 </Link>
@@ -102,8 +105,15 @@ export default function PanelUsersNoticePage() {
           body: (
             <ul>
               <li>Oturum bilgisi: oturum süresi bitene kadar (kurye bağlantısıyla girişte 12 saat).</li>
-              <li>İşlem ve güvenlik kayıtları: 2 yıl.</li>
-              <li>Hesap bilgileri: hesabınız açık kaldığı sürece. Silinmesini isterseniz en geç 30 günde sonuçlandırırız.</li>
+              <li>
+                Siparişlerdeki iş kaydınız (onaylama, yola çıkma, teslim ve saati): sipariş kaydı durduğu sürece, işletmenizin aboneliği boyunca.
+              </li>
+              <li>Güvenlik ve denetim kayıtları: 2 yıl.</li>
+              <li>
+                Hesap bilgileri: hesabınız açık kaldığı sürece. Silinmesini isterseniz en geç 30 günde sonuçlandırırız. Çalıştığınız işletme sizi
+                çıkarır ve başka işletmeniz kalmazsa hesap bilgileriniz 30 gün sonra silinir.
+              </li>
+              <li>Destek e-postaları: son yazışmadan itibaren en çok 2 yıl.</li>
               <li>Bildirim adresi: siz bildirimi kapatana kadar.</li>
             </ul>
           ),
@@ -115,11 +125,16 @@ export default function PanelUsersNoticePage() {
         {
           title: 'Haklarınız (KVKK m.11)',
           body: (
-            <p>
-              Bilgilerinizin işlenip işlenmediğini, nasıl kullanıldığını ve kimlere aktarıldığını öğrenebilir; düzeltilmesini, silinmesini
-              isteyebilir, işlemeye itiraz edebilir ve zararınızın giderilmesini talep edebilirsiniz. İş kayıtlarınız için işletmenize,
-              hesabınız için {LEGAL_ENTITY.email} adresine yazın. En geç 30 gün içinde ücretsiz yanıtlanır.
-            </p>
+            <>
+              <ul>
+                {KVKK_RIGHTS.map((right) => (
+                  <li key={right}>{right}</li>
+                ))}
+              </ul>
+              <p>
+                İş kayıtlarınız için işletmenize, hesabınız için {LEGAL_ENTITY.email} adresine yazın. En geç 30 gün içinde ücretsiz yanıtlanır.
+              </p>
+            </>
           ),
         },
       ]}

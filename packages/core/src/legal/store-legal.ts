@@ -6,7 +6,8 @@
 
 import { LEGAL_DOCUMENT_VERSION, MEAL_CARD_BRAND_LABELS, PAYMENT_METHOD_LABELS, isDraftLegalVersion, type MealCardBrand } from '../enums';
 import { formatTLShort } from '../money';
-import { etaRange } from '../pricing';
+import { zonesEtaText } from '../pricing';
+import { KVKK_RIGHTS } from './kvkk-rights';
 import { PLATFORM_DOMAIN as SITE_DOMAIN, PLATFORM_NAME as SITE_NAME } from './platform';
 import {
   contactPhrase,
@@ -79,7 +80,7 @@ export const HOSTING_LOCATION_TEXT = 'başta ABD ve Avrupa Birliği olmak üzere
  */
 export const CROSS_BORDER_TRANSFER_STATUS_TEXT = `Bu aktarımın dayanağı KVKK m.9 uyarınca Kişisel Verileri Koruma Kurulu'nun ilan ettiği standart sözleşmedir (veri işleyenden veri işleyene modülü); Kurum'a bildirimi ${SITE_NAME} yapar. Standart sözleşmenin imzası ve bildirim hazırlanıyor, henüz tamamlanmadı; tamamlandığında tarihler ${SITE_NAME}'in alt işleyen listesinde (${SITE_DOMAIN}/yasal/alt-isleyenler) yayımlanır.`;
 
-/** Platform aydınlatma metni: 5651 trafik kaydının veri sorumlusu Yemek Gelsin'dir (00 §9 madde 5). */
+/** Platform aydınlatma metni: 5651 trafik kaydının (00 §9 madde 5) ve ortak WhatsApp numarasının yönlendirme kaydının (00 §12a madde 8) veri sorumlusu Yemek Gelsin'dir. */
 export const PLATFORM_PRIVACY_NOTICE_URL = `https://${SITE_DOMAIN}/yasal/kvkk-aydinlatma`;
 
 /** Metin sürümü: siparişe bağlanan kabul kaydıyla (legal_acceptances.version) aynı. */
@@ -156,6 +157,10 @@ export function legalDocumentPlainText(d: StoreLegalDocument): string {
 // ---------------------------------------------------------------------------
 // KVKK aydınlatma metni (08 §2.4-B iskeleti; saklama 08 §2.8, aktarım 08 §2.11)
 
+/** WhatsApp bildirimlerinin gerçek içeriği (core/messages/tr.ts M02, M05–M12). Alt işleyen listesi (Meta satırı) aynı kalemleri sayar. */
+const WHATSAPP_CONTENT_TEXT =
+  'Mesajlarda adınız, sipariş numarası, ürünler ve seçenekleri, tutar, ödeme yöntemi, tahmini saat, sipariş durumu, kuryenin adı ve varsa ret ya da iptal sebebi yer alabilir; adresiniz ve telefon numaranız tekrarlanmaz.';
+
 function privacyNotice(i: SellerImprint, store: LegalStore): Pick<StoreLegalDocument, 'intro' | 'sections'> {
   // WhatsApp kipi (00 §9 "Platform künyesi…" madde 6): bağlı numara yoksa link modeli — işletmenin WhatsApp Business'ı
   // kendi kanalıdır, Meta ve iş çözümü sağlayıcısı bizim zincirimizde alıcı değildir.
@@ -163,9 +168,9 @@ function privacyNotice(i: SellerImprint, store: LegalStore): Pick<StoreLegalDocu
   const linkModel = waMode === null;
   const whatsappRecipient =
     waMode === 'shared'
-      ? `Meta Platforms (WhatsApp) ve WhatsApp Business API erişimini sağlayan iş çözümü sağlayıcısı Twilio Inc. (ABD) ya da 360dialog GmbH (Almanya) (yurt dışı): ${SITE_NAME}'in ortak WhatsApp numarası üzerinden yazışma ve sipariş bildirimleri. Bu kanalda mesaj içeriğiniz, telefon numaranız ya da WhatsApp kullanıcı kimliğiniz ve profil adınız yurt dışında işlenir. Adresiniz ve telefon numaranız bildirim mesajlarında tekrarlanmaz; sipariş ayrıntıları yalnız takip sayfasında gösterilir. ${CROSS_BORDER_TRANSFER_STATUS_TEXT}`
+      ? `Meta Platforms (WhatsApp) ve WhatsApp Business API erişimini sağlayan iş çözümü sağlayıcısı Twilio Inc. (ABD) ya da 360dialog GmbH (Almanya) (yurt dışı): ${SITE_NAME}'in ortak WhatsApp numarası üzerinden yazışma ve sipariş bildirimleri. Bu kanalda mesaj içeriğiniz, telefon numaranız ya da WhatsApp kullanıcı kimliğiniz ve profil adınız yurt dışında işlenir. ${WHATSAPP_CONTENT_TEXT} ${CROSS_BORDER_TRANSFER_STATUS_TEXT}`
       : waMode === 'own'
-        ? `Meta Platforms (WhatsApp) ve gerekiyorsa WhatsApp Business API erişimini sağlayan iş çözümü sağlayıcısı (yurt dışı): WhatsApp numaramızın resmi WhatsApp Business Platform'a bağlı olması nedeniyle yazışma ve sipariş bildirimleri. Bu kanalda mesaj içeriğiniz, telefon numaranız ya da WhatsApp kullanıcı kimliğiniz ve profil adınız yurt dışında işlenir. Adresiniz ve telefon numaranız bildirim mesajlarında tekrarlanmaz; sipariş ayrıntıları yalnız takip sayfasında gösterilir. Bu aktarımın KVKK m.9 kapsamındaki dayanağı hazırlanıyor, henüz tamamlanmadı.`
+        ? `Meta Platforms (WhatsApp) ve gerekiyorsa WhatsApp Business API erişimini sağlayan iş çözümü sağlayıcısı (yurt dışı): WhatsApp numaramızın resmi WhatsApp Business Platform'a bağlı olması nedeniyle yazışma ve sipariş bildirimleri. Bu kanalda mesaj içeriğiniz, telefon numaranız ya da WhatsApp kullanıcı kimliğiniz ve profil adınız yurt dışında işlenir. ${WHATSAPP_CONTENT_TEXT} Bu aktarımın KVKK m.9 kapsamındaki dayanağı hazırlanıyor, henüz tamamlanmadı.`
         : null;
   return {
     intro: [
@@ -181,6 +186,13 @@ function privacyNotice(i: SellerImprint, store: LegalStore): Pick<StoreLegalDocu
           p(
             `${linkModel ? 'Sipariş sayfası ve sipariş takip sayfası' : 'Sipariş sayfası, sipariş takip sayfası ve WhatsApp sipariş hattı'} ${SITE_NAME} yazılım altyapısıyla çalışır. ${SITE_NAME}, verilerinizi yalnız bizim adımıza ve talimatımızla işleyen veri işleyendir; verilerinizi kendi amaçları için kullanmaz, başka işletmelerle paylaşmaz.`,
           ),
+          ...(waMode === 'shared'
+            ? [
+                p(
+                  `Ortak WhatsApp numarasının yönlendirme kaydı bunun dışındadır: ${SITE_NAME}, mesajınızı doğru işletmeye iletmek için telefon numaranızı ya da WhatsApp kullanıcı kimliğinizi ve son yazıştığınız işletmeleri tutar. Bu kayıt bakımından veri sorumlusu ${SITE_NAME}'dir, biz değiliz. Süresi ve başvuru yolu: ${PLATFORM_PRIVACY_NOTICE_URL}`,
+                ),
+              ]
+            : []),
         ],
       },
       {
@@ -231,7 +243,7 @@ function privacyNotice(i: SellerImprint, store: LegalStore): Pick<StoreLegalDocu
           list([
             `${SITE_NAME} (yazılım altyapı sağlayıcısı, veri işleyen): sipariş sisteminin işletilmesi.`,
             `${HOSTING_PROVIDER_NAME} (${SITE_NAME}'in barındırma hizmet sağlayıcısı, yurt dışı): sipariş sayfasının, takip sayfasının ve verilerin barındırılması ve yedeklenmesi. Verileriniz ${HOSTING_LOCATION_TEXT}nde işlenir ve saklanır; sipariş sayfasına bağlandığınızda bağlantınız (IP adresiniz dahil) Cloudflare ağından geçer. ${CROSS_BORDER_TRANSFER_STATUS_TEXT}`,
-            "Türkiye'deki SMS hizmet sağlayıcısı: doğrulama kodunun ve WhatsApp kullanılamadığında sipariş durumu SMS'inin gönderilmesi. Bu mesajlarda yalnız telefon numaranız, kod, işletme adı ve takip bağlantısı yer alır; adresiniz gönderilmez.",
+            "Türkiye'deki SMS hizmet sağlayıcısı: doğrulama kodunun ve WhatsApp kullanılamadığında sipariş durumu SMS'inin gönderilmesi. Bu mesajlarda telefon numaranız, işletme adı ve telefonu, doğrulama kodu, sipariş numarası ve durumu, tahmini saat, varsa ret ya da iptal sebebi ve takip bağlantısı yer alabilir; adresiniz ve sipariş ettiğiniz ürünler gönderilmez.",
             ...(whatsappRecipient ? [whatsappRecipient] : []),
             'Kuryemiz ve teslimatı yapan çalışanımız: siparişin teslimi (ad, telefon, adres, sipariş ve ödeme bilgisi).',
             'Teslimat için yol tarifi açıldığında Google LLC (Google Haritalar, yurt dışı): yalnız teslimat adresi ya da konumu; ad ve telefon gönderilmez.',
@@ -282,17 +294,7 @@ function privacyNotice(i: SellerImprint, store: LegalStore): Pick<StoreLegalDocu
         title: 'Haklarınız (KVKK m.11)',
         blocks: [
           p('KVKK m.11 uyarınca veri sorumlusuna başvurarak aşağıdaki haklarınızı kullanabilirsiniz:'),
-          list([
-            'Kişisel verilerinizin işlenip işlenmediğini öğrenme.',
-            'İşlenmişse buna ilişkin bilgi talep etme.',
-            'İşlenme amacını ve amacına uygun kullanılıp kullanılmadığını öğrenme.',
-            'Yurt içinde ya da yurt dışında aktarıldığı üçüncü kişileri bilme.',
-            'Eksik ya da yanlış işlenmişse düzeltilmesini isteme.',
-            'KVKK m.7 çerçevesinde silinmesini ya da yok edilmesini isteme.',
-            'Düzeltme, silme ve yok etme işlemlerinin verilerin aktarıldığı üçüncü kişilere bildirilmesini isteme.',
-            'Münhasıran otomatik sistemlerle analiz edilmesi sonucunda aleyhinize bir sonucun ortaya çıkmasına itiraz etme.',
-            'Kanuna aykırı işleme nedeniyle zarara uğramanız hâlinde zararın giderilmesini talep etme.',
-          ]),
+          list([...KVKK_RIGHTS]),
           p(
             `Başvurunuzu, Veri Sorumlusuna Başvuru Usul ve Esasları Hakkında Tebliğ'e uygun olarak yazılı biçimde ${writtenContactPhrase(i)} iletebilirsiniz; sorularınız için ${i.phone} numaralı telefondan bize ulaşabilirsiniz. Başvurular en geç 30 gün içinde ücretsiz yanıtlanır; işlemin ayrıca bir maliyet gerektirmesi hâlinde Kişisel Verileri Koruma Kurulu'nun belirlediği tarife uygulanabilir.`,
           ),
@@ -311,15 +313,17 @@ function privacyNotice(i: SellerImprint, store: LegalStore): Pick<StoreLegalDocu
 /** Kabul edilen ödeme yöntemleri metni (Faz 1: yalnız kapıda / kasada; online kart yok). */
 export function paymentMethodsText(store: LegalStore): string {
   const b = store.branch;
+  const brands = b.mealCardBrands.map((x) => MEAL_CARD_BRAND_LABELS[x as MealCardBrand] ?? x).filter(Boolean);
   const methods = b.paymentMethods
     .filter((m) => m !== 'online_card' && m !== 'pay_at_counter')
-    .map((m) => PAYMENT_METHOD_LABELS[m].toLocaleLowerCase('tr-TR'));
-  const brands = b.paymentMethods.includes('meal_card_on_delivery')
-    ? b.mealCardBrands.map((x) => MEAL_CARD_BRAND_LABELS[x as MealCardBrand] ?? x).filter(Boolean)
-    : [];
+    .map((m) => `${PAYMENT_METHOD_LABELS[m].toLocaleLowerCase('tr-TR')}${m === 'meal_card_on_delivery' && brands.length ? ` (${brands.join(', ')})` : ''}`);
   const parts: string[] = [];
-  if (methods.length) parts.push(`${methods.join(', ')}${brands.length ? ` (${brands.join(', ')})` : ''}`);
-  if (b.acceptsPickup) parts.push('gel-al siparişlerde kasada ödeme');
+  if (methods.length && (b.acceptsDelivery || !b.acceptsPickup)) parts.push(methods.join(', '));
+  // Gel-al: kasada ödeme her zaman sunulur; öteki yöntemler kapıda değil teslim alırken kullanılır (03 §6)
+  if (b.acceptsPickup) {
+    const atPickup = methods.map((m) => m.replace(/^kapıda /, '')).join(', ');
+    parts.push(`gel-al siparişlerde kasada ödeme${atPickup ? ` ya da teslim alırken ${atPickup}` : ''}`);
+  }
   return parts.length ? `${parts.join('; ')}.` : 'sipariş formunda gösterilir.';
 }
 
@@ -336,12 +340,8 @@ export function zoneLines(store: LegalStore): string[] {
 /** Paket servis süre aralığı (tüm bölgeler, hazırlık + yoğun ek süre dahil): "30–50 dk"; paket yoksa null. */
 export function deliveryEtaText(store: LegalStore): string | null {
   const b = store.branch;
-  if (!b.acceptsDelivery || !store.zones.length) return null;
-  const busy = b.busyExtraMinutes ?? 0;
-  const etas = store.zones.map((z) => z.etaMinutes);
-  const lo = etaRange({ zoneEtaMinutes: Math.min(...etas), prepMinutes: b.prepMinutes, busyExtraMinutes: busy }).minMinutes;
-  const hi = etaRange({ zoneEtaMinutes: Math.max(...etas), prepMinutes: b.prepMinutes, busyExtraMinutes: busy }).maxMinutes;
-  return `${lo}–${hi} dk`;
+  if (!b.acceptsDelivery) return null;
+  return zonesEtaText({ zoneEtaMinutes: store.zones.map((z) => z.etaMinutes), prepMinutes: b.prepMinutes, busyExtraMinutes: b.busyExtraMinutes });
 }
 
 /** Teslim türleri: paket servis (tahmini süre aralığıyla) ve gel-al (şube adresi, hazırlık süresi). */
@@ -367,6 +367,14 @@ const PLATFORM_ROLE_TEXT = `Bu sipariş sayfası ${SITE_NAME} yazılım altyapı
 
 const WITHDRAWAL_BASIS_TEXT =
   "Mesafeli Sözleşmeler Yönetmeliği m.15 uyarınca çabuk bozulabilen malların teslimine ve belirli bir tarihte ya da dönemde yapılması gereken yiyecek-içecek tedarikine ilişkin sözleşmelerde cayma hakkı kullanılamaz.";
+
+/** Onaydan sonra ürün çıkarma (00 §5; 04 §4.12): müşterinin onayı alınır, tutar artmaz, saklanan örnek değişmez. */
+const ITEM_REDUCTION_TEXT = {
+  buyer:
+    'Satıcı, siparişi onayladıktan sonra sizinle görüşüp onayınızı alarak siparişten ürün çıkarabilir ya da adet azaltabilir. Bu durumda tutar yalnız azalır; çıkan ürün ve yeni tutar takip sayfasında gösterilir. Onayladığınız sözleşme örneği değişmez.',
+  contract:
+    'Satıcı, siparişi onayladıktan sonra alıcıyla görüşüp onayını alarak siparişten ürün çıkarabilir ya da adet azaltabilir. Bu durumda tutar yalnız azalır; çıkan ürün ve yeni tutar takip sayfasında gösterilir. Saklanan sözleşme örneği değişmez.',
+};
 
 const DEFECT_TEXT =
   "Teslim edilen ürün ayıplıysa (bozuk, eksik ya da yanlış ürün) durumu hemen satıcıya bildirin. 6502 sayılı Kanun'un 11. maddesindeki seçimlik haklarınız (bedel iadesi, bedelden indirim, ücretsiz onarım ya da değişim) saklıdır.";
@@ -420,11 +428,12 @@ function preInformation(i: SellerImprint, store: LegalStore): Pick<StoreLegalDoc
         blocks: [p(WITHDRAWAL_EXCEPTION_TEXT), p(WITHDRAWAL_BASIS_TEXT), p(DEFECT_TEXT)],
       },
       {
-        title: 'İptal',
+        title: 'İptal ve ürün çıkarma',
         blocks: [
           p(
             'Satıcı siparişinizi onaylamadan önce takip sayfasından siparişi iptal edebilirsiniz. Onaydan sonraki iptal talebi satıcının onayına bağlıdır. Satıcı siparişi onaylamazsa ya da süresi içinde yanıt vermezse sipariş iptal edilir ve size bildirilir; bu durumda ödeme yükümlülüğü doğmaz.',
           ),
+          p(ITEM_REDUCTION_TEXT.buyer),
         ],
       },
       { title: 'Şikâyet ve başvuru yolları', blocks: [p(complaintText(i))] },
@@ -489,18 +498,19 @@ function distanceSalesContract(i: SellerImprint, store: LegalStore): Pick<StoreL
         title: 'Ödeme',
         blocks: [
           p(
-            `Bedel, sipariş formunda seçilen yöntemle teslimatta ya da gel-al siparişlerde kasada doğrudan satıcıya ödenir. Kabul edilen yöntemler: ${paymentMethodsText(store)} Kredi kartıyla taksit yapılmaz. Satıcı, satış belgesini (fiş ya da fatura) mevzuata uygun olarak düzenler.`,
+            `Bedel, sipariş formunda seçilen yöntemle teslimatta ya da gel-al siparişlerde teslim alırken doğrudan satıcıya ödenir. Kabul edilen yöntemler: ${paymentMethodsText(store)} Kredi kartıyla taksit yapılmaz. Satıcı, satış belgesini (fiş ya da fatura) mevzuata uygun olarak düzenler.`,
           ),
         ],
       },
       { title: 'Teslimat', blocks: [list(fulfilmentLines(store)), p('Adres bulunamaz ya da teslim alacak kimse olmazsa satıcı alıcıyı telefonla arar.')] },
       { title: 'Cayma hakkı', blocks: [p(WITHDRAWAL_EXCEPTION_TEXT), p(WITHDRAWAL_BASIS_TEXT)] },
       {
-        title: 'İptal',
+        title: 'İptal ve ürün çıkarma',
         blocks: [
           p(
             'Satıcı siparişi onaylamadan önce alıcı takip sayfasından siparişi iptal edebilir. Onaydan sonraki iptal talebi satıcının onayına bağlıdır. Satıcı, ürünün tükenmesi ya da teslimatın mümkün olmaması hâlinde siparişi iptal edebilir ve bunu alıcıya bildirir; bu durumda alıcıdan ödeme alınmaz.',
           ),
+          p(ITEM_REDUCTION_TEXT.contract),
         ],
       },
       { title: 'Ayıplı ürün', blocks: [p(DEFECT_TEXT)] },
@@ -575,7 +585,7 @@ function transactionGuide(i: SellerImprint, store: LegalStore): Pick<StoreLegalD
             'Sepette ürün adedini değiştirebilir ya da ürünü çıkarabilirsiniz.',
             '"Siparişi tamamla" sayfasında adınızı, telefon numaranızı, teslim türünü, adresinizi ve ödeme yöntemini "Siparişi onayla"ya basmadan önce istediğiniz kadar düzeltebilirsiniz; sipariş özeti her değişiklikte yeniden hesaplanır.',
             '"Siparişi onayla"ya basmadıkça sözleşme kurulmaz ve hiçbir yükümlülük doğmaz; sayfadan çıkmanız yeterlidir.',
-            'Onaydan sonra bir hata fark ederseniz, satıcı siparişi onaylamadan önce takip sayfasından siparişi iptal edip yeniden verebilirsiniz. Satıcı onayladıktan sonraki değişiklik için satıcıyı arayın.',
+            'Onaydan sonra bir hata fark ederseniz, satıcı siparişi onaylamadan önce takip sayfasından siparişi iptal edip yeniden verebilirsiniz. Satıcı onayladıktan sonraki değişiklik için satıcıyı arayın; satıcı onayınızı alarak siparişten ürün çıkarabilir.',
           ]),
         ],
       },

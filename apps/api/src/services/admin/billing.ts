@@ -8,10 +8,10 @@
 // işletmeye dokunulmaz. Kararlar saf fonksiyonda (core/admin/lifecycle), burada satır kilidi altında uygulanır; iş
 // ikinci kez koşarsa aynı gün yeni bir şey yapmaz.
 
-import { localDateString, type LifecycleStage, type SuspensionReason } from '@siparis/core';
+import { localDateString, type LifecycleStage } from '@siparis/core';
 import type { z } from 'zod';
 import type { adminPaymentCreateSchema } from '@siparis/core/admin/contracts';
-import { STAGE_TO_SUBSCRIPTION_STATUS, canTransitionLifecycle, cancellationDue, dunningTarget } from '@siparis/core/admin/lifecycle';
+import { STAGE_TO_SUBSCRIPTION_STATUS, canTransitionLifecycle, cancellationDue, defaultCancelAt, dunningTarget, heldByAdmin } from '@siparis/core/admin/lifecycle';
 import { subscriptionPayments, subscriptionRequests, subscriptions, tenants, type Database } from '@siparis/db';
 import { and, desc, eq, inArray, isNotNull, isNull, lte, ne, sql } from 'drizzle-orm';
 import { audit } from '../../lib/audit';
@@ -30,12 +30,9 @@ type PaymentInput = z.output<typeof adminPaymentCreateSchema>;
 const issue = (path: string, message: string, code: string) => new AppError(400, code, message, { issues: [{ path, message }] });
 
 /** Ödeme bu aşamadan hizmeti açar mı; açmazsa yöneticiye söylenecek sebep. */
-function paymentProblem(stage: LifecycleStage, reason: SuspensionReason | null): string | null {
-  if (stage === 'churned') return 'Kapanmış işletmeye ödeme kaydedilemez. Önce işletmeyi kuruluma alın.';
-  if (stage === 'suspended' && reason !== null && !['payment', 'trial_ended', 'pilot_ended'].includes(reason)) {
-    return 'İşletme ödeme dışı bir sebeple askıda. Önce askıyı kaldırın, sonra ödemeyi kaydedin.';
-  }
-  return null;
+function paymentProblem(t: Pick<typeof tenants.$inferSelect, 'lifecycleStage' | 'suspensionReason'>): string | null {
+  if (t.lifecycleStage === 'churned') return 'Kapanmış işletmeye ödeme kaydedilemez. Önce işletmeyi kuruluma alın.';
+  return heldByAdmin(t) ? 'İşletme ödeme dışı bir sebeple askıda. Önce askıyı kaldırın, sonra ödemeyi kaydedin.' : null;
 }
 
 export async function recordPayment(db: Database, actor: AdminActor, tenantId: string, input: PaymentInput, now: Date = new Date()): Promise<string> {
@@ -49,7 +46,7 @@ export async function recordPayment(db: Database, actor: AdminActor, tenantId: s
 
   return db.transaction(async (tx) => {
     const t = await lockTenant(tx, tenantId);
-    const problem = paymentProblem(t.lifecycleStage, t.suspensionReason ?? null);
+    const problem = paymentProblem(t);
     if (problem) throw conflict('payment_not_allowed', problem);
     const sub = await currentSubscription(tx, t.id);
     if (sub?.cancelRequestedAt) throw conflict('cancellation_pending', 'İşletme iptal istemiş. Devam edecekse önce iptali geri alın.');
@@ -98,8 +95,10 @@ export async function recordPayment(db: Database, actor: AdminActor, tenantId: s
         .where(eq(subscriptionRequests.id, request.id));
     }
 
-    // Kurulumdaki işletme aşamasını korur (yayına çıkmadan "aktif" sayılmaz); ötekiler doğrudan aktif olur
-    const stage: LifecycleStage = canTransitionLifecycle(t.lifecycleStage, 'active') ? 'active' : t.lifecycleStage;
+    // Yayına çıkmamış işletme kurulumda kalır, yayına çıkınca aktif olur (goLive). Kurulumda olup daha önce yayına çıkmış
+    // işletme geri dönendir: yayın işi onu bir daha ele almaz, ödemeyle aktif olmazsa dönem takvimi hiç işlemezdi.
+    const returning = t.lifecycleStage === 'onboarding' && t.webLiveAt !== null;
+    const stage: LifecycleStage = returning || canTransitionLifecycle(t.lifecycleStage, 'active') ? 'active' : t.lifecycleStage;
     await tx
       .update(tenants)
       .set({ lifecycleStage: stage, suspensionReason: stage === 'active' ? null : t.suspensionReason, planCode: input.planCode, version: sql`${tenants.version} + 1` })
@@ -180,10 +179,13 @@ export async function voidPayment(db: Database, actor: AdminActor, tenantId: str
     }
     if (sub) {
       const before = prev?.subscription ?? null;
+      // Kapanış günü geri alınan dönemin sonuysa yeniden hesaplanır; yöneticinin yazdığı özel güne dokunulmaz
+      const cancelMoves = stage !== 'churned' && sub.cancelRequestedAt !== null && sub.cancelAt?.getTime() === last.periodEnd.getTime();
       await tx
         .update(subscriptions)
         .set({
           currentPeriodEnd: last.previousPeriodEnd,
+          ...(cancelMoves ? { cancelAt: defaultCancelAt({ currentPeriodEnd: last.previousPeriodEnd, trialEndsAt: t.trialEndsAt }, now) } : {}),
           ...(prev && stage === prev.lifecycleStage ? { status: before?.status ?? STAGE_TO_SUBSCRIPTION_STATUS[stage] ?? 'trialing' } : {}),
           ...(planBack ? { planCode: before?.planCode ?? planBack.planCode, billingPeriod: before?.billingPeriod ?? null } : {}),
           version: sql`${subscriptions.version} + 1`,
@@ -237,7 +239,7 @@ async function applyStage(tx: Database, t: typeof tenants.$inferSelect, to: Life
   if (sub && status && sub.status !== status) {
     await tx.update(subscriptions).set({ status, version: sql`${subscriptions.version} + 1` }).where(eq(subscriptions.id, sub.id));
   }
-  await syncDataDeletionDate(tx, t.id, now);
+  await syncDataDeletionDate(tx, t.id, now, { closing: to === 'churned' });
   await audit(tx, { tenantId: t.id, action, entityType: 'tenant', entityId: t.id, data: { actorType: 'system', from: t.lifecycleStage, to, ...data } });
 }
 
@@ -254,7 +256,7 @@ export async function runSubscriptionWatch(db: Database, now: Date = new Date())
       const [t] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).for('update');
       if (!t) return false;
       const sub = await currentSubscription(tx, t.id);
-      if (!cancellationDue({ lifecycleStage: t.lifecycleStage, cancelAt: sub?.cancelAt ?? null }, now)) return false;
+      if (!cancellationDue({ lifecycleStage: t.lifecycleStage, suspensionReason: t.suspensionReason ?? null, cancelAt: sub?.cancelAt ?? null }, now)) return false;
       await applyStage(tx, t, 'churned', now, 'tenant.cancelled', { cancelAt: sub!.cancelAt!.toISOString() });
       return true;
     });

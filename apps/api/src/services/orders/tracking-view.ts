@@ -9,11 +9,12 @@ import {
   trackingStatusLabel,
   type OrderStatus,
 } from '@siparis/core';
-import { branches, cancellationRequests, orderItemOptions, orderItems, reviews, users, type Database } from '@siparis/db';
+import { branches, cancellationRequests, orderItemOptions, orderItems, reviews, type Database } from '@siparis/db';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { trackResponseExtSchema, type TrackResponseExt } from '@siparis/core/orders/contracts';
 import { normalizeAlarmPolicy } from './alarm-policy';
 import { loadItemsChanges } from './items-change';
+import { courierDisplayName } from '../staff/invitations';
 import type { TenantRow } from './store-context';
 import type { OrderRow } from './summary';
 import { pendingSmsCode } from './otp-limits';
@@ -87,8 +88,7 @@ export async function buildTrackView(
     .limit(1);
   let courierName: string | null = null;
   if (order.courierUserId && (order.status === 'on_the_way' || order.status === 'delivered')) {
-    const [u] = await db.select({ name: users.name }).from(users).where(eq(users.id, order.courierUserId));
-    courierName = firstName(u?.name);
+    courierName = firstName(await courierDisplayName(db, order.tenantId, order.courierUserId));
   }
 
   const itemsChange = (await loadItemsChanges(db, order.tenantId, [order.id])).get(order.id) ?? null;

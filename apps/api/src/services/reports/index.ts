@@ -9,6 +9,7 @@ import { branches, tenants, type Database } from '@siparis/db';
 import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import { notFound } from '../../lib/errors';
 import { validationError } from '../settings/common';
+import { tenantVisibleName } from '../staff/invitations';
 import { avoidedCommissionKurus, resolveCommissionBp, withVatKurus } from './savings-rate';
 
 const TZ = DEFAULT_TIMEZONE;
@@ -138,14 +139,14 @@ export async function dailyReport(db: Database, scope: Scope, date: string): Pro
   );
   const byCourier = await rows<Record<string, string | number | null>>(
     db,
-    sql`select o.courier_user_id, u.name,
+    sql`select o.courier_user_id, ${tenantVisibleName(scope.tenantId, 'u')} as name,
                count(*) as delivered,
                coalesce(sum(o.total_kurus) filter (where o.payment_method = 'cash_on_delivery'), 0) as cash,
                coalesce(sum(o.total_kurus) filter (where o.payment_method = 'card_on_delivery'), 0) as card,
                coalesce(sum(o.total_kurus) filter (where o.payment_method = 'meal_card_on_delivery'), 0) as meal
           from orders o left join users u on u.id = o.courier_user_id
          where ${where} and o.status = 'delivered' and o.fulfillment_type = 'delivery'
-         group by o.courier_user_id, u.name order by count(*) desc`,
+         group by o.courier_user_id, u.id order by count(*) desc`,
   );
 
   const delivered = num(agg?.delivered);

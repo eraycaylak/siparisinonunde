@@ -149,6 +149,9 @@
     // "1": ayrılan işletmenin verisi, 30 gün önce haber verildikten sonra GERÇEKTEN silinir (15 §13 "Ayrılan işletme").
     // Geri alınamaz. Boşken iş yalnız ne yapacağını imha tutanağına yazar; açmadan önce o satırları denetleyin.
     "TENANT_DELETION_ENABLED": "",
+    // Üyeliksiz hesapları anonimleştiren işin bir turdaki sınırı. Boş = 10. Aşılırsa iş hiçbir hesaba dokunmaz, uyarı gider;
+    // yalnız uyarı incelendikten sonra geçici olarak yükseltin (15 §13 "Üyeliksiz hesaplar").
+    "USER_ANONYMIZE_MAX_PER_RUN": "",
 
     // --- SMS (18 §2) ----------------------------------------------------------------------------------------
     // Doğrulama kodunun kanalı: "sms" (varsayılan; normal SMS, OTP hizmeti gerekmez, iletim raporu okunur) | "otp"

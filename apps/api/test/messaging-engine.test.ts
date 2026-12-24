@@ -2,7 +2,8 @@
 // kara liste/askı, kapalı/duraklatılmış, açık sipariş kartı, medya, echo, kimlik birleştirme.
 // Sessizlik kuralı (2026-10-06): bot açıkken hiçbir mesaj yanıtsız kalmaz — özel yanıt soğumadaysa kısa yardım (M01N).
 
-import { branches, branchEvents, conversations, customers, messages, notifications, openingHours, orders, storefrontLinkTokens, tenants } from '@siparis/db';
+import { branches, branchEvents, conversations, customers, deliveryZones, messages, notifications, openingHours, orders, storefrontLinkTokens, tenants } from '@siparis/db';
+import { deliveryEtaText } from '@siparis/core/legal/store-legal';
 import { and, eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { enqueueJob } from '../src/lib/jobs';
@@ -90,6 +91,44 @@ describe('karşılama ve sıklık (12 sa / 30 dk)', () => {
     // SSE: gelen + giden mesaj olayları
     const evs = await ctx.db.select().from(branchEvents).where(and(eq(branchEvents.branchId, t.branchId), eq(branchEvents.type, 'conversation.message')));
     expect(evs.filter((e) => (e.payload as { conversationId?: string }).conversationId === conv!.id).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('teslimat süresi vitrindekiyle aynıdır (hazırlık ve yoğunluk dahil); paket kapalıysa yazılmaz', async () => {
+    const x = await setupWaTenant(ctx, { name: 'Süre Pide' });
+    const zone = { tenantId: x.tenantId, branchId: x.branchId, kind: 'neighborhoods' as const, feeKurus: 0, minOrderKurus: 15000 };
+    await ctx.db.insert(deliveryZones).values([
+      { ...zone, name: 'Yakın', neighborhoods: ['Çarşı'], etaMinutes: 25 },
+      { ...zone, name: 'Uzak', neighborhoods: ['Erdoğan Akdağ'], etaMinutes: 45 },
+    ]);
+    const branch = (set: Partial<typeof branches.$inferInsert>) => ctx.db.update(branches).set(set).where(eq(branches.id, x.branchId));
+    await branch({ defaultPrepMinutes: 20, acceptsDelivery: true, busyExtraMinutes: 0 });
+    const welcome = async (phone = nextPhone()) => {
+      await inbound(ctx, x.account, { phone }, text('merhaba'));
+      return (await lastOut(ctx.db, (await conversationFor(ctx.db, x.account, phone))!.id))!.body!;
+    };
+    const storeEta = async () => deliveryEtaText((await ctx.request({ method: 'GET', url: `/api/v1/store/${x.slug}` })).json());
+
+    expect(await storeEta()).toBe('45–75 dk');
+    expect(await welcome()).toContain('Tahmini teslimat 45–75 dk · Minimum sepet 150 TL');
+
+    await branch({ busyExtraMinutes: 15, busyUntil: new Date(Date.now() + HOUR) });
+    expect(await storeEta()).toBe('60–90 dk');
+    expect(await welcome()).toContain('Şu an yoğunuz, tahmini teslimat 60–90 dk.');
+
+    // Tekrar gelen müşteri (M02): aynı aralık; paket servis kapalıyken teslimat süresi yazılmaz
+    const returning = async () => {
+      const phone = nextPhone();
+      const [c] = await ctx.db.insert(customers).values({ tenantId: x.tenantId, phoneE164: phone, name: 'Ayşe' }).returning();
+      await ctx.createOrder({ tenantId: x.tenantId, branchId: x.branchId, status: 'delivered', extra: { customerId: c!.id, customerPhone: phone } });
+      return welcome(phone);
+    };
+    const m02 = await returning();
+    expect(m02).toContain('Tekrar hoş geldiniz');
+    expect(m02).toContain('tahmini teslimat 60–90 dk');
+    await branch({ acceptsDelivery: false, acceptsPickup: true });
+    const pickup = await returning();
+    expect(pickup).toContain('Tekrar hoş geldiniz');
+    expect(pickup).not.toContain('teslimat');
   });
 
   it('karşılama soğumasında yanıtsız kalmaz: M01N, 30 dk sonra M01K, 12 sa sonra tam karşılama (aydınlatmasız)', async () => {

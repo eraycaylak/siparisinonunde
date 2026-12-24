@@ -5,7 +5,7 @@
 // Tenant yalıtımı: her sorgu çağıranın verdiği `tenantId` ile sınırlıdır; kimlik gövdeden gelmez.
 
 import { LEGAL_DOCUMENT_VERSION, RENEWAL_RULES, SELECTABLE_PLANS, planPrice, type PanelSubscription, type PlanRequestInput } from '@siparis/core';
-import { CANCELLABLE_STAGES, STAGE_TO_SUBSCRIPTION_STATUS, defaultCancelAt } from '@siparis/core/admin/lifecycle';
+import { CANCELLABLE_STAGES, DATA_EXPORT_WINDOW_DAYS, STAGE_TO_SUBSCRIPTION_STATUS, defaultCancelAt, heldByAdmin } from '@siparis/core/admin/lifecycle';
 import { subscriptionPayments, subscriptionRequests, subscriptions, tenants, type Database } from '@siparis/db';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { channelDelivers, type Config } from '../../config';
@@ -31,13 +31,9 @@ export async function pendingPlanRequest(db: Database, tenantId: string) {
   return r ?? null;
 }
 
-/** Ödeme dışı bir sebeple askıdaki işletme kendi başına paket seçemez ve kapatamaz (kayıt delil olabilir): destekle görüşür. */
-const planBlocked = (t: Pick<TenantRow, 'lifecycleStage' | 'suspensionReason'>): boolean =>
-  t.lifecycleStage === 'suspended' && t.suspensionReason !== null && !['payment', 'trial_ended', 'pilot_ended'].includes(t.suspensionReason);
-
 const cancelProblem = (t: TenantRow, sub: SubscriptionRow | undefined): string | null => {
   if (sub?.cancelRequestedAt && t.lifecycleStage !== 'churned') return 'İptal talebiniz zaten alındı.';
-  return CANCELLABLE_STAGES.includes(t.lifecycleStage) && !planBlocked(t) ? null : 'Bu aşamada iptal edilecek bir aboneliğiniz yok. Sorunuz varsa bize yazın.';
+  return CANCELLABLE_STAGES.includes(t.lifecycleStage) && !heldByAdmin(t) ? null : 'Bu aşamada iptal edilecek bir aboneliğiniz yok. Sorunuz varsa bize yazın.';
 };
 
 export async function loadPanelSubscription(db: Database, config: Config, tenantId: string, opts: { canAct: boolean; now?: Date }): Promise<PanelSubscription> {
@@ -89,7 +85,7 @@ export async function loadPanelSubscription(db: Database, config: Config, tenant
       periodEnd: p.periodEnd.toISOString(),
       invoiceNo: p.invoiceNo ?? null,
     })),
-    canRequestPlan: opts.canAct && !planBlocked(t),
+    canRequestPlan: opts.canAct && !heldByAdmin(t),
     canCancel: opts.canAct && cancelProblem(t, sub) === null,
     canUndoCancel: opts.canAct && Boolean(sub?.cancelRequestedAt) && t.lifecycleStage !== 'churned',
   };
@@ -120,7 +116,7 @@ export async function requestPlan(
   }
   return db.transaction(async (tx) => {
     const t = await lockTenant(tx, ctx.tenantId);
-    if (planBlocked(t)) throw conflict('subscription_suspended', 'Hesabınız ödeme dışında bir sebeple askıda. Paket seçmeden önce bize yazın.');
+    if (heldByAdmin(t)) throw conflict('subscription_suspended', 'Hesabınız ödeme dışında bir sebeple askıda. Paket seçmeden önce bize yazın.');
     const sub = await currentSubscription(tx, t.id);
     // Yeniden paket seçen sahip kalıyor demektir: bekleyen iptal de geri alınır (onay penceresi ve e-posta bunu yazar).
     // Durmasaydı ödeme kaydedilemez, iptal günü gelince hesap kapanırdı. Yukarıdaki kontroller geçmezse iptal durur.
@@ -166,7 +162,14 @@ export async function requestPlan(
   });
 }
 
-export async function withdrawPlanRequest(db: Database, ctx: Actor & { tenantId: string; now?: Date }): Promise<void> {
+/** Kapanan talep ya da iptal kaydı silmeyi serbest bırakabilir: veri en erken `from` + 30 gün silinir. Tarih yalnız ileri alınır. */
+async function keepDataAtLeast30Days(tx: Database, t: TenantRow, from: Date): Promise<void> {
+  const earliest = new Date(from.getTime() + DATA_EXPORT_WINDOW_DAYS * 86_400_000);
+  if (t.dataDeletionAt && t.dataDeletionAt < earliest) await tx.update(tenants).set({ dataDeletionAt: earliest }).where(eq(tenants.id, t.id));
+}
+
+/** Bekleyen talebi kapatır: sahip vazgeçer ya da ödemesi gelmeyeceği anlaşılan talebi yönetici gerekçeyle kapatır. */
+export async function withdrawPlanRequest(db: Database, ctx: Actor & { tenantId: string; via: 'panel' | 'admin'; reason?: string; now?: Date }): Promise<void> {
   const now = ctx.now ?? new Date();
   await db.transaction(async (tx) => {
     const t = await lockTenant(tx, ctx.tenantId);
@@ -176,7 +179,16 @@ export async function withdrawPlanRequest(db: Database, ctx: Actor & { tenantId:
       .where(and(eq(subscriptionRequests.tenantId, t.id), eq(subscriptionRequests.status, 'pending')))
       .returning({ id: subscriptionRequests.id });
     if (!row) throw conflict('no_pending_request', 'Bekleyen bir paket talebiniz yok.');
-    await audit(tx, { tenantId: t.id, ...pick(ctx), action: 'subscription.plan_request_withdraw', entityType: 'subscription_request', entityId: row.id });
+    // Talep silmeyi durduruyordu; kapanınca veri ertesi gün silinmesin
+    await keepDataAtLeast30Days(tx, t, now);
+    await audit(tx, {
+      tenantId: t.id,
+      ...pick(ctx),
+      action: 'subscription.plan_request_withdraw',
+      entityType: 'subscription_request',
+      entityId: row.id,
+      data: { via: ctx.via, ...(ctx.reason ? { reason: ctx.reason } : {}) },
+    });
   });
 }
 
@@ -222,6 +234,8 @@ export async function scheduleCancellation(tx: Database, input: ScheduleCancelIn
     .update(subscriptionRequests)
     .set({ status: 'withdrawn', resolvedAt: now })
     .where(and(eq(subscriptionRequests.tenantId, t.id), eq(subscriptionRequests.status, 'pending')));
+  // Hizmet `cancel_at`e kadar sürer; veri ondan önce ve kapanıştan sonraki 30 gün dolmadan silinmesin
+  await keepDataAtLeast30Days(tx, t, cancelAt > now ? cancelAt : now);
   await audit(tx, {
     tenantId: t.id,
     ...pick(input.actor),

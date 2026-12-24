@@ -94,7 +94,7 @@ flowchart LR
 | Öğe | Görünüm | Dokununca |
 |---|---|---|
 | Şube adı | "Kardeşler Döner · Kadıköy" (Faz 2'de şube seçici) | — |
-| **Sipariş alma durumu** (`ordering_state`) | [yeşil nokta] Sipariş alıyor · [turuncu nokta] Yoğun (+15 dk) · [duraklat ikonu] Durduruldu (20.15'e kadar) · [gri nokta] Kapalı (11.00'de açılır) | Durum sayfası (§4.10) |
+| **Sipariş alma durumu** (`ordering_state`) | [yeşil nokta] Sipariş alıyor · [turuncu nokta] Yoğun (+15 dk) · [duraklat ikonu] Durduruldu (20.15'e kadar) · [gri nokta] Kapalı (11.00'de açılır). Sayfa yayına çıkmadıysa (`web_live_at` boş) "Sipariş alıyor"/"Yoğun" yerine **"Yayında değil"** yazar | Durum sayfası (§4.10); "Yayında değil" iken sahip ve yönetici için kurulum |
 | Ses | [ses ikonu] Açık / [ses kapalı ikonu] **Ses kapalı** (kırmızı) | Vardiya başlat ekranı |
 | Bağlantı | ● Canlı / ◐ Bağlanıyor / [bağlantı yok ikonu] Bağlantı yok | Bağlantı ayrıntısı (§4.17) |
 | WhatsApp | Yalnız sorun varsa: [uyarı ikonu] WhatsApp | P-25 sağlık kartı |
@@ -210,6 +210,8 @@ flowchart TD
 | 7 | **Test siparişi** | "Kendi telefonunuzla bu QR'ı okutun, 1 ürün seçip sipariş verin." Panel "ding" çalar, kart belirir, esnaf **Onayla · 30 dk**'ya basar, telefonuna "Onaylandı" mesajı düşer. Test siparişi raporlara ve faturalamaya girmez (`test_kind = 'onboarding_test'`, [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §5); alarm zinciri kısaltılmış çalışır (§3.4.3) | 1 dk | `wa_test_done` |
 | 8 | **Canlıya geç** | Kontrol listesi (§3.4.4) + "Canlıya geç" butonu; WhatsApp hazır değilse web siparişiyle (Kapı 1) devam | 30 sn | `live` (veya `web_live`) |
 | 9 | **Müşterine duyur** | QR/afiş/paket kartı oluşturucuya kısayol, Instagram/Google/WhatsApp profil linklerini kopyala (§12) | 1 dk | — |
+
+**Kaydedilmemiş değişiklik:** bir adımda kaydedilmemiş yazı varken başka adıma geçmek ya da kurulumdan çıkmak önce sorar ("Kal" / "Kaydetmeden geç"); sekme kapatılırken tarayıcı uyarır. Bu sırada sayfa kendiliğinden yayına çıkarsa ekran değişmez, yalnız bildirim gösterilir.
 
 ### 3.4 Adım ayrıntıları
 
@@ -438,6 +440,8 @@ Zamanlamalar [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §10'daki **ka
 - **Açık kalan siparişler:** tahmini saatinin üzerinden 3 saatten çok geçmiş açık siparişler sütunlardan çıkar, üstteki "Açık kalan siparişler" kutusunda toplanır; tek tek ya da toplu "Teslim edildi" / "İptal et" ile kapatılır (`POST /panel/orders/close-stale`). Kendiliğinden kapanmaz; kapatırken müşteriye mesaj gitmez. "Teslim edildi" ödemeyi alınmış sayar ve ciroya yazar; onay penceresi bunu söyler. Tek seferde en çok 100 sipariş kapanır.
 
 ### 4.9 Onay sonrası iptal ve müşteri iptal talebi
+
+> **Mesaj gitmeyecek müşteri:** siparişin `status_notify_channel` değeri `none` ise (ör. bildirim onayı olmayan telefon siparişi) ret ve iptal pencereleri mesaj sözü vermez; "Bu müşteriye mesaj gitmez, telefonla arayın" yazar ve arama bağlantısı gösterir (`customerNotifiable`).
 - **İşletme iptali** (`accepted` ve sonrası): ⋯ → **İptal et** → sebep çipleri → **onay penceresi** (geri alınamaz):
 
 | Çip | `cancel_reason` |
@@ -712,7 +716,7 @@ Kurallar [12](12-marka-tasarim-ve-kullanilabilirlik.md) §11.1'dedir; burada can
 |---|---|
 | Ad* | ≤ 60 karakter |
 | Açıklama | ≤ 300 karakter |
-| Fiyat* | **KDV dahil** TL; kuruş hassasiyeti; 0 TL yalnız "ikram" işaretiyle [T] ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.5) |
+| Fiyat* | **KDV dahil** TL; kuruş hassasiyeti; 0 TL kaydedilirken onay istenir: "Bu ürün 0,00 TL'den satılacak" (CSV önizlemesinde satırda yazar); ayrı "ikram" işareti Faz 1'de yoktur ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.5) |
 | KDV oranı | Varsayılan %10 (restoran hizmeti; mali müşavir teyidi); ürün bazında değişir |
 | Porsiyon / gramaj | Opsiyonel metin ("200 gr", "1,5 porsiyon") |
 | Alerjen etiketleri | 14 ana alerjen çipi (gluten, süt, yumurta, fıstık, susam…); ürün özelliğidir, müşteri verisi değildir |
@@ -727,6 +731,7 @@ Kurallar [12](12-marka-tasarim-ve-kullanilabilirlik.md) §11.1'dedir; burada can
 
 - **Alkol/tütün seçeneği:** adı (ya da grubunun adı) yasak ürün kelimesine uyan seçenek kendiliğinden "internetten satılamaz" olur, vitrinde ve telefon siparişinde görünmez. Yanlışsa işletme sebep yazarak açar (denetim kaydı). Zorunlu grupta satılabilir seçenek kalmazsa panel uyarır; ürün vitrinde "tükendi" görünür. Daha önce eklenmiş şüpheli **ürünler** otomatik kapatılmaz, "Denetleyin" rozetiyle gösterilir.
 - Grup: ad, tür (**tek seçim** / **çoklu seçim**), **min**, **max**, zorunlu (min ≥ 1), seçenekler (ad, fiyat farkı ±, varsayılan, tükendi).
+- **Porsiyon farkı boş geçilmez:** Porsiyon şablonunda "1,5 porsiyon"un fiyat farkı boş gelir ve yazılmadan kaydedilmez (fark yoksa 0 yazılır). Öbür şablonlarda fark 0'dır.
 - Hazır şablonlar: Porsiyon (1/1), Ekmek (1/1), Ekstralar (0/5), **Çıkarılacaklar** (0/10, fiyat 0, fişte büyük harf), Acı (0/1), Menü içeceği (1/1) (A05 §3.5).
 - Bir grup birden çok ürüne bağlanır; grupta yapılan değişiklik bağlı tüm ürünlere yansır ("Bu grup 12 üründe kullanılıyor").
 - Doğrulama: `min ≤ max`, zorunlu grupta en az 1 aktif seçenek; tüm seçenekleri tükenen zorunlu grup ürünü otomatik satış dışı yapar ve uyarır.
@@ -754,6 +759,7 @@ Enflasyon ortamında esnafın paneli her gün açmasının ikinci nedeni (A05 §
 - **Faz kararı:** [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) ve D06 bu konuda faz vermez; Faz 1 kapsamıyla ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §11 "menü") çelişmeyecek şekilde **Faz 1 temel** (düz ürün listesi, seçenek grupsuz; [09](09-yol-haritasi-ve-sprint-plani.md) S6-16, "C" önceliği: kapasite yetmezse Faz 2'ye kayar, bu arada Excel dosyası "Biz kuralım" ile ekibe gönderilir), **Faz 2 tam** (seçenek gruplarıyla; [09](09-yol-haritasi-ve-sprint-plani.md) F2-04).
 - **[Faz 1] temel:** şablon indir (.xlsx/.csv): kategori, ürün adı, açıklama, fiyat, KDV, porsiyon, alerjenler, WhatsApp'ta satılamaz, satış durumu, ürün kodu. Yükle → doğrulama önizlemesi (hatalı satırlar kırmızı, sebep yazılı) → mod seçimi: **Yeni ekle** / **Ürün koduyla güncelle** → içe aktar. Dışa aktar: aynı biçim.
 - Alkol/tütün kelimeleri içe aktarmada bayrak önerir (D02 §9.2).
+- **Dosya kodlaması:** UTF-8 (BOM'lu ya da BOM'suz), UTF-16 (BOM'lu) ve Windows-1254 (Türkçe Excel'in "CSV" seçeneği) okunur. Harfler kesin bozuksa önizleme açılmaz; emin olunamazsa önizlemede uyarı çıkar. Çözülememiş harf (U+FFFD) içeren metni sunucu da reddeder (`csv_encoding`).
 - **Yalnız taslak (uygulandı 12.12.2026; [00](00-kararlar-ve-sozluk.md) §9 "Kırmızı çizgi korumaları" madde 1):** yüklenen dosya menüye doğrudan yazılmaz. Panel önce **taslağı** gösterir ("Taslak: henüz menünüzde yayınlanmadı"; yeni / güncellenecek / değişmeyen / hatalı satırlar, güncellenecek üründe eski fiyatın üstü çizili). Yayın için `owner`/`manager` kendi hesabıyla "Ürünleri ve fiyatları kontrol ettim; menümde yayınlanmasını onaylıyorum." kutusunu işaretleyip **Onayla ve yayınla** der. Sunucu onayı taslağın özetine bağlar; menü arada değiştiyse yayın reddedilir ve güncel taslak yeniden gösterilir. Onay, onaylayan kişi ve ürün başına eski/yeni fiyatla denetim kaydına yazılır. Destek görünümü taslak hazırlayamaz ve yayınlayamaz. İleride eklenecek fotoğraf/PDF/AI içe aktarımı ve ekibin concierge aracı da aynı taslak → yetkili onayı kapısından geçer.
 - **[Faz 2]** seçenek gruplarıyla tam içe/dışa aktarma; **[Faz 2]** "Pazaryeri menümü getir" (işletmenin **kendi** ekran görüntüsü/PDF'i, AI ile; kazıma yok, A05 P-MNU-10).
 
@@ -828,7 +834,7 @@ Salt-okunur abonelik modunda (G+10 ya da deneme bitişi + 3 gün) **online sipar
 
 ### 7.5 Teslimat bölgeleri (P-17)
 - **Harita** (MapLibre + Terra Draw, D06 §10.2): **yarıçap** (varsayılan 3 km) veya **poligon** çizimi; bölgeler renkli ve isimli ("Yakın", "Moda", "Uzak").
-- Bölge alanları: ad, teslimat ücreti, **min. sepet**, **ücretsiz teslimat eşiği** (opsiyonel), **tahmini süre (dk)**, öncelik, aktif.
+- Bölge alanları: ad, teslimat ücreti, **min. sepet**, **ücretsiz teslimat eşiği** (opsiyonel), **tahmini süre (dk)**, öncelik, aktif. Tahmini süre **yalnız yol süresidir**; şubenin hazırlık süresi buna eklenir. Alanın altında müşterinin göreceği aralık yazılır.
 - Örtüşen bölgelerde öncelik uygulanır; örtüşme görsel olarak uyarılır.
 - **"Bu adrese teslimat var mı?"** test kutusu: adres yaz veya pin bırak → "Evet · Moda bölgesi · 25 TL · min. 200 TL · 35 dk".
 - Gel-al: aç/kapa, hazırlık süresi.
@@ -838,6 +844,7 @@ Salt-okunur abonelik modunda (G+10 ya da deneme bitişi + 3 gün) **online sipar
 
 ### 7.6 Ödeme yöntemleri (P-18)
 - Teslim türüne göre aç/kapa: Paket → Kapıda nakit, Kapıda kart ("Kurye POS cihazı getirecek"), Kapıda yemek kartı (markalar: Multinet, Pluxee, Edenred, Setcard, Metropol — yalnız işaretlenenler müşteriye görünür); Gel-al → Kasada öde.
+- **Şubede gel-al açıksa "Kasada öde" açık ve kilitlidir** ("Gel-al siparişlerinde her zaman sunulur"); ilk kayıtta `payment_methods` içine de yazılır. Paket servis açıksa en az bir kapıda yöntem açık olmalıdır.
 - Nakit para üstü çipleri: varsayılan "Tam para / 200 / 500 / 1.000 / Diğer".
 - Bilgi satırı: "Kapıda kartla ödemeye ek ücret eklenemez" ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.5).
 - **[Faz 2]** Online kart: işletmenin **kendi** PayTR (sonra iyzico) hesabını bağlama; para doğrudan işletmeye gider; taksit kapalı ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §9; bu dokümanda §13).

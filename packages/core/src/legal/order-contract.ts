@@ -7,7 +7,7 @@ import { z } from 'zod';
 import {
   FULFILLMENT_TYPE_LABELS,
   MEAL_CARD_BRAND_LABELS,
-  PAYMENT_METHOD_LABELS,
+  paymentMethodLabel,
   type FulfillmentType,
   type MealCardBrand,
   type PaymentMethod,
@@ -80,7 +80,7 @@ export function buildOrderContract(i: OrderContractInput): OrderContractBody {
               { label: 'Sipariş no', value: `#${i.number}` },
               { label: 'Onay zamanı', value: when },
               { label: 'Teslim türü', value: FULFILLMENT_TYPE_LABELS[i.fulfillmentType] },
-              { label: 'Ödeme yöntemi', value: `${PAYMENT_METHOD_LABELS[i.paymentMethod]}${brand}` },
+              { label: 'Ödeme yöntemi', value: `${paymentMethodLabel(i.paymentMethod, i.fulfillmentType)}${brand}` },
             ],
           },
         ],

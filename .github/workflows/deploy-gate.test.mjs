@@ -225,9 +225,10 @@ test('Cloudflare yolunda duman testi kırmızıysa otomatik geri alma var', () =
   assert.ok(has(text, '$GITHUB_STEP_SUMMARY'), 'geri alma sonucu iş akışı özetine yazılmalı');
 });
 
-test('Cloudflare duman testi kayıt formunu metne değil sabit alana bakarak tanır ve alan formda vardır', () => {
+test('duman testleri kayıt formunu metne değil sabit alana bakarak tanır ve alan formda vardır', () => {
   const yml = read('.github/workflows/deploy-dev-cloudflare.yml');
   assert.match(yml, /grep -q 'name="website"' <<< "\$page" \|\| fail "\/panel\/kayit/);
+  assert.match(read('.github/workflows/deploy-production.yml'), /panel\/kayit" \| grep 'name="website"' > \/dev\/null \|\| fail "\/panel\/kayit/);
   assert.match(read('apps/web/components/auth/signup-form.tsx'), /name="website"/);
   // Kapalı kayıt ekranında form çizilmez: alan sayfanın kendisinde durmamalı
   assert.doesNotMatch(read('apps/web/app/panel/kayit/page.tsx'), /name="website"/);

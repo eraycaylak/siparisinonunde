@@ -219,7 +219,39 @@ describe('dönem sonunda iptal', () => {
   });
 });
 
+describe('ödeme dışı askıda bekleyen iptal', () => {
+  it('kapanış durur, askı sebebi silinmez; askı kalkınca ertesi günkü tur iptali işler', async () => {
+    await adminPost(a.tenantId, 'payments', payment());
+    await post(a.ownerCookie, 'cancel', { confirm: true });
+    expect((await patch(a.tenantId, { lifecycleStage: 'suspended', suspensionReason: 'legal' })).statusCode).toBe(200);
+    expect((await runSubscriptionWatch(ctx.db, inDays(31))).churned).toEqual([]);
+    expect(await tenantRow(a.tenantId)).toMatchObject({ lifecycleStage: 'suspended', suspensionReason: 'legal', dataDeletionAt: null });
+    expect((await patch(a.tenantId, { lifecycleStage: 'active' })).statusCode).toBe(200);
+    expect((await runSubscriptionWatch(ctx.db, inDays(32))).churned).toEqual([a.tenantId]);
+  });
+});
+
 describe('geri dönen işletme', () => {
+  it('daha önce yayındaysa ödemeyle doğrudan aktif olur: dönem bitince takvim işler, sahibi iptal edebilir, geri almada kuruluma döner', async () => {
+    await ctx.db.update(tenants).set({ lifecycleStage: 'churned', webLiveAt: inDays(-90), liveAt: inDays(-90) }).where(eq(tenants.id, a.tenantId));
+    await ctx.db.update(subscriptions).set({ status: 'cancelled' }).where(eq(subscriptions.tenantId, a.tenantId));
+    expect((await patch(a.tenantId, { lifecycleStage: 'onboarding' })).statusCode).toBe(200);
+    const paid = (await adminPost(a.tenantId, 'payments', payment())).json();
+    expect(paid).toMatchObject({ tenant: { lifecycleStage: 'active' }, subscription: { status: 'active' } });
+    expect((await get(a.ownerCookie)).canCancel).toBe(true);
+    expect((await runSubscriptionWatch(ctx.db, inDays(31))).pastDue).toEqual([a.tenantId]);
+    const back = await adminPost(a.tenantId, `payments/${paid.billing.payments[0].id}/void`, { reason: 'başka işletmenin havalesi' });
+    expect(back.json()).toMatchObject({ tenant: { lifecycleStage: 'onboarding' }, subscription: { currentPeriodEnd: null } });
+  });
+
+  it('kurulumda ödemesi kayıtlı işletme denemeye alınamaz (ödenmiş dönem yanmaz); dönemi yoksa alınır', async () => {
+    for (const t of [a, b]) await ctx.db.update(tenants).set({ lifecycleStage: 'onboarding', webLiveAt: null, liveAt: null }).where(eq(tenants.id, t.tenantId));
+    await adminPost(a.tenantId, 'payments', payment());
+    expectError(await patch(a.tenantId, { lifecycleStage: 'trial' }), 409, 'paid_period');
+    expect(await subRow(a.tenantId)).toMatchObject({ status: 'active' });
+    expect((await patch(b.tenantId, { lifecycleStage: 'trial' })).statusCode).toBe(200);
+  });
+
   it('denemesi biterse eski aboneliğin dönemi gecikme saydırmaz, silme günü deneme bitişinden 90 gün sonradır', async () => {
     const paidUntil = inDays(2);
     await setStage(a.tenantId, 'active', paidUntil);
@@ -313,6 +345,19 @@ describe('elle ödeme kaydı', () => {
     expect((await adminPost(a.tenantId, 'payments', payment())).json()).toMatchObject({ tenant: { lifecycleStage: 'active' }, billing: { pendingRequest: null } });
   });
 
+  it('iptal bekliyorsa kapanış günü geri alınan dönemden denemenin sonuna döner; yöneticinin yazdığı özel gün korunur', async () => {
+    const trialEnd = inDays(10);
+    await ctx.db.update(tenants).set({ trialEndsAt: trialEnd });
+    const scenario = async (t: TestTenant, cancel: () => Promise<unknown>) => {
+      const paid = (await adminPost(t.tenantId, 'payments', payment({ periodEnd: inDays(365).toISOString(), billingPeriod: 'yearly' }))).json();
+      await cancel();
+      return (await adminPost(t.tenantId, `payments/${paid.billing.payments[0].id}/void`, { reason: 'yanlış işletme' })).json().subscription;
+    };
+    expect(await scenario(a, () => post(a.ownerCookie, 'cancel', { confirm: true }))).toMatchObject({ status: 'trialing', cancelAt: trialEnd.toISOString() });
+    const custom = inDays(20).toISOString();
+    expect(await scenario(b, () => adminPost(b.tenantId, 'cancellation', { action: 'schedule', cancelAt: custom, reason: 'e-posta ile istedi' }))).toMatchObject({ cancelAt: custom });
+  });
+
   it('geri alma askıya döndürür; araya giren aşama ve paket kararını ezmez', async () => {
     const voidLast = async (id: string) => {
       const [p] = await ctx.db.select().from(subscriptionPayments).where(and(eq(subscriptionPayments.tenantId, id), isNull(subscriptionPayments.voidedAt)));
@@ -336,7 +381,7 @@ describe('elle ödeme kaydı', () => {
     });
   });
 
-  it('yetki, tarih ve aşama kuralları; kurulumdaki işletme aşamasını korur', async () => {
+  it('yetki, tarih ve aşama kuralları; hiç yayına çıkmamış işletme aşamasını korur', async () => {
     for (const role of ['platform_admin', 'support_agent', 'sales_rep'] as const) {
       expect((await adminPost(a.tenantId, 'payments', payment(), admin[role].cookie)).statusCode, role).toBe(403);
     }
@@ -344,7 +389,7 @@ describe('elle ödeme kaydı', () => {
     expectError(await adminPost(a.tenantId, 'payments', payment({ periodEnd: inDays(500).toISOString() })), 400, 'invalid_period');
     await setStage(a.tenantId, 'suspended', null, 'abuse');
     expectError(await adminPost(a.tenantId, 'payments', payment()), 409, 'payment_not_allowed');
-    await ctx.db.update(tenants).set({ lifecycleStage: 'onboarding' }).where(eq(tenants.id, b.tenantId));
+    await ctx.db.update(tenants).set({ lifecycleStage: 'onboarding', webLiveAt: null, liveAt: null }).where(eq(tenants.id, b.tenantId));
     expect((await adminPost(b.tenantId, 'payments', payment())).json().tenant.lifecycleStage).toBe('onboarding');
     const c = await ctx.createTenantWithOwner();
     await post(c.ownerCookie, 'cancel', { confirm: true });

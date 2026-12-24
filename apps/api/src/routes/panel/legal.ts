@@ -1,5 +1,6 @@
 // İşletmenin sözleşme kabulleri (00 §9 "DPA kabul kaydı"; 08 §2.2, §7.4; 14 §6.3).
-// GET  /panel/legal/dpa         → işletmenin DPA durumu + bu oturum kabul edebilir mi (yalnız owner)
+// GET  /panel/legal/dpa         → işletmenin DPA durumu + bu oturum kabul edebilir mi (yalnız owner). Yaklaşan değişiklik
+//   varsa ilk gösterim anı kaydedilir: panel bandı bu yanıttan çizilir (services/legal/notices.ts)
 // POST /panel/legal/dpa/accept  → yürürlükteki sürümü kabul (yalnız owner, kişisel oturum; denetim kaydı).
 //   `acceptTerms: true` ise kullanım koşulları (`abonelik`) satırı da yazılır (ekran iki belgeyi birlikte gösterir)
 //
@@ -24,7 +25,9 @@ const panelLegalRoutes: FastifyPluginAsyncZod = async (app) => {
     async (request) => {
       const auth = tenantAuth(request);
       const status = await loadDpaStatus(app.db, auth.tenantId);
-      return { ...status, canAccept: auth.session.kind === 'user' && !auth.readOnly, upcoming: await upcomingLegalChange(app.db, auth.tenantId, status) };
+      // Destek görünümü sahibe gösterim sayılmaz: 30 günlük süre yalnız sahibin kendi oturumunda başlar
+      const own = auth.session.kind === 'user' && !auth.readOnly;
+      return { ...status, canAccept: own, upcoming: await upcomingLegalChange(app.db, auth.tenantId, status, { shown: own }) };
     },
   );
 

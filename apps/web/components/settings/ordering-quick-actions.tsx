@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { Circle, Pause } from 'lucide-react';
+import { Circle, CircleDashed, Pause } from 'lucide-react';
 import { Sheet } from '@/components/ui/sheet';
 import { OrderingStateBadge } from '@/components/ui/status-badge';
 import { usePanelStream } from '@/components/panel/stream-provider';
@@ -32,6 +32,29 @@ export function OrderingQuickActions() {
   const [open, setOpen] = useState(false);
   const s: LiveBranchState | null = canControl ? live.state : (stream?.branchState ?? null);
   if (!s) return null;
+  // Yayına çıkmamış sayfa sipariş almaz: şube "açık" olsa da "Sipariş alıyor" denmez. Durdurma ve kapanış olduğu gibi görünür.
+  if (me.data?.tenant && !me.data.tenant.webLiveAt && (s.orderingState === 'open' || s.orderingState === 'busy')) {
+    const canSetup = role === 'owner' || role === 'manager';
+    const badge = (
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-fg-muted">
+        <CircleDashed aria-hidden className="size-4" />
+        <span className="hidden sm:inline">Yayında değil</span>
+      </span>
+    );
+    return canSetup ? (
+      <Link
+        href="/panel/kurulum"
+        aria-label="Sipariş alma durumu: Yayında değil. Kuruluma git"
+        className="inline-flex min-h-hit min-w-hit items-center justify-center rounded-md px-2 hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        {badge}
+      </Link>
+    ) : (
+      <span className="inline-flex min-h-hit items-center px-2" aria-label="Sipariş alma durumu: Yayında değil" role="img">
+        {badge}
+      </span>
+    );
+  }
   const detail = orderingDetail(s);
   const label = `Sipariş alma durumu: ${ORDERING_STATE_UI_LABELS[s.orderingState]}${detail ? ` (${detail})` : ''}`;
 

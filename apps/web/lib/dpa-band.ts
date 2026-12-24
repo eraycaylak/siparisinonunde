@@ -2,6 +2,7 @@
 // fonksiyonu kullanır. Kabul iki belgeyi birlikte kapsar: kullanım koşulları ve veri işleme sözleşmesi (DPA).
 
 import type { DpaStatus, PanelDpaStatusResponse } from '@siparis/core';
+import { legalVersionsSince } from '@siparis/core/legal/versions';
 import { formatDateLong } from './format';
 
 export type DpaBandKind = 'missing' | 'new_version' | 'upcoming';
@@ -17,22 +18,32 @@ export interface DpaBandModel {
  */
 export function dpaBandModel(status: PanelDpaStatusResponse | null | undefined): DpaBandModel | null {
   if (!status || status.accepted) return null;
+  const changes = status.acceptedVersion ? legalVersionsSince(status.acceptedVersion, status.currentVersion) : [];
   if (status.upcoming) {
+    // Şimdi verilen kabul yürürlükteki SON sürümü kapsar: araya giren esaslı olmayan değişiklikler de yazılır
+    const minor = changes.filter((v) => !v.material).map((v) => v.summary).join('; ');
     return {
       kind: 'upcoming',
       message:
         `Koşullar ${formatDateLong(status.upcoming.effectiveAt)} tarihinde değişiyor: ${status.upcoming.summary}. O güne kadar eski koşullar ` +
-        'geçerlidir. Değişikliği istemiyorsanız ceza ödemeden aboneliğinizi iptal edebilirsiniz.',
+        'geçerlidir. Değişikliği istemiyorsanız ceza ödemeden aboneliğinizi iptal edebilirsiniz.' +
+        (minor ? ` Ayrıca yasal metinlerde güncellenenler: ${minor}.` : ''),
     };
   }
   if (status.acceptedVersion) {
+    const summary = changes.map((v) => v.summary).join('; ');
+    // Hak ve yükümlülüğe dokunmayan sürümde fesih hatırlatılmaz. Bunu özet değil kod söyler: özetler birleşince yanlış kalırdı
+    const minorOnly = changes.length > 0 && !changes.some((v) => v.material);
     return {
       kind: 'new_version',
       // Sürüm tek ve küresel (LEGAL_DOCUMENT_VERSION): herhangi bir yasal metin değişince bant döner. Bu yüzden tek belge
       // değişmiş gibi yazılmaz; hizmet durmaz ve "Değişiklikler" maddesindeki cezasız fesih hakkı hatırlatılır.
       message:
-        'Yasal metinlerimizin yeni sürümü yayımlandı. Kullanım koşullarını ve veri işleme sözleşmesini (DPA) okuyup kabul edin. Hizmetiniz ' +
-        'sürer; değişikliği kabul etmiyorsanız kullanım koşullarındaki "Değişiklikler" maddesine göre ceza ödemeden fesih hakkınız vardır.',
+        `Yasal metinlerimizin yeni sürümü yayımlandı. ${summary ? `Değişen: ${summary}. ` : ''}` +
+        (minorOnly
+          ? 'Bu değişiklik haklarınızı ve yükümlülüklerinizi etkilemez. Kullanım koşullarını ve veri işleme sözleşmesini (DPA) okuyup kabul edin. Hizmetiniz sürer.'
+          : 'Kullanım koşullarını ve veri işleme sözleşmesini (DPA) okuyup kabul edin. Hizmetiniz ' +
+            'sürer; değişikliği kabul etmiyorsanız kullanım koşullarındaki "Değişiklikler" maddesine göre ceza ödemeden fesih hakkınız vardır.'),
     };
   }
   return {

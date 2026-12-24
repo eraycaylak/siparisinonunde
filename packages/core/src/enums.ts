@@ -179,6 +179,18 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   online_card: 'Online kart',
   pay_at_counter: 'Kasada öde',
 };
+/**
+ * Yöntemin teslim türüne göre adı (03 §6): gel-al'da kapı ve kurye yoktur, müşteri kapıda yöntemlerini dükkanda, siparişini
+ * alırken kullanır.
+ */
+export function paymentMethodLabel(method: PaymentMethod, fulfillment?: FulfillmentType | null): string {
+  if (fulfillment === 'pickup') {
+    if (method === 'cash_on_delivery') return 'Nakit (teslim alırken)';
+    if (method === 'card_on_delivery') return 'Kart (teslim alırken)';
+    if (method === 'meal_card_on_delivery') return 'Yemek kartı (teslim alırken)';
+  }
+  return PAYMENT_METHOD_LABELS[method];
+}
 /** Faz 1'de açılabilen yöntemler (online_card Faz 2). */
 export const PHASE1_PAYMENT_METHODS = [
   'cash_on_delivery',
@@ -503,10 +515,11 @@ export type TenantContractDocument = (typeof TENANT_CONTRACT_DOCUMENTS)[number];
  * başlığı, tacir/esnaf ayrımı; DPA ve alt işleyen sayfasında Cloudflare için iki standart sözleşme modülü ve dürüst
  * imza/bildirim durumu; kullanım koşullarına B2B maddeleri; işlem rehberi; 5651 trafik kaydı ve işletmenin kendi
  * WhatsApp kanalı. 25.12.2026: panelden paket seçme ve iptal, veri silme takvimi, personel aydınlatması, siparişle saklanan
- * sözleşme örneği (canlıda olan `2026-12-24` değiştirilemez). Neyin değiştiği: `legal/versions.ts`. Eski anahtarların
+ * sözleşme örneği (canlıda olan `2026-12-24` değiştirilemez). 26.12.2026: aydınlatmada alıcılar, mesaj içeriği ve süreler,
+ * müşteri sözleşmesinde ürün çıkarma (`2026-12-25` de canlıya çıktı). Neyin değiştiği: `legal/versions.ts`. Eski anahtarların
  * içerik özetleri silinmez (geçmiş kabul kayıtları onlara bağlıdır).
  */
-export const LEGAL_DOCUMENT_VERSION = '2026-12-25';
+export const LEGAL_DOCUMENT_VERSION = '2026-12-26';
 /** Sürümü "yayınlanmamış" yapan işaretler: biri geçiyorsa metin hukuki inceleme bekliyor demektir. */
 export const LEGAL_DRAFT_MARKERS = ['taslak', 'draft'] as const;
 /**

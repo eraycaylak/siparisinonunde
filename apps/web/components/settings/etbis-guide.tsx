@@ -16,6 +16,7 @@ import {
   ETBIS_INTRO,
   ETBIS_NOT_ON_YOUR_BEHALF,
   ETBIS_STEPS,
+  branchImprintAddress,
   etbisRegistrationFacts,
   parseEtbisInput,
   type CopyableFact,
@@ -80,6 +81,7 @@ export function EtbisGuide() {
     tenant: t,
     storefrontUrl: publicStorefrontUrl(t.slug),
     paymentMethods: branch.data ? (branch.data.paymentMethods as PaymentMethod[]) : null,
+    branchAddress: branchImprintAddress(branch.data),
   });
   const parsed = parseEtbisInput(input);
   const currentUrl = etbisVerificationUrl(t.etbisVerificationId);

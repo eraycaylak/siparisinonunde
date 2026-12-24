@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { TenantSettings } from '@siparis/core/settings/contracts';
 import { HOSTING_LOCATION_TEXT, HOSTING_PROVIDER_NAME, buildStoreLegalDocument } from '@/components/storefront/legal/store-legal';
 import {
+  branchImprintAddress,
   ETBIS_INTRO,
   ETBIS_NOT_ON_YOUR_BEHALF,
   etbisPaymentMethodsText,
@@ -126,5 +127,23 @@ describe('imprintAdminBadge', () => {
     expect(imprintAdminBadge([], true, null)).toEqual({ label: 'KEP eksik', variant: 'warning' });
     expect(imprintAdminBadge(['Meslek odası'], false, KEP).variant).toBe('warning');
     expect(imprintAdminBadge(['Meslek odası'], true, KEP)).toEqual({ label: 'Eksik (vitrin açık)', variant: 'danger' });
+  });
+});
+
+describe('ETBİS rehberinde adres (künye kuralı: işletme adresi boşsa şube adresi)', () => {
+  const branch = { addressLine: ' Çapanoğlu Cad. 12/A ', neighborhood: 'Aşağı Nohutlu', district: 'Merkez', city: 'Yozgat' };
+  const row = (address: string | null, branchAddress: string | null) =>
+    etbisRegistrationFacts({ tenant: tenant({ address }), storefrontUrl: 'https://x.test', paymentMethods: null, branchAddress }).find((f) => f.label === 'Adres')!.value;
+
+  it('işletme adresi boşsa şube adresi yazılır; doluysa işletme adresi kalır', () => {
+    const fromBranch = 'Çapanoğlu Cad. 12/A, Aşağı Nohutlu Mah., Merkez / Yozgat';
+    expect(row(null, branchImprintAddress(branch))).toBe(fromBranch);
+    expect(row('  ', branchImprintAddress(branch))).toBe(fromBranch);
+    expect(row('Lise Cd. 12, Yozgat', branchImprintAddress(branch))).toBe('Lise Cd. 12, Yozgat');
+  });
+
+  it('şubenin açık adresi de yoksa ilçe/il adres gibi gösterilmez', () => {
+    expect(branchImprintAddress({ ...branch, addressLine: null })).toBeNull();
+    expect(row(null, null)).toBeNull();
   });
 });

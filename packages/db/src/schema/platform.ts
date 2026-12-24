@@ -255,6 +255,12 @@ export const users = pgTable(
     name: text('name').notNull(),
     /** scrypt (apps/api/src/lib/password.ts biçimi); kurye magic link kullanıyorsa ya da yeni sahip parolasını henüz belirlemediyse boştur */
     passwordHash: text('password_hash'),
+    /** Parolayı kişi değil işletmesi ya da destek ekibi yazdı; yalnız e-posta bağlantısıyla belirlenen parola boşaltır — 0961 (00 §4) */
+    passwordSetByOtherAt: tstz('password_set_by_other_at'),
+    /** O parolayı yazan işletme (destek yazdıysa boş) — 0961 */
+    passwordSetByTenantId: uuid('password_set_by_tenant_id'),
+    /** E-postayı kişi değil bu işletme yazdı: o adrese giden bağlantı kişiyi kanıtlamaz; destek ekibi boşaltır — 0965 (00 §4) */
+    emailSetByTenantId: uuid('email_set_by_tenant_id'),
     isPlatformAdmin: boolean('is_platform_admin').notNull().default(false),
     platformRole: text('platform_role').$type<PlatformRole>(),
     /** Etkin TOTP sırrı (lib/encryption ile şifreli); yalnız totp_enabled_at doluysa geçerli */
@@ -268,6 +274,8 @@ export const users = pgTable(
     /** Tek kullanımlık kurtarma kodlarının SHA-256 özetleri (kod düz metin saklanmaz) — 0600 */
     totpRecoveryHashes: text('totp_recovery_hashes').array().notNull().default(sql`'{}'::text[]`),
     lastLoginAt: tstz('last_login_at'),
+    /** Hiç üyeliği ve daveti kalmadığı ilk koşu; 30 gün sonra anonimleştirilir (services/auth/user-retention.ts) — 0963 */
+    memberlessSince: tstz('memberless_since'),
     disabledAt: tstz('disabled_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -333,6 +341,8 @@ export const memberships = pgTable(
     invitePhone: text('invite_phone'),
     /** Dolu = bekleyen davet geçersiz oldu (0957): hesabın parolasını kişi değil başkası değiştirdi; yeniden davet gerekir */
     inviteVoidedAt: tstz('invite_voided_at'),
+    /** Kuryenin bu işletmenin giriş bağlantısıyla son girişi (0962): hesabın genel son girişi davet eden işletmeye gösterilmez */
+    linkLoginAt: tstz('link_login_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -31,6 +31,7 @@ import { ZonesManager } from '@/components/settings/zones-manager';
 import { SETTINGS_KEYS, useBranchId, useBranchSettings, useOnboarding, useUpdateBranch } from '@/components/settings/api';
 import { LocationPicker, type LatLng } from '@/components/settings/map/location-picker';
 import { Section, SettingsError, SettingsLoading } from '@/components/settings/settings-shell';
+import { UnsavedChangesProvider, useReportDirty, useUnsavedChanges } from '@/components/settings/unsaved-changes';
 import { QrDownloadLinks, qrDownloadHref } from '@/components/whatsapp/shop-qr';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -68,7 +69,16 @@ function stepFromUrl(): OnboardingStepCode | null {
  * sonda sahibin yayın onayı ve "yayındasınız" ekranı. Hiçbir adım platform ekibini beklemez.
  */
 export function OnboardingWizard() {
+  return (
+    <UnsavedChangesProvider>
+      <Wizard />
+    </UnsavedChangesProvider>
+  );
+}
+
+function Wizard() {
   const router = useRouter();
+  const unsaved = useUnsavedChanges();
   const me = useMe();
   // Bekleyen iş varken (e-posta gidecek ya da onaylı sayfa yayına çıkacak) durum kendiliğinden yenilenir
   const q = useOnboarding(true, {
@@ -103,13 +113,17 @@ export function OnboardingWizard() {
   useEffect(() => {
     if (live === null) return;
     if (wasLive.current === false && live) {
-      setCelebrate(true);
-      setCurrent('go_live');
-      window.scrollTo({ top: 0 });
+      // Kendiliğinden yayın yazının ortasında gelebilir: yazılan silinmesin, ekran değişmesin
+      if (unsaved.isDirty()) toast.success('Sipariş sayfanız yayına çıktı.');
+      else {
+        setCelebrate(true);
+        setCurrent('go_live');
+        window.scrollTo({ top: 0 });
+      }
       void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
     }
     wasLive.current = live;
-  }, [live, qc]);
+  }, [live, qc, unsaved]);
 
   // Dar ekranda adım şeridi kaydırılır: etkin adım görünür kalsın
   useEffect(() => {
@@ -129,13 +143,22 @@ export function OnboardingWizard() {
   const pct = Math.round((status.doneCount / status.totalCount) * 100);
 
   const goTo = (code: OnboardingStepCode) => {
-    setCelebrate(false);
-    setCurrent(code);
-    // Adım değişince okuma yeri başa döner; ekran okuyucu yeni başlığı duyar
-    window.requestAnimationFrame(() => {
-      headingRef.current?.scrollIntoView({ block: 'start' });
-      headingRef.current?.focus({ preventScroll: true });
+    if (code === current && !celebrate) return;
+    unsaved.guard(() => {
+      setCelebrate(false);
+      setCurrent(code);
+      // Adım değişince okuma yeri başa döner; ekran okuyucu yeni başlığı duyar
+      window.requestAnimationFrame(() => {
+        headingRef.current?.scrollIntoView({ block: 'start' });
+        headingRef.current?.focus({ preventScroll: true });
+      });
     });
+  };
+  /** Sihirbazdan çıkan bağlantı da yazılanı siler: önce sorulur. Yeni sekmede açma etkilenmez. */
+  const leave = (href: string) => (e: MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || !unsaved.isDirty()) return;
+    e.preventDefault();
+    unsaved.guard(() => router.push(href));
   };
 
   if (celebrate) {
@@ -158,11 +181,11 @@ export function OnboardingWizard() {
             <p className="text-base text-fg-muted">Adımları istediğiniz sırayla yapabilirsiniz. Kaydettikleriniz durur, kaldığınız yerden devam edersiniz.</p>
           </div>
           <div className="-ms-4 flex flex-wrap gap-1 sm:ms-0">
-            <Link href="/panel/yardim" className={buttonVariants({ variant: 'ghost' })}>
+            <Link href="/panel/yardim" onClick={leave('/panel/yardim')} className={buttonVariants({ variant: 'ghost' })}>
               <CircleHelp aria-hidden />
               Yardım
             </Link>
-            <Link href="/panel" className={buttonVariants({ variant: 'ghost' })}>
+            <Link href="/panel" onClick={leave('/panel')} className={buttonVariants({ variant: 'ghost' })}>
               Sonra devam et
             </Link>
           </div>
@@ -365,11 +388,13 @@ function BranchAddressMini({ onSaved }: { onSaved: () => void }) {
   const [address, setAddress] = useState<string | null>(null);
   const [neighborhood, setNeighborhood] = useState<string | null>(null);
   const [loc, setLoc] = useState<LatLng | null | undefined>(undefined);
-  if (!q.data) return null;
-  const a = address ?? q.data.addressLine ?? '';
-  const n = neighborhood ?? q.data.neighborhood ?? '';
-  const l = loc === undefined ? (q.data.lat != null && q.data.lng != null ? { lat: q.data.lat, lng: q.data.lng } : null) : loc;
-  const dirty = a !== (q.data.addressLine ?? '') || n !== (q.data.neighborhood ?? '') || l?.lat !== (q.data.lat ?? undefined) || l?.lng !== (q.data.lng ?? undefined);
+  const b = q.data;
+  const a = address ?? b?.addressLine ?? '';
+  const n = neighborhood ?? b?.neighborhood ?? '';
+  const l = loc === undefined ? (b?.lat != null && b.lng != null ? { lat: b.lat, lng: b.lng } : null) : loc;
+  const dirty = Boolean(b) && (a !== (b?.addressLine ?? '') || n !== (b?.neighborhood ?? '') || l?.lat !== (b?.lat ?? undefined) || l?.lng !== (b?.lng ?? undefined));
+  useReportDirty(dirty);
+  if (!b) return null;
   async function save(e: FormEvent) {
     e.preventDefault();
     try {
@@ -378,6 +403,10 @@ function BranchAddressMini({ onSaved }: { onSaved: () => void }) {
         neighborhood: n.trim() || null,
         ...(l ? { lat: l.lat, lng: l.lng } : {}),
       });
+      // Kayıtlı değere dönülür: sunucu boşlukları kırpar, form "değişti" kalmasın
+      setAddress(null);
+      setNeighborhood(null);
+      setLoc(undefined);
       toast.success('Şube adresi kaydedildi.');
       onSaved();
     } catch (err) {

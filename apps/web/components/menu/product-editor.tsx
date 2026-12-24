@@ -60,6 +60,7 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
   const [uploading, setUploading] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmFree, setConfirmFree] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const groupsById = useMemo(() => new Map(menu.optionGroups.map((g) => [g.id, g])), [menu.optionGroups]);
@@ -104,10 +105,12 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
     return e;
   };
 
-  const save = async () => {
+  const save = async (freeConfirmed = false) => {
     const local = validate();
     setErrors(local);
     if (Object.keys(local).length) return;
+    // Ücretsiz ürün olabilir (sos, ekmek) ama gözden kaçan 0 satışa çıkmasın
+    if (inputToKurus(price) === 0 && !freeConfirmed) return setConfirmFree(true);
     setSaving(true);
     const body = {
       categoryId,
@@ -137,6 +140,7 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
       toast.error(errorMessage(err, 'Ürün kaydedilemedi.'));
     } finally {
       setSaving(false);
+      setConfirmFree(false);
     }
   };
 
@@ -339,6 +343,15 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
         ) : null}
       </div>
 
+      <ConfirmDialog
+        open={confirmFree}
+        onOpenChange={setConfirmFree}
+        title={`${name.trim() || 'Ürün'} ücretsiz satılsın mı?`}
+        description={`Bu ürün 0,00 TL'den satılacak.${groupIds.length ? ' Seçeneklerin fiyat farkı ayrıca eklenir.' : ''}`}
+        confirmLabel="Ücretsiz kaydet"
+        onConfirm={() => void save(true)}
+        loading={saving}
+      />
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}

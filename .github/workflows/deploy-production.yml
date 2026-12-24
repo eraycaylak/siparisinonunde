@@ -398,7 +398,8 @@ jobs:
             echo "::warning::Sağlık ucu degraded: ${uyarilar:-bilinmiyor}. Dağıtım sağlam; işletim sorunu — docs/17 §2.2 (yedek) / §2.6 (disk, bellek)."
           fi
           # Kayıt açık (canlı ortam): form görünür, "çok yakında" bilgisi yok
-          curl -sS --max-time 30 "$SITE_URL/panel/kayit" | grep -q 'İşletme hesabını aç' || fail "/panel/kayit kayıt formunu göstermiyor (signup_open kapalı mı?)"
+          # (metne değil formdaki sabit alana bakılır, Cloudflare akışıyla aynı; `grep -q` pipefail altında curl'ü yarıda keserdi)
+          curl -sS --max-time 30 "$SITE_URL/panel/kayit" | grep 'name="website"' > /dev/null || fail "/panel/kayit kayıt formunu göstermiyor (signup_open kapalı mı?)"
           # Geliştirici araçları canlı ortamda kapalı
           for path in /dev/whatsapp /api/v1/dev/wa/accounts; do
             code="$(code_of "$SITE_URL$path")"

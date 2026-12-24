@@ -16,6 +16,8 @@ import { waAccounts } from '@siparis/db';
 const PHONE = '+905321234567';
 const STREET = 'Gizli Sk. No 7 D 3';
 const DIRECTIONS = 'kapı kodu 1453';
+/** Rastgele kimliklerin rakamları telefon sanılmasın. */
+const withoutIds = (body: string) => body.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'ID');
 const PHONE_ANYWHERE = /(?:\+?90|0)?[ (]*5\d{2}[ )]*\d{3} ?\d{2} ?\d{2}/;
 
 let ctx: TestContext;
@@ -89,7 +91,7 @@ describe('destek görünümünde müşteri verisi', () => {
       const res = await get(url, cookie);
       expect(res.statusCode, `${url}: ${res.body}`).toBe(200);
       // İşletmenin kendi telefonu fişte kalır; kimlikler rakam dizisi içerebilir
-      const body = res.body.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'ID').replace(/"business":\{[^}]*\}/, '');
+      const body = withoutIds(res.body).replace(/"business":\{[^}]*\}/, '');
       expect(body, url).not.toContain('5321234567');
       expect(body, url).not.toContain('532 123 45 67');
       expect(body, url).not.toContain(STREET);
@@ -108,7 +110,7 @@ describe('destek görünümünde müşteri verisi', () => {
       trackingPath: null,
       note: 'Gelince 0*** *** 45 67 arayın',
     });
-    const msgs = (await get(`/conversations/${conversationId}/messages`, cookie)).body;
+    const msgs = withoutIds((await get(`/conversations/${conversationId}/messages`, cookie)).body);
     expect(msgs).toContain('Beni 0*** *** 45 67 ya da 0*** *** 45 67 den arayın');
     expect(msgs).not.toMatch(PHONE_ANYWHERE);
   });

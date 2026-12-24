@@ -36,15 +36,15 @@ const ROWS: Subprocessor[] = [
     name: 'Meta Platforms (WhatsApp Business Platform)',
     purpose:
       `${WA_DEFAULT_NOTICE} Ortak numarada ve işletmenin numarası Yemek Gelsin adına sözleşme yapılmış bir iş çözümü sağlayıcısı üzerinden bağlandığında: sipariş mesajlarının iletilmesi, sipariş durumu bildirimleri ve mesaj şablonlarının onayı. İşletmenin telefonundaki kendi WhatsApp Business uygulaması bunun dışındadır: işletme ile Meta arasındadır. İşletmenin WhatsApp hesabı doğrudan işletme adına resmi API’ye bağlandığında (Tech Provider yolu) hesap işletmenindir ve Meta büyük olasılıkla işletmenin doğrudan veri işleyenidir; bu durumda Meta bu listede yer almaz ve aktarım yükü işletme ile Meta arasındaki ilişkide değerlendirilir.`,
-    data: 'Mesaj içeriği, telefon numarası ya da WhatsApp kullanıcı kimliği, profil adı, gönderilen medya.',
+    data: 'Mesaj içeriği, telefon numarası ya da WhatsApp kullanıcı kimliği, profil adı, gönderilen medya. Sipariş mesajlarında müşterinin adı, sipariş numarası, ürünler ve seçenekleri, tutar, ödeme yöntemi, tahmini saat, sipariş durumu, kuryenin adı ve varsa ret ya da iptal sebebi yer alabilir; adres ve telefon numarası tekrarlanmaz.',
     location: 'Yurt dışı.',
-    transfer: 'KVKK m.9 kapsamında değerlendirilir; sağlayıcının Kurul standart sözleşmesini imzalaması sağlanamazsa yazılı aktarım risk değerlendirmesi yapılır. Mesajlarda adres ve sipariş ayrıntısı tekrarlanmaz, ayrıntı yalnız takip sayfasında gösterilir.',
+    transfer: 'KVKK m.9 kapsamında değerlendirilir; sağlayıcının Kurul standart sözleşmesini imzalaması sağlanamazsa yazılı aktarım risk değerlendirmesi yapılır.',
   },
   {
     name: 'Twilio Inc. ya da 360dialog GmbH (WhatsApp iş çözümü sağlayıcısı)',
     purpose:
       'Platformun ortak WhatsApp numarasının teknik bağlantısı: mesaj gönderimi, gelen mesaj ve teslim durumlarının iletilmesi. Aynı anda yalnız biri kullanılır; hangisinin kullanıldığı yapılandırmayla belirlenir.',
-    data: 'Mesaj içeriği, alıcı telefon numarası, WhatsApp profil adı, medya bağlantıları, teslim durumları.',
+    data: 'Mesaj içeriği (Meta satırındaki bilgiler), alıcı telefon numarası, WhatsApp profil adı, medya bağlantıları, teslim durumları.',
     location: 'Yurt dışı: Twilio Amerika Birleşik Devletleri, 360dialog Almanya.',
     transfer:
       'KVKK m.9 standart sözleşmesi (veri işleyenden veri işleyene modülü); Kurum bildirimini Yemek Gelsin yapar. Durum: hazırlanıyor (imza ve bildirim henüz yapılmadı). Kullanılmayan sağlayıcının erişim anahtarları silinir.',
@@ -52,9 +52,9 @@ const ROWS: Subprocessor[] = [
   {
     name: 'Netgsm (SMS hizmet sağlayıcısı)',
     purpose: 'Sipariş doğrulama kodu ve WhatsApp kullanılamadığında sipariş durumu SMS’i; işletme sahibine yeni sipariş alarmı; panel giriş kodu; işletme sahibinin kendi isteğiyle telefon numarasını doğrulaması.',
-    data: 'Telefon numarası ve mesaj metni (doğrulama kodu, işletme adı, takip bağlantısı).',
+    data: 'Telefon numarası ve mesaj metni: işletme adı ve telefonu, doğrulama kodu, sipariş numarası ve durumu, tahmini saat, varsa ret ya da iptal sebebi, takip bağlantısı. İşletme sahibine giden alarmda sipariş numarası ve tutarı.',
     location: 'Türkiye.',
-    transfer: 'Yurt dışına aktarım yok. Mesajda adres ve sipariş ayrıntısı yer almaz.',
+    transfer: 'Yurt dışına aktarım yok. Mesajda müşterinin adresi ve sipariş ettiği ürünler yer almaz.',
   },
   {
     name: 'Google LLC (Firebase Cloud Messaging), Apple Inc. (APNs), Mozilla Corporation (Push Service), Microsoft Corporation (Windows bildirim servisi)',

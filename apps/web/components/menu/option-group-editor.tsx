@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { MENU_LIMITS, resolveOptionRestriction, type PanelOptionGroup } from '@siparis/core/menu/contracts';
@@ -22,8 +22,9 @@ export function groupRule(min: number, max: number | null): string {
 }
 
 /** Hazır şablonlar (04 §6.3; A05 §3.5). */
-const TEMPLATES: { name: string; min: number; max: number | null; options: string[] }[] = [
-  { name: 'Porsiyon', min: 1, max: 1, options: ['Tam', '1,5 porsiyon'] },
+const TEMPLATES: { name: string; min: number; max: number | null; options: string[]; askPrice?: string[] }[] = [
+  // 1,5 porsiyonun farkı boş gelir: 0 yazılı gelseydi gözden kaçar, tam porsiyon fiyatına satılırdı
+  { name: 'Porsiyon', min: 1, max: 1, options: ['Tam', '1,5 porsiyon'], askPrice: ['1,5 porsiyon'] },
   { name: 'Ekmek', min: 1, max: 1, options: ['Lavaş', 'Tombik', 'Ekmek arası'] },
   { name: 'Ekstralar', min: 0, max: 5, options: ['Ekstra kaşar', 'Ekstra et'] },
   { name: 'Çıkarılacaklar', min: 0, max: 10, options: ['Soğansız', 'Domatessiz', 'Turşusuz'] },
@@ -46,11 +47,16 @@ interface OptionDraft {
   name: string;
   price: string;
   isActive: boolean;
+  /** Fark yazılmadan kaydedilmez (şablondan gelen porsiyon). */
+  priceRequired?: boolean;
   /** Sunucudaki ad ve bayrak (yeni satırda yok). */
   saved?: { name: string; waRestricted: boolean };
   /** Alkol/tütün kelimesine uyan seçeneği satışa açma sebebi. */
   reason?: string;
 }
+
+/** Eksik ya da hatalı alan: grup adı, seçim sınırları ya da seçenek satırının adı/farkı (`ad:<key>`, `fark:<key>`). */
+type ErrorAt = 'name' | 'min' | 'max' | `ad:${string}` | `fark:${string}`;
 
 let draftSeq = 0;
 const newKey = () => `d${++draftSeq}`;
@@ -84,18 +90,33 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
       { key: newKey(), name: '', price: '0', isActive: true },
     ],
   );
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; at?: ErrorAt } | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  // "Kaydet" altta sabittir: hata ekran dışında kalırsa düğme çalışmıyor sanılır. Hatalı alana, yoksa uyarı kutusuna gidilir
+  useEffect(() => {
+    if (!error) return;
+    const el = formRef.current?.querySelector<HTMLElement>(error.at ? '[aria-invalid="true"]' : '[data-form-error]');
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView?.({ block: 'center' });
+  }, [error]);
+  const errorAt = (at: ErrorAt) => (error?.at === at ? error.message : undefined);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const applyTemplate = (t: (typeof TEMPLATES)[number]) => {
+    setError(null);
     setName(t.name);
     setKind(t.max === 1 ? 'single' : 'multi');
     setRequired(t.min > 0 ? 'yes' : 'no');
     setMinMulti(String(Math.max(1, t.min)));
     setMaxMulti(t.max && t.max !== 1 ? String(t.max) : '');
-    setOpts(t.options.map((n) => ({ key: newKey(), name: n, price: '0', isActive: true })));
+    setOpts(
+      t.options.map((n) => {
+        const ask = t.askPrice?.includes(n) ?? false;
+        return { key: newKey(), name: n, price: ask ? '' : '0', isActive: true, priceRequired: ask };
+      }),
+    );
   };
 
   /** Sunucunun vereceği karar (aynı kural): sebep yazılmazsa satılamaz işaretlenir. */
@@ -110,30 +131,31 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
     return d.ok && d.restricted;
   };
 
-  const limits = (): { minSelect: number; maxSelect: number | null } | string => {
+  const limits = (): { minSelect: number; maxSelect: number | null } | { message: string; at: ErrorAt } => {
     if (kind === 'single') return { minSelect: required === 'yes' ? 1 : 0, maxSelect: 1 };
     const max = maxMulti.trim() ? Number(maxMulti) : null;
     const min = required === 'yes' ? Number(minMulti || '1') : 0;
-    if (!Number.isInteger(min) || min < 0 || min > 20) return 'En az seçim 0 ile 20 arasında olmalı.';
-    if (max !== null && (!Number.isInteger(max) || max < 1 || max > MENU_LIMITS.maxOptionsPerGroup)) return 'En çok seçim 1 ile 50 arasında olmalı.';
-    if (max !== null && min > max) return 'En az seçim, en çok seçimden büyük olamaz.';
+    if (!Number.isInteger(min) || min < 0 || min > 20) return { message: 'En az seçim 0 ile 20 arasında olmalı.', at: 'min' };
+    if (max !== null && (!Number.isInteger(max) || max < 1 || max > MENU_LIMITS.maxOptionsPerGroup)) return { message: 'En çok seçim 1 ile 50 arasında olmalı.', at: 'max' };
+    if (max !== null && min > max) return { message: 'En az seçim, en çok seçimden büyük olamaz.', at: 'min' };
     return { minSelect: min, maxSelect: max };
   };
 
   const save = async () => {
     setError(null);
-    if (!name.trim()) return setError('Grup adını yazın.');
+    if (!name.trim()) return setError({ message: 'Grup adını yazın.', at: 'name' });
     const lim = limits();
-    if (typeof lim === 'string') return setError(lim);
+    if ('message' in lim) return setError(lim);
     const options = [];
     for (const o of opts) {
-      if (!o.name.trim()) return setError('Her seçeneğin adını yazın ya da boş satırı silin.');
+      if (!o.name.trim()) return setError({ message: 'Seçeneğin adını yazın ya da boş satırı silin.', at: `ad:${o.key}` });
+      if (o.priceRequired && !o.price.trim()) return setError({ message: `"${o.name}" için fiyat farkını yazın. Fark yoksa 0 yazın.`, at: `fark:${o.key}` });
       const delta = o.price.trim() ? inputToKurus(o.price) : 0;
-      if (delta === null) return setError(`"${o.name}" için fiyat farkını TL olarak yazın (ör. 25 ya da -10).`);
+      if (delta === null) return setError({ message: `"${o.name}" için fiyat farkını TL olarak yazın (ör. 25 ya da -10).`, at: `fark:${o.key}` });
       options.push({ ...(o.id ? { id: o.id } : {}), name: o.name.trim(), priceDeltaKurus: delta, isActive: o.isActive, ...(flagged(o) && o.reason?.trim() ? { waRestrictedReason: o.reason.trim() } : {}) });
     }
     const active = options.filter((o) => o.isActive).length;
-    if (lim.minSelect > active) return setError(`Zorunlu grupta en az ${lim.minSelect} satışta seçenek olmalı.`);
+    if (lim.minSelect > active) return setError({ message: `Zorunlu grupta en az ${lim.minSelect} satışta seçenek olmalı.` });
     setSaving(true);
     try {
       const body = { name: name.trim(), internalName: internalName.trim() || null, ...lim, options };
@@ -143,7 +165,7 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
       await invalidate();
       onDone();
     } catch (err) {
-      setError(errorMessage(err, 'Grup kaydedilemedi.'));
+      setError({ message: errorMessage(err, 'Grup kaydedilemedi.') });
     } finally {
       setSaving(false);
     }
@@ -167,8 +189,10 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
 
   return (
     <form
+      ref={formRef}
       className="flex flex-col gap-5"
       noValidate
+      onChange={() => error && setError(null)}
       onSubmit={(e) => {
         e.preventDefault();
         void save();
@@ -190,7 +214,7 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
         <Alert variant="info">Bu grup {group.productCount} üründe kullanılıyor; değişiklik hepsine yansır.</Alert>
       ) : null}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Grup adı (müşteri görür)" required>
+        <Field label="Grup adı (müşteri görür)" required error={errorAt('name')}>
           <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={MENU_LIMITS.groupName} />
         </Field>
         <Field label="İç ad (isteğe bağlı)" hint="Panelde ayırt etmek için: “Porsiyon — kebap”">
@@ -220,33 +244,37 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
       {kind === 'multi' ? (
         <div className="grid gap-4 sm:grid-cols-2">
           {required === 'yes' ? (
-            <Field label="En az seçim">
+            <Field label="En az seçim" error={errorAt('min')}>
               <Input inputMode="numeric" value={minMulti} onChange={(e) => setMinMulti(e.target.value.replace(/\D/g, ''))} />
             </Field>
           ) : null}
-          <Field label="En çok seçim" hint="Boş bırakırsanız sınırsız.">
+          <Field label="En çok seçim" error={errorAt('max')} hint="Boş bırakırsanız sınırsız.">
             <Input inputMode="numeric" value={maxMulti} onChange={(e) => setMaxMulti(e.target.value.replace(/\D/g, ''))} />
           </Field>
         </div>
       ) : null}
 
-      <fieldset className="flex flex-col gap-2">
+      <fieldset className="flex min-w-0 flex-col gap-2">
         <legend className="mb-1 text-sm font-semibold">Seçenekler</legend>
         <ul className="flex flex-col gap-2">
           {opts.map((o, i) => (
             <li key={o.key} className="flex flex-col gap-2 rounded-md border border-border p-2 sm:flex-row sm:flex-wrap sm:items-center">
               <Input
                 aria-label={`Seçenek ${i + 1} adı`}
+                invalid={Boolean(errorAt(`ad:${o.key}`))}
+                aria-describedby={errorAt(`ad:${o.key}`) ? `${o.key}-hata` : undefined}
                 placeholder="Seçenek adı"
                 value={o.name}
                 maxLength={MENU_LIMITS.optionName}
                 onChange={(e) => setOpts((l) => l.map((x) => (x.key === o.key ? { ...x, name: e.target.value } : x)))}
                 className="sm:flex-1"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <div className="w-32">
                   <MoneyInput
                     aria-label={`${o.name || `Seçenek ${i + 1}`} fiyat farkı`}
+                    invalid={Boolean(errorAt(`fark:${o.key}`))}
+                    aria-describedby={errorAt(`fark:${o.key}`) ? `${o.key}-hata` : undefined}
                     value={o.price}
                     onChange={(e) => setOpts((l) => l.map((x) => (x.key === o.key ? { ...x, price: e.target.value } : x)))}
                   />
@@ -271,6 +299,11 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
                   <Trash2 aria-hidden />
                 </Button>
               </div>
+              {errorAt(`ad:${o.key}`) || errorAt(`fark:${o.key}`) ? (
+                <p id={`${o.key}-hata`} className="w-full text-sm font-medium text-destructive sm:basis-full">
+                  {error?.message}
+                </p>
+              ) : null}
               {flagged(o) ? (
                 <div className="flex w-full flex-col gap-1.5 rounded-md bg-warning-bg p-2 sm:basis-full">
                   <p className="text-sm font-semibold">Alkol/tütün seçeneği internetten satılamaz; sipariş sayfanızda görünmez.</p>
@@ -305,10 +338,12 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
       }) ? (
         <Alert variant="warning">{RESTRICTED_GROUP_TEXT}</Alert>
       ) : null}
-      {error ? (
-        <Alert variant="danger" title="Kaydedilemedi">
-          {error}
-        </Alert>
+      {error && !error.at ? (
+        <div data-form-error tabIndex={-1}>
+          <Alert variant="danger" title="Kaydedilemedi">
+            {error.message}
+          </Alert>
+        </div>
       ) : null}
 
       <div className="sticky -bottom-4 -mx-4 -mb-4 flex flex-wrap gap-3 border-t border-border bg-surface-raised p-4">

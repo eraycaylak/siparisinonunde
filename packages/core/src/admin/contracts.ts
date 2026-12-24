@@ -606,6 +606,8 @@ export const adminTenantDetailSchema = z.object({
       userId: id,
       name: z.string(),
       email: z.string().nullable(),
+      /** Adres e-postadaki bağlantıyla doğrulandı mı (işletmenin yazdığı adres sayılmaz); değilse destek ekibi kişinin kendi adresini ekleyebilir (00 §4) */
+      emailVerified: z.boolean().optional(),
       phone: z.string().nullable(),
       role: z.enum(TENANT_ROLES),
       branchId: id.nullable(),
@@ -688,6 +690,9 @@ export type AdminPaymentCreate = z.input<typeof adminPaymentCreateSchema>;
 
 /** POST /admin/tenants/:id/payments/:paymentId/void — hatalı kaydı geri alır (dönem sonu önceki hâline döner) */
 export const adminPaymentVoidSchema = z.object({ reason: adminReasonSchema });
+
+/** POST /admin/tenants/:id/plan-request/close — ödemesi gelmeyecek paket talebini kapatır */
+export const adminPlanRequestCloseSchema = z.object({ reason: adminReasonSchema });
 
 /** POST /admin/tenants/:id/cancellation — e-postayla gelen iptal talebi ya da vazgeçme */
 export const adminCancellationSchema = z.discriminatedUnion('action', [

@@ -117,7 +117,7 @@ test('kip üretimi künye/canary/kota değişkenlerini DÜŞÜRMEZ (her iki kipt
     'LEGAL_ENTITY_TAX_OFFICE', 'LEGAL_ENTITY_TAX_NO', 'LEGAL_ENTITY_MERSIS', 'LEGAL_ENTITY_CHAMBER',
     'LEGAL_ENTITY_KEP', 'LEGAL_SUPPORT_EMAIL', 'CANARY_ENABLED', 'CANARY_STALE_ALERT',
     'WABA_CONVERSATION_CAP', 'WABA_SHED_NONCRITICAL',
-    'TENANT_DELETION_ENABLED',
+    'TENANT_DELETION_ENABLED', 'USER_ANONYMIZE_MAX_PER_RUN',
   ];
   // Dolu değerlerle: üretim sonrası birebir aynı kalmalı (operatör wrangler.jsonc'ye yazdığı değeri geri alır)
   const dolu = Object.fromEntries(ADLAR.map((n) => [n, `deger-${n}`]));

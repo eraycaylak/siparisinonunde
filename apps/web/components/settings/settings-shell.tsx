@@ -9,6 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Alert } from '@/components/ui/alert';
 import { errorMessage, isApiError } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { useReportDirty } from './unsaved-changes';
 
 /** Ayar alt sayfası iskeleti: "Ayarlar" geri bağlantısı + başlık. */
 export function SettingsShell({
@@ -89,6 +90,7 @@ export function SaveBar({
   /** Harici form kimliği (buton form dışındaysa). */
   form?: string;
 }) {
+  useReportDirty(dirty);
   return (
     <div className="sticky bottom-[calc(var(--bottom-offset,0px)+0.5rem)] z-10 mt-6 flex flex-wrap items-center justify-end gap-3 rounded-lg border border-border bg-surface-raised/95 p-3 shadow-md backdrop-blur">
       <span className="me-auto text-sm text-fg-muted" aria-live="polite">

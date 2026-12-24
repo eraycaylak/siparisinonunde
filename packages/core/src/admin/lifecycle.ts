@@ -179,8 +179,17 @@ export function defaultCancelAt(t: { currentPeriodEnd: Date | null; trialEndsAt:
   return end && end > now ? end : now;
 }
 
-/** İptali vadesi gelen işletme kapanır mı (geçiş tablosu izin veriyorsa). */
-export function cancellationDue(t: { lifecycleStage: LifecycleStage; cancelAt: Date | null }, now: Date): boolean {
+/**
+ * Yönetici eliyle, ödeme dışı bir sebeple (politika, kötüye kullanım, hukuk…) askıda mı. Kayıt delil olabilir: işletme bu
+ * askıdayken paket seçemez, ödeme alamaz, kapanamaz ve verisi silinmez.
+ */
+export function heldByAdmin(t: { lifecycleStage: LifecycleStage; suspensionReason: SuspensionReason | null }): boolean {
+  return t.lifecycleStage === 'suspended' && t.suspensionReason !== null && !['payment', 'trial_ended', 'pilot_ended'].includes(t.suspensionReason);
+}
+
+/** İptali vadesi gelen işletme kapanır mı (geçiş tablosu izin veriyorsa). Yönetici askısında bekler, askı kalkınca işler. */
+export function cancellationDue(t: { lifecycleStage: LifecycleStage; suspensionReason: SuspensionReason | null; cancelAt: Date | null }, now: Date): boolean {
+  if (heldByAdmin(t)) return false;
   return t.cancelAt !== null && now >= t.cancelAt && t.lifecycleStage !== 'churned' && canTransitionLifecycle(t.lifecycleStage, 'churned');
 }
 

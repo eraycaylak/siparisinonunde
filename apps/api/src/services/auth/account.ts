@@ -62,7 +62,7 @@ export async function otherMembersOfOwned(db: Database, userId: string): Promise
     .from(memberships)
     .where(and(eq(memberships.userId, userId), eq(memberships.role, 'owner'), isNull(memberships.disabledAt)));
   return db
-    .select({ tenantId: memberships.tenantId, userId: memberships.userId, name: users.name, role: memberships.role })
+    .select({ tenantId: memberships.tenantId, userId: memberships.userId, name: sql<string>`coalesce(${memberships.inviteName}, ${users.name})`, role: memberships.role })
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
     .where(and(inArray(memberships.tenantId, owned), ne(memberships.userId, userId), isNull(memberships.disabledAt)))

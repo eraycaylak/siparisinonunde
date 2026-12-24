@@ -357,11 +357,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   app.get('/orders/couriers', { ...staff, schema: { response: { 200: courierListResponseSchema } } }, async (request) => {
     const auth = tenantAuth(request);
     const rows = await app.db
-      .select({ id: users.id, name: users.name })
+      .select({ id: users.id, name: sql<string>`coalesce(${memberships.inviteName}, ${users.name})` })
       .from(memberships)
       .innerJoin(users, eq(users.id, memberships.userId))
       .where(and(eq(memberships.tenantId, auth.tenantId), eq(memberships.role, 'courier'), isNull(memberships.disabledAt), isNull(users.disabledAt)))
-      .orderBy(asc(users.name));
+      .orderBy(sql`coalesce(${memberships.inviteName}, ${users.name})`);
     const counts = rows.length
       ? await app.db
           .select({

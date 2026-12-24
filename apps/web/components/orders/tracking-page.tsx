@@ -335,7 +335,7 @@ function TrackingView({ token, data, refetch }: { token: string; data: TrackResp
         </dl>
         {o.paymentMethod ? (
           <p className="text-sm">
-            Ödeme: {paymentShort(o.paymentMethod, o.mealCardBrand)}
+            Ödeme: {paymentShort(o.paymentMethod, o.mealCardBrand, o.fulfillmentType)}
             {changeText(o.totals.totalKurus, o.changeForKurus) ? ` · ${changeText(o.totals.totalKurus, o.changeForKurus)}` : ''}
           </p>
         ) : null}

@@ -1,14 +1,19 @@
 // İşletme hesabı kurtarma (A-04 üyeler sekmesi; denetim H29): parolasını unutan işletme sahibini kurtarma.
 // Karar ve güvenlik sınırları services/admin/recovery.ts başında.
 
-import { adminPasswordResetRequestSchema, adminPasswordResetResponseSchema } from '@siparis/core/admin/support-access';
+import {
+  adminPasswordResetRequestSchema,
+  adminPasswordResetResponseSchema,
+  adminRecoveryEmailRequestSchema,
+  adminRecoveryEmailResponseSchema,
+} from '@siparis/core/admin/support-access';
 import { tenants } from '@siparis/db';
 import { eq } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { notFound } from '../../lib/errors';
 import { createRateLimiter, enforceRateLimit } from '../../lib/rate-limit';
-import { resetMemberPassword } from '../../services/admin/recovery';
+import { addRecoveryEmail, resetMemberPassword } from '../../services/admin/recovery';
 import { adminActor, iso, requireAdmin } from '../../services/admin/util';
 
 const memberParams = z.object({ id: z.uuid(), userId: z.uuid() });
@@ -57,6 +62,25 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         otherTenantCount: result.otherTenantCount,
         at: iso(result.at),
       };
+    },
+  );
+
+  // POST /admin/tenants/:id/members/:userId/recovery-email {email, reason, identityConfirmed}
+  // Kişinin kendi e-postasını ekler ve o adrese parola bağlantısı gönderir; sınır parola sıfırlamayla ORTAKTIR.
+  app.post(
+    '/tenants/:id/members/:userId/recovery-email',
+    {
+      preHandler: requireAdmin('users:reset_password'),
+      schema: { params: memberParams, body: adminRecoveryEmailRequestSchema, response: { 200: adminRecoveryEmailResponseSchema } },
+    },
+    async (request) => {
+      const actor = adminActor(request);
+      const { id: tenantId, userId } = request.params;
+      enforceRateLimit(perActor, `pwreset:actor:${actor.userId}`);
+      enforceRateLimit(perTarget, `pwreset:user:${userId}`);
+      const { email, reason, replaceUnverified } = request.body;
+      const r = await addRecoveryEmail(app.db, app.config, actor, { tenantId, userId, email, reason, replaceUnverified });
+      return { ok: true as const, userId, userName: r.userName, emailMasked: r.emailMasked, expiresAt: iso(r.expiresAt), emailChannel: r.emailChannel };
     },
   );
 };

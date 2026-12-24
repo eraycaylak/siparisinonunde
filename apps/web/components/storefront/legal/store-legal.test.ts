@@ -344,7 +344,7 @@ describe('ön bilgilendirme ve mesafeli satış (08 §4.4)', () => {
   });
 
   it('ödeme yöntemleri: online kart yok, yemek kartı markaları, gel-alda kasa', () => {
-    expect(paymentMethodsText(store())).toBe('kapıda nakit, kapıda kredi/banka kartı, kapıda yemek kartı (Multinet, Pluxee); gel-al siparişlerde kasada ödeme.');
+    expect(paymentMethodsText(store())).toBe('kapıda nakit, kapıda kredi/banka kartı, kapıda yemek kartı (Multinet, Pluxee); gel-al siparişlerde kasada ödeme ya da teslim alırken nakit, kredi/banka kartı, yemek kartı (Multinet, Pluxee).');
     expect(paymentMethodsText(store({ branch: { paymentMethods: ['cash_on_delivery', 'online_card'], acceptsPickup: false } }))).toBe('kapıda nakit.');
   });
 

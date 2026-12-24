@@ -1,5 +1,8 @@
 // Para: integer kuruş (00 §10, CLAUDE.md kural 9). Türkçe biçim: 1.234,56
 
+/** Tutar kolonlarının (PostgreSQL `integer`) üst sınırı: 21.474.836,47 TL. */
+export const MAX_KURUS = 2_147_483_647;
+
 /** Kuruşu "1.234,56" biçimine çevirir (para birimi simgesi olmadan). */
 export function formatKurus(kurus: number): string {
   const sign = kurus < 0 ? '-' : '';

@@ -248,6 +248,9 @@ describe('kurye magic link', () => {
     const [s] = await ctx.db.select().from(sessions).where(eq(sessions.tokenHash, sha256Hex(cookieFrom(res).slice(4))));
     expect(s!.kind).toBe('courier');
     expect((s!.expiresAt.getTime() - Date.now()) / 3600000).toBeCloseTo(12, 0);
+    // Personel listesinde kurye "Giriş yapmadı" görünmez
+    const [u] = await ctx.db.select().from(users).where(eq(users.id, user.id));
+    expect(u!.lastLoginAt).not.toBeNull();
 
     const again = await ctx.request({ method: 'POST', url: '/api/v1/auth/courier/exchange', body: { token } });
     expectError(again, 400, 'invalid_link');

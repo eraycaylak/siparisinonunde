@@ -2,13 +2,14 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { ArrowLeft, ExternalLink, ScrollText, ShieldAlert, ShoppingBag } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, ExternalLink, MailPlus, ScrollText, ShieldAlert, ShoppingBag } from 'lucide-react';
 import type { AdminOrderRow, AdminTenantDetail, AdminTenantOrdersResponse } from '@siparis/core/admin/contracts';
 import { WA_MODE_LABELS } from '@siparis/core/enums';
 import { LEGAL_ENTITY_KIND_LABELS, etbisVerificationUrl } from '@siparis/core/settings/imprint';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { buttonVariants } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Money } from '@/components/ui/money';
@@ -26,6 +27,7 @@ import { EMAIL_PURPOSE_LABELS, EMAIL_STATUS_LABELS, SUBSCRIPTION_STATUS_LABELS, 
 import { InfoRow, LoadMore, QueryError, StageBadge, StatCard, useAdminAccess, useCursorList } from './common';
 import { ImpersonateButton } from './impersonate-dialog';
 import { PasswordResetButton, PasswordResetDialog, type PasswordResetTarget } from './password-reset-dialog';
+import { RecoveryEmailDialog } from './recovery-email-dialog';
 import { TenantBillingCard } from './tenant-billing';
 import { TenantManageForm } from './tenant-manage-form';
 import { TenantNotes } from './tenant-notes';
@@ -421,10 +423,13 @@ function OrdersTab({ tenantId }: { tenantId: string }) {
 
 /**
  * Üyeler sekmesi. "Parolayı sıfırla" yalnız platform yöneticisine görünür (karar API'dedir, arayüz yalnız gizler):
- * parolasını unutan işletme sahibinin başka kurtarma yolu yok — self-servis sıfırlama akışı ve e-posta kanalı yok.
+ * kayıtlı e-postasına erişemeyen kişi için istisna yoldur. "E-posta ekle" doğrulanmış adresi olmayan kişide görünür (davet
+ * bekleyen dahil): başkasının verdiği parolayla davet kabul edilemez, kişi kendi parolasını e-postadan belirler (00 §4).
  */
 function MembersTab({ d, canReset }: { d: AdminTenantDetail; canReset: boolean }) {
+  const qc = useQueryClient();
   const [resetTarget, setResetTarget] = useState<PasswordResetTarget | null>(null);
+  const [emailTarget, setEmailTarget] = useState<PasswordResetTarget | null>(null);
   if (!d.members.length) return <EmptyState title="Üye yok" />;
   return (
     <>
@@ -462,9 +467,17 @@ function MembersTab({ d, canReset }: { d: AdminTenantDetail; canReset: boolean }
               <TD>{m.hasTotp ? <Badge variant="success" size="sm">Açık</Badge> : <Badge variant="warning" size="sm">Yok</Badge>}</TD>
               {canReset ? (
                 <TD>
-                  {m.invitePending ? null : <PasswordResetButton
-                    onClick={() => setResetTarget({ userId: m.userId, name: m.name, roleLabel: TENANT_ROLE_LABELS[m.role] })}
-                  />}
+                  <div className="flex flex-wrap gap-2">
+                    {m.invitePending ? null : <PasswordResetButton
+                      onClick={() => setResetTarget({ userId: m.userId, name: m.name, roleLabel: TENANT_ROLE_LABELS[m.role] })}
+                    />}
+                    {m.emailVerified ? null : (
+                      <Button variant="ghost" size="sm" onClick={() => setEmailTarget({ userId: m.userId, name: m.name, roleLabel: TENANT_ROLE_LABELS[m.role] })}>
+                        <MailPlus aria-hidden />
+                        E-posta ekle
+                      </Button>
+                    )}
+                  </div>
                 </TD>
               ) : null}
             </TR>
@@ -473,6 +486,16 @@ function MembersTab({ d, canReset }: { d: AdminTenantDetail; canReset: boolean }
       </Table>
       {canReset ? (
         <PasswordResetDialog tenantId={d.tenant.id} target={resetTarget} onOpenChange={(open) => !open && setResetTarget(null)} />
+      ) : null}
+      {canReset && emailTarget ? (
+        <RecoveryEmailDialog
+          tenantId={d.tenant.id}
+          target={emailTarget}
+          onClose={(saved) => {
+            setEmailTarget(null);
+            if (saved) void qc.invalidateQueries({ queryKey: ['admin'] });
+          }}
+        />
       ) : null}
     </>
   );

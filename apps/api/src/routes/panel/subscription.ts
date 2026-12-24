@@ -59,7 +59,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
 
   app.post('/subscription/plan-request/withdraw', { preHandler: requireTenantRole(OWNER_ONLY), schema: { response: ok } }, async (request) => {
     const ctx = owner(request);
-    await withdrawPlanRequest(app.db, ctx);
+    await withdrawPlanRequest(app.db, { ...ctx, via: 'panel' });
     return view(ctx.tenantId);
   });
 

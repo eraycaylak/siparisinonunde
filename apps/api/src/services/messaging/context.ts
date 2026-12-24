@@ -12,6 +12,7 @@ import {
   type OrderingStateResult,
   effectiveBusyMinutes,
   STALE_OPEN_ORDER_MS,
+  zonesEtaText,
 } from '@siparis/core';
 import { isOrderingBlockedStage } from '@siparis/core/admin/lifecycle';
 import {
@@ -99,7 +100,7 @@ export async function branchSchedule(db: Database, branch: BranchRow, now: Date)
 }
 
 export interface ZoneSummary {
-  /** "30–45 dk" */
+  /** Vitrindeki aralık: bölge + hazırlık + yoğunluk ("45–75 dk"); paket servis kapalıysa null. */
   etaAralik: string | null;
   /** "150 TL" (en düşük minimum sepet) */
   minSepet: string | null;
@@ -119,9 +120,9 @@ export async function zoneSummary(db: Database, branch: BranchRow, now: Date): P
     .select({ eta: deliveryZones.etaMinutes, fee: deliveryZones.feeKurus, min: deliveryZones.minOrderKurus })
     .from(deliveryZones)
     .where(and(eq(deliveryZones.branchId, branch.id), eq(deliveryZones.isActive, true), isNull(deliveryZones.deletedAt)));
-  const extra = effectiveBusyMinutes(branch, now);
-  const etas = zones.map((z) => z.eta + extra);
-  const etaAralik = etas.length ? `${range(etas, (n) => String(n))} dk` : null;
+  const etaAralik = branch.acceptsDelivery
+    ? zonesEtaText({ zoneEtaMinutes: zones.map((z) => z.eta), prepMinutes: branch.defaultPrepMinutes, busyExtraMinutes: effectiveBusyMinutes(branch, now) })
+    : null;
   const minVals = zones.map((z) => z.min).filter((n) => n > 0);
   return {
     etaAralik,

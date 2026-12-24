@@ -1,4 +1,4 @@
-// Abonelik işlemleri (05 A-08): elle ödeme kaydı ve geri alma, dönem sonunda iptal, veri silme tarihini erteleme.
+// Abonelik işlemleri (05 A-08): elle ödeme kaydı ve geri alma, paket talebini kapatma, dönem sonunda iptal, veri silme tarihini erteleme.
 // Her uç gerekçe ister, denetime yazar ve işletmenin güncel detayını döner.
 
 import {
@@ -6,6 +6,7 @@ import {
   adminDeletionPostponeSchema,
   adminPaymentCreateSchema,
   adminPaymentVoidSchema,
+  adminPlanRequestCloseSchema,
   adminTenantDetailSchema,
 } from '@siparis/core/admin/contracts';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -15,7 +16,7 @@ import { recordPayment, voidPayment } from '../../services/admin/billing';
 import { postponeDataDeletion } from '../../services/admin/offboarding';
 import { loadTenantDetail } from '../../services/admin/tenants';
 import { adminActor, requireAdmin, type AdminActor } from '../../services/admin/util';
-import { scheduleCancellation, undoCancellation } from '../../services/subscription/index';
+import { scheduleCancellation, undoCancellation, withdrawPlanRequest } from '../../services/subscription/index';
 
 const params = z.object({ id: z.uuid() });
 const ok = { 200: adminTenantDetailSchema };
@@ -47,6 +48,17 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       const actor = adminActor(request);
       await voidPayment(app.db, actor, request.params.id, request.params.paymentId, request.body.reason);
       return detail(request.params.id, actor);
+    },
+  );
+
+  app.post(
+    '/tenants/:id/plan-request/close',
+    { preHandler: requireAdmin('tenants:subscription'), schema: { params, body: adminPlanRequestCloseSchema, response: ok } },
+    async (request) => {
+      const actor = adminActor(request);
+      const tenantId = request.params.id;
+      await withdrawPlanRequest(app.db, { tenantId, actorUserId: actor.userId, ip: actor.ip, via: 'admin', reason: request.body.reason });
+      return detail(tenantId, actor);
     },
   );
 

@@ -1,5 +1,5 @@
 // Dilim uzantısı: panelden abonelik (paket talebi, elle kaydedilen ödeme) ve yasal değişiklik duyurusu (00 §9; 08 §6, §7.5).
-// SQL: migrations/0953_subscription_self_service.sql, 0955_legal_change_notices.sql. İptal kolonları schema/platform.ts'te.
+// SQL: migrations/0953_subscription_self_service.sql, 0955_legal_change_notices.sql, 0964_legal_notice_delivery.sql. İptal kolonları schema/platform.ts'te.
 
 import {
   PLAN_CODES,
@@ -113,8 +113,13 @@ export const legalChangeNotices = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: 'cascade' }),
     version: text('version').notNull(),
+    /** Satırın yazıldığı an; bildirimin ulaştığını KANITLAMAZ */
     noticedAt: tstz('noticed_at').notNull(),
+    /** Yürürlük. Aşağıdaki iki an da boşken geçicidir: süre bildirim ulaşınca başlar (services/legal/notices.ts) */
     effectiveAt: tstz('effective_at').notNull(),
+    emailSentAt: tstz('email_sent_at'),
+    /** Bandın işletme sahibine ilk gösterildiği an (destek görünümü sayılmaz) */
+    panelShownAt: tstz('panel_shown_at'),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('legal_change_notices_tenant_version_uk').on(t.tenantId, t.version)],

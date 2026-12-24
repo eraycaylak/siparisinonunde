@@ -451,7 +451,7 @@ std, `hostname citext UK` (`lezzet.yemekgelsin.net`), `branch_id ✓`, `kind` (`
 - `users` (`panelAuth`; işletme kullanıcıları, kurye, bayi): `id uuid PK`, `email citext UK ✓` (kurye e-postasız olabilir), `email_verified`, `phone_e164 UK ✓`, `phone_verified`, `name NN` (`pii:identity`), `image ✓`, `two_factor_enabled`, `locale`, `last_login_at`, `disabled_at`. RLS: kendi satırı veya aynı tenant'ta üyeliği olanlar.
 - `sessions` (`token` hash, `expires_at` — işletme paneli kişisel kullanıcı oturumu **30 gün** (kayıtlı cihaz), kurye **12 saat** (vardiya) ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §4); paylaşımlı cihaz kaydı `devices`'tadır (90 gün + PIN); `kind` (`panel`, `courier`, `impersonation`), `ip_address`, `user_agent` `pii:network`, `active_tenant_id`, `impersonated_by`, `impersonation_session_id ✓`), `accounts` (parola hash'i), `verifications` (kurye magic link tek kullanım, açılmazsa 15 dk'da düşer; OTP), `two_factors` (TOTP sırrı envelope encryption, yedek kodlar hash'li), `invitations` (`tenant_id`, `email`/`phone`, `role`, `branch_id`, `status`, `expires_at` 7 gün).
 - `platform_users` (`adminAuth`, ayrı örnek ve çerez; D06 §6.1): `email UK NN`, `name`, `platform_role NN`, `two_factor_enabled` (her zaman true), `last_login_at`, `disabled_at`; oturumlar `platform_sessions` (**8 saat** + 30 dk hareketsizlikte kilit, [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §4), `platform_accounts`, `platform_two_factors`.
-- Adlar Better Auth `modelName`/`fields` ayarıyla eşlenir (organization → `tenants`, member → `memberships`); şema kütüphane CLI'sıyla üretilip Drizzle'a alınır. Saklama: hesap kapanışı + 30 gün (`retention.users`).
+- Adlar Better Auth `modelName`/`fields` ayarıyla eşlenir (organization → `tenants`, member → `memberships`); şema kütüphane CLI'sıyla üretilip Drizzle'a alınır. Saklama: son üyelik bittikten 30 gün sonra anonimleştirme (`retention.users`; 00 §4).
 
 #### `memberships` **[Faz 1]**
 std, `user_id NN`, `role tenant_role NN`, `branch_id ✓` (null = tüm şubeler; bileşik FK), `status` (`invited`, `active`, `disabled`), `invited_by_user_id`, `joined_at`, `pin_hash ✓` (4–6 haneli personel PIN'i, argon2id), `pin_failed_count`, `pin_locked_until ✓` (5 hatada 5 dk; D06 §6.3). Kısıt `UNIQUE NULLS NOT DISTINCT (tenant_id, user_id, branch_id)`; tenant başına ≥ 1 aktif `owner` (deferred trigger). Plan limiti `plan_features.max_users` (Esnaf 2).
@@ -504,11 +504,11 @@ Kısıt `UNIQUE(tenant_id) WHERE status <> 'cancelled'`. Saklama 10 yıl.
 #### `subscription_changes` **[Faz 1 kayıt · Faz 2 otomatik]** (append-only)
 Plan ve tutar değişikliklerinin geçmişi; net yeni MRR'ın yeni / genişleme / daralma / yeniden kazanım / churn kırılımı buradan hesaplanır (D05 §A.5, D10 §8.3): std, `subscription_id`, `kind` (`new`, `upgrade`, `downgrade`, `quantity_change` (Zincir şube sayısı), `interval_change`, `discount_start`, `discount_end`, `price_indexation` (TÜFE), `reactivation`, `churn`), `effective_at`, `from_plan_id ✓` / `to_plan_id ✓`, `from_quantity ✓` / `to_quantity ✓`, `from_mrr_kurus` / `to_mrr_kurus` (aylık normalize, KDV hariç, indirim sonrası), `delta_mrr_kurus` (üretilmiş), `proration_kurus ✓` (kıst fark; düşürmede `account_credits`), `actor_type` (`user`, `admin`, `system`), `actor_user_id ✓` / `actor_platform_user_id ✓`, `reason ✓`. İndeks `(tenant_id, effective_at)`, `(effective_at, kind)`. Pilot ve `is_demo` satırları MRR'a girmez. Saklama 10 yıl.
 
-#### `subscription_requests`, `subscription_payments`, `legal_change_notices` **[uygulandı, 24.12.2026; 0953–0955, 0958]**
+#### `subscription_requests`, `subscription_payments`, `legal_change_notices` **[uygulandı, 24.12.2026; 0953–0955, 0958, 0964]**
 Bağlayıcı kolon listesi [14](14-uygulama-sartnamesi.md) §4'tedir.
 - `subscription_requests` (`tenant_id`): sahibin panelden paket talebi; tutar (`net/vat/gross_kurus`), indirim, yenileme kuralı, belge sürümü ve özeti kopyalanır. `status` `pending`/`completed`/`withdrawn`/`replaced`; işletme başına tek `pending`.
 - `subscription_payments` (`tenant_id`): elle kaydedilen ödeme; dönem, yöntem (`bank_transfer`, `card`, `cash`, `other`), `invoice_no`, geri alma damgaları (`voided_*`), `previous_period_end`, `previous_state ✓` (jsonb: kayıttan önceki aşama, paket ve abonelik; geri almada kullanılır, eski kayıtta boş). Kart verisi yoktur. İkisi de 10 yıl.
-- `legal_change_notices` (`tenant_id`, `version` tekil): yasal değişikliğin bildirildiği an ve o işletme için yürürlük anı.
+- `legal_change_notices` (`tenant_id`, `version` tekil): bildirimin yazıldığı an, o işletme için yürürlük anı ve bildirimin gerçekten ulaştığı anlar: `email_sent_at ✓`, `panel_shown_at ✓`. İkisi de boşsa süre başlamamıştır.
 - `subscriptions`'a `billing_period`, `cancel_requested_at`, `cancel_at`, `cancel_reason`; `tenants`'a `data_deletion_at`, `data_deletion_postponed_at`, `data_deleted_at`; `users`'a `phone_verified_at`.
 
 #### `invoices`, `payments_subscription` **[Faz 2]**
@@ -1442,7 +1442,7 @@ Kanonik süreler D08 §2.8'dedir; her satır bir `retention.*` işine bağlanır
 | `orders` (kalem, tutar, kanal) | Abonelik süresince | Tenant kapanışında silinir | — |
 | Kapanan tenant'ın tüm verisi | Gönüllü iptal: kapanış + 30 gün; dunning: G+75; deneme: D+90; hepsinde en az 30 gün önce bildirim (D08 §2.8 satır 12) | Silme; sözleşme, kabul ve ödeme kayıtlarımız kalır; yedeklerden 35 günde düşer | `retention.tenant_offboarding` (`cron.subscription_watch`; `TENANT_DELETION_ENABLED=1` olmadan yalnız kuru çalışma) |
 | `audit_log` | 2 yıl | Partition düşürme | `retention.audit` |
-| `users` (panel hesabı) | Kapanış + 30 gün | Silme; `legal_acceptances` kalır | `retention.users` |
+| `users` (panel hesabı) | Son üyelik + 30 gün | Anonimleştirme (ad, e-posta, telefon, parola silinir; satır kalır). Sahiplik yapmış hesap ve `legal_acceptances` kalır | `retention.users` |
 | `leads` | 12 ay hareketsizlik | Silme | `retention.leads` |
 | `consents` (`marketing_etk`) | Sona erme + 3 yıl | Silme | `retention.consents` (Faz 2) |
 | `courier_locations` | 30 gün (teslim) | Silme | `retention.courier_locations` (Faz 3) |

@@ -137,8 +137,11 @@ export interface EmailRenderContext {
  * `skip`: durma koşulu GÖNDERİM ANINDA tuttu (ör. kurulum bitti), e-posta gitmez (`skipped`).
  * `tokenId`: e-postadaki bağlantının belirteç satırı. Tekilleştirme anahtarına girer: yeni belirteç = yeni e-posta,
  * aynı belirteçle yeniden deneme = aynı e-posta (Worker ikinci kez göndermez).
+ * `onSent`: yalnız e-posta GERÇEKTEN gidince, "gitti" kaydıyla aynı transaction'da çalışır.
  */
-export type EmailRenderResult = { skip: string } | { subject: string; text: string; html: string; tokenId?: string | null };
+export type EmailRenderResult =
+  | { skip: string }
+  | { subject: string; text: string; html: string; tokenId?: string | null; onSent?: (tx: Database) => Promise<void> };
 export type EmailRenderer = (ctx: EmailRenderContext) => Promise<EmailRenderResult> | EmailRenderResult;
 
 const renderers = new Map<EmailPurpose, EmailRenderer>();
@@ -379,11 +382,15 @@ export async function sendOutboxEmail(deps: OutboxDeps, emailId: string, now: Da
   });
 
   if (r.status === 'sent') {
-    // Koşulsuz yazılır: "gitti" gerçektir, bu arada satıra ne olduğuna bakılmaz
-    await db
-      .update(emailMessages)
-      .set({ status: 'sent', sentAt: now, providerMessageId: r.providerMessageId, recipientHash, lastErrorCode: null, lastErrorClass: null, errorStreak: 0 })
-      .where(eq(emailMessages.id, row.id));
+    const { onSent } = content;
+    await db.transaction(async (tx) => {
+      // Koşulsuz yazılır: "gitti" gerçektir, bu arada satıra ne olduğuna bakılmaz
+      await tx
+        .update(emailMessages)
+        .set({ status: 'sent', sentAt: now, providerMessageId: r.providerMessageId, recipientHash, lastErrorCode: null, lastErrorClass: null, errorStreak: 0 })
+        .where(eq(emailMessages.id, row.id));
+      await onSent?.(tx);
+    });
     await pullForwardWaiting(deps, now);
     return { status: 'sent' };
   }

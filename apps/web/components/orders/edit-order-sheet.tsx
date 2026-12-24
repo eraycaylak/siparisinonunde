@@ -132,7 +132,7 @@ export function EditOrderSheet({
                 value={form.paymentMethod}
                 onValueChange={(v) => set({ paymentMethod: v })}
                 error={errors.paymentMethod}
-                options={options.map((p) => ({ value: p, label: paymentShort(p) }))}
+                options={options.map((p) => ({ value: p, label: paymentShort(p, null, d.fulfillmentType) }))}
               />
               {form.paymentMethod === 'meal_card_on_delivery' ? (
                 <Field label="Yemek kartı markası" error={errors.mealCardBrand}>

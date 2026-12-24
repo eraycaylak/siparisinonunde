@@ -30,6 +30,8 @@ const PINNED_TEXT_DIGEST: Record<string, string> = {
   '2026-12-24': '082cf4c634883559082c7a668194914c7199a6a215c746585d3912f0d4111dee',
   // Panelden paket seçme ve iptal, veri silme takvimi, personel aydınlatması, siparişle saklanan sözleşme örneği (docs/08 §7.5).
   '2026-12-25': 'b036e6258b8d20eb531fc6c9225ee4c8e4eafea61eb054f48af47edb6789c785',
+  // Aydınlatmada alıcılar (Gmail), mesaj ve SMS içeriği, ortak numara kaydı, personel süreleri; müşteri sözleşmesinde ürün çıkarma (docs/08 §7.5).
+  '2026-12-26': '064ab6c8a42b80d970107deea00112e10c00f8f850c612d4f7946923ee5cf42d',
 };
 
 /** Satır bazlı muafiyet işareti: aynı satırda ya da bir üst satırda geçerse o satır taranmaz. */
@@ -56,6 +58,7 @@ const TEXT_SOURCES = [
   'apps/web/lib/site.ts',
   'packages/core/src/legal/store-legal.ts',
   'packages/core/src/legal/store-legal-imprint.ts',
+  'packages/core/src/legal/kvkk-rights.ts',
   ...legalPageFiles(),
 ];
 

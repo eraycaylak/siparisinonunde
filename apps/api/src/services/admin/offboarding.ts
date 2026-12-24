@@ -4,7 +4,7 @@
 //      kötüye kullanım / hukuk askısındaki işletmede tarih HİÇ yoktur; en erken bugün + 30 gündür.
 //   2. Sahibe 30 ve 7 gün kala e-posta gider (services/account-email/schedule.ts), panelde bant durur.
 //   3. Vakti gelince her koşul SATIR KİLİDİ ALTINDA yeniden denetlenir (`deletionBlocker`): aşama, tarih, ödenmiş dönem,
-//      açık sipariş ve bildirimin en az 30 gün önce gerçekten gitmiş olması. Biri tutmazsa hiçbir şey silinmez.
+//      bekleyen paket talebi, açık sipariş ve bildirimin en az 30 gün önce gerçekten gitmiş olması. Biri tutmazsa hiçbir şey silinmez.
 //   4. `TENANT_DELETION_ENABLED=1` olmadan GERÇEK SİLME YOKTUR: iş yalnız ne yapacağını imha tutanağına yazar.
 //
 // İşletme satırı silinmez, anonim iskelet kalır (tenants'a bağlı tabloların çoğu CASCADE'dir; ödeme ve kabul kayıtları da
@@ -13,17 +13,14 @@
 import type { EmailErrorClass, EmailMessageStatus } from '@siparis/core';
 import { DATA_EXPORT_WINDOW_DAYS, dataDeletionAt } from '@siparis/core/admin/lifecycle';
 import {
-  accountTokens,
   customerErasures,
   customers,
   emailMessages,
   legalAcceptances,
   memberships,
   orders,
-  phoneVerifications,
   retentionRuns,
   retiredWaCodes,
-  sessions,
   subscriptionPayments,
   tenants,
   users,
@@ -33,8 +30,9 @@ import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, notExists, or, sql }
 import type { FastifyBaseLogger } from 'fastify';
 import { audit } from '../../lib/audit';
 import { AppError, conflict } from '../../lib/errors';
+import { anonymizeUserRows } from '../auth/anonymize';
 import { OPEN_STATUSES, eraseCustomer } from '../customers/index';
-import { lockTenant } from '../subscription/index';
+import { lockTenant, pendingPlanRequest } from '../subscription/index';
 import { currentSubscription, livePeriodEnd } from './tenants';
 import { adminAudit, type AdminActor } from './util';
 
@@ -42,7 +40,6 @@ const DAY = 86_400_000;
 export const OFFBOARDING_JOB = 'retention.tenant_offboarding';
 export const OFFBOARDING_DRY_RUN_JOB = 'retention.tenant_offboarding.dry_run';
 export const DELETED_TENANT_NAME = 'Silinmiş işletme';
-export const DELETED_USER_NAME = 'Silinmiş kullanıcı';
 /** Bir turda en çok bu kadar işletme silinir: kural hatası bütün tabloyu götürmesin, ertesi gün yönetici görsün. */
 export const OFFBOARDING_MAX_PER_RUN = 5;
 const CUSTOMER_BATCH = 100;
@@ -110,8 +107,12 @@ export const KEPT_TABLES: Record<string, string> = {
   leads: 'kendi satış adayı kaydımız (kendi saklama süresi var)',
 };
 
-/** Silme tarihini kurala göre yazar ya da temizler. Var olan tarih öne çekilmez: işletmeye söylenen gün kısalmaz. */
-export async function syncDataDeletionDate(tx: Database, tenantId: string, now: Date): Promise<Date | null> {
+/**
+ * Silme tarihini kurala göre yazar ya da temizler. Var olan tarih öne çekilmez: işletmeye söylenen gün kısalmaz. `closing`
+ * (hesap ŞU AN kapanıyor) tarihi bir kez ileri alabilir: kapanıştan sonraki 30 gün tam verilir. Günlük tur bunu yapmaz,
+ * kural "en erken bugün + 30 gün" olduğundan tarih her gün kayar ve silme hiç gerçekleşmezdi.
+ */
+export async function syncDataDeletionDate(tx: Database, tenantId: string, now: Date, opts: { closing?: boolean } = {}): Promise<Date | null> {
   const [t] = await tx.select().from(tenants).where(eq(tenants.id, tenantId));
   if (!t || t.dataDeletedAt) return null;
   const sub = await currentSubscription(tx, t.id);
@@ -128,7 +129,7 @@ export async function syncDataDeletionDate(tx: Database, tenantId: string, now: 
     if (t.dataDeletionAt || t.dataDeletionPostponedAt) await tx.update(tenants).set({ dataDeletionAt: null, dataDeletionPostponedAt: null }).where(eq(tenants.id, t.id));
     return null;
   }
-  if (t.dataDeletionAt) return t.dataDeletionAt;
+  if (t.dataDeletionAt && (!opts.closing || t.dataDeletionAt >= due)) return t.dataDeletionAt;
   await tx.update(tenants).set({ dataDeletionAt: due }).where(eq(tenants.id, t.id));
   return due;
 }
@@ -182,7 +183,7 @@ export function noticeCounts(n: { status: EmailMessageStatus; lastErrorClass: Em
   return since !== null && now.getTime() - since.getTime() >= DATA_EXPORT_WINDOW_DAYS * DAY;
 }
 
-export type DeletionBlocker = 'not_due' | 'stage' | 'paid_period' | 'open_orders' | 'recent_orders' | 'notice_missing';
+export type DeletionBlocker = 'not_due' | 'stage' | 'paid_period' | 'pending_plan_request' | 'open_orders' | 'recent_orders' | 'notice_missing';
 
 /** Silmenin önündeki ilk engel; hiçbiri yoksa null. Çağıran işletme satırını KİLİTLEMİŞ olmalıdır. */
 export async function deletionBlocker(tx: Database, t: typeof tenants.$inferSelect, now: Date): Promise<DeletionBlocker | null> {
@@ -205,6 +206,8 @@ export async function deletionBlocker(tx: Database, t: typeof tenants.$inferSele
     .where(and(eq(subscriptionPayments.tenantId, t.id), isNull(subscriptionPayments.voidedAt), gt(subscriptionPayments.periodEnd, now)))
     .limit(1);
   if (paid) return 'paid_period';
+  // Paket seçmiş, ödemesi elle kaydedilecek: silme e-postası "bu tarihten önce paket seçin" der. Talep kapanınca engel kalkar.
+  if (await pendingPlanRequest(tx, t.id)) return 'pending_plan_request';
   const [open] = await tx
     .select({ id: orders.id })
     .from(orders)
@@ -266,30 +269,11 @@ async function anonymizeUsers(tx: Database, tenantId: string, now: Date): Promis
         sql`not exists (select 1 from memberships m2 where m2.user_id = ${users.id} and m2.tenant_id <> ${tenantId})`,
       ),
     );
-  const ids = only.map((u) => u.id);
-  if (!ids.length) return 0;
-  await tx.delete(sessions).where(inArray(sessions.userId, ids));
-  await tx.delete(accountTokens).where(inArray(accountTokens.userId, ids));
-  await tx.delete(phoneVerifications).where(inArray(phoneVerifications.userId, ids));
-  await tx
-    .update(users)
-    .set({
-      name: DELETED_USER_NAME,
-      email: null,
-      phone: null,
-      emailVerifiedAt: null,
-      phoneVerifiedAt: null,
-      passwordHash: null,
-      totpSecretEnc: null,
-      totpEnabledAt: null,
-      totpPendingSecretEnc: null,
-      totpLastStep: null,
-      totpRecoveryHashes: [],
-      lastLoginAt: null,
-      disabledAt: now,
-    })
-    .where(inArray(users.id, ids));
-  return ids.length;
+  return anonymizeUserRows(
+    tx,
+    only.map((u) => u.id),
+    now,
+  );
 }
 
 export interface DeletionOutcome {

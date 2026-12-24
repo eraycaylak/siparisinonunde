@@ -152,6 +152,8 @@ export interface ContainerInputs {
   WABA_SHED_NONCRITICAL?: string;
   /** "1": ayrılan işletmenin verisi GERÇEKTEN silinir (geri alınamaz). Boşken iş yalnız ne yapacağını yazar (15 §13). */
   TENANT_DELETION_ENABLED?: string;
+  /** Üyeliksiz hesapları anonimleştiren işin bir turdaki sınırı; aşılırsa iş durur ve uyarı gider (15 §13). Boş = 10. */
+  USER_ANONYMIZE_MAX_PER_RUN?: string;
 }
 
 /**
@@ -181,6 +183,7 @@ const PASSTHROUGH_KEYS: readonly (keyof ContainerInputs)[] = [
   'WABA_CONVERSATION_CAP',
   'WABA_SHED_NONCRITICAL',
   'TENANT_DELETION_ENABLED',
+  'USER_ANONYMIZE_MAX_PER_RUN',
 ];
 
 /**

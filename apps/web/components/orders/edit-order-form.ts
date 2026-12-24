@@ -5,7 +5,7 @@ import { ITEM_REDUCTION_STATUSES, type FulfillmentType, type ItemReductionReason
 import { businessDateString } from '@siparis/core/hours';
 import { ITEM_REDUCTION_ERROR_TEXT, reduceOrderItems } from '@siparis/core/orders/item-reduction';
 import { isValidTrPhone, normalizeTrPhone } from '@siparis/core/phone';
-import { formatKurus } from '@siparis/core/money';
+import { MAX_KURUS, formatKurus } from '@siparis/core/money';
 import { formatPhone, parseTlToKurus } from '@/lib/format';
 
 export interface EditForm {
@@ -118,6 +118,7 @@ export function editRequest(o: EditableOrder, form: EditForm, scope: 'all' | 'pa
   if (form.paymentMethod === 'meal_card_on_delivery' && !brand) errors.mealCardBrand = 'Markayı seçin.';
   const changeFor = form.paymentMethod === 'cash_on_delivery' && form.changeFor.trim() ? parseTlToKurus(form.changeFor) : 0;
   if (changeFor === null) errors.changeForKurus = 'Tutarı rakamla yazın (ör. 1.000 ya da 250,50).';
+  else if (changeFor > MAX_KURUS) errors.changeForKurus = 'Tutar çok yüksek. Rakamı kontrol edin.';
   else if (changeFor > 0 && totalKurus != null && changeFor < totalKurus) errors.changeForKurus = 'Para üstü tutarı sipariş toplamından az olamaz.';
   if (form.paymentMethod !== o.paymentMethod || brand !== (o.mealCardBrand ?? '')) {
     body.paymentMethod = form.paymentMethod;

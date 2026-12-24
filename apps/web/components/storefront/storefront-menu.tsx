@@ -13,13 +13,13 @@ import { QUANTITY_LIMIT_TEXT, useCart } from '@/lib/cart';
 import { cn } from '@/lib/cn';
 import { formatMoney, searchKey } from '@/lib/format';
 import { CartBar, CartSheet, useCartView } from './cart';
-import { CustomerGreeting, LastOrderCard } from './customer-context';
+import { CustomerGreeting, DeviceMemoryNotice, LastOrderCard } from './customer-context';
 import { orderingStatus } from './format';
 import type { ReorderPlan, StoreProduct } from './menu-logic';
 import { ProductSheet } from './product-sheet';
 import { StoreHeader } from './store-header';
 import { useStore } from './use-store';
-import { useStoreSession } from './use-store-session';
+import { FORGOTTEN_TEXT, useStoreSession } from './use-store-session';
 
 export interface StorefrontMenuProps {
   slug: string;
@@ -93,11 +93,12 @@ function MenuView({ slug, store }: { slug: string; store: StorefrontView }) {
       .filter((c) => c.products.length > 0);
   }, [store.categories, key]);
 
+  const deviceKnown = session.data?.prefill?.source === 'device';
   const forget = async () => {
     setForgetting(true);
     try {
       await session.forget();
-      toast.success('Bu cihazdaki bağlantı kaldırıldı.');
+      toast.success(deviceKnown ? FORGOTTEN_TEXT : 'Bu cihazdaki bağlantı kaldırıldı.');
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -137,6 +138,8 @@ function MenuView({ slug, store }: { slug: string; store: StorefrontView }) {
               onReorder={reorder}
               onForgetDevice={forget}
             />
+          ) : deviceKnown ? (
+            <DeviceMemoryNotice onForget={forget} forgetting={forgetting} />
           ) : null}
         </>
       ) : null}

@@ -11,7 +11,8 @@ import { toast } from 'sonner';
 import { Minus, Plus, Search, Trash2 } from 'lucide-react';
 import type { QuoteResponse } from '@siparis/core/contracts/store';
 import type { ActiveOrdersResponse, CustomerLookupItem, ManualMenuResponse, OrderCardResponse } from '@siparis/core/orders/contracts';
-import { MEAL_CARD_BRAND_LABELS, PAYMENT_METHOD_LABELS, type MealCardBrand, type PaymentMethod } from '@siparis/core/enums';
+import { MEAL_CARD_BRAND_LABELS, paymentMethodLabel, type MealCardBrand, type PaymentMethod } from '@siparis/core/enums';
+import { MAX_KURUS } from '@siparis/core/money';
 import { isValidTrPhone, normalizeTrMobile } from '@siparis/core/phone';
 import { Alert, Button, Checkbox, EmptyState, Field, IconButton, Input, PageHeader, RadioGroup, Select, Sheet, Spinner, Switch, Textarea } from '@/components/ui';
 import { useAutoPrint } from '@/components/live/auto-print';
@@ -20,6 +21,7 @@ import { apiFetch, errorMessage, fieldErrorsOf, isApiError, newIdempotencyKey, u
 import { useMe } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { formatMoney, parseTlToKurus, searchKey } from '@/lib/format';
+import { useFieldErrors } from '@/lib/use-field-errors';
 import { ORDERS_ACTIVE_KEY, autoPrintKinds } from './api';
 import { CustomerPicker, type LastOrderItems } from './customer-picker';
 import { paymentOptions } from './edit-order-form';
@@ -74,7 +76,19 @@ export function PhoneOrder() {
   const [quoted, setQuoted] = useState<{ quote: QuoteResponse; placeKey: string } | null>(null);
   const quote = quoted?.quote ?? null;
   const [saving, setSaving] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const itemsKey = JSON.stringify(lines.map((l) => [l.productId, l.quantity, l.optionIds]));
+  const [errors, setErrors] = useFieldErrors({
+    customerPhone: phone,
+    customerName: name,
+    items: itemsKey,
+    addressLine: `${fulfillment}|${addressLine}`,
+    area: `${fulfillment}|${contact.area}`,
+    override: `${fulfillment}|${contact.area}|${neighborhood}|${override}`,
+    outOfZoneFeeKurus: `${fulfillment}|${contact.area}|${override}|${overrideFee}`,
+    paymentMethod: `${fulfillment}|${payment}`,
+    mealCardBrand: `${payment}|${mealBrand}`,
+    changeFor: `${payment}|${changeFor}`,
+  });
   const [formError, setFormError] = useState<string | null>(null);
   const idem = useRef(newIdempotencyKey());
 
@@ -100,7 +114,6 @@ export function PhoneOrder() {
   }, [m, search, category]);
 
   // Önizleme fiyatı (sunucu)
-  const itemsKey = JSON.stringify(lines.map((l) => [l.productId, l.quantity, l.optionIds]));
   useEffect(() => {
     if (!slug || !lines.length) {
       setQuoted(null);
@@ -211,11 +224,13 @@ export function PhoneOrder() {
       const feeError = outOfZoneFeeError(overrideResult);
       if (feeError) e.outOfZoneFeeKurus = feeError;
     }
-    if (!payment) e.paymentMethod = 'Ödeme yöntemini seçin.';
+    // Kasada öde yalnız gel-al'dadır: pakete dönülünce seçim listede kalmaz
+    if (!payment || !payOptions.includes(payment)) e.paymentMethod = 'Ödeme yöntemini seçin.';
     if (payment === 'meal_card_on_delivery' && !mealBrand) e.mealCardBrand = 'Markayı seçin.';
     // Türkçe yazım: "1.000" bin liradır (parseTlToKurus)
     const changeKurus = payment === 'cash_on_delivery' && changeFor.trim() ? parseTlToKurus(changeFor) : undefined;
     if (changeKurus === null) e.changeFor = 'Tutarı rakamla yazın (ör. 1.000 ya da 250,50).';
+    else if (changeKurus !== undefined && changeKurus > MAX_KURUS) e.changeFor = 'Tutar çok yüksek. Rakamı kontrol edin.';
     setErrors(e);
     setFormError(null);
     if (Object.keys(e).length) return;
@@ -392,7 +407,7 @@ export function PhoneOrder() {
               value={payment}
               onValueChange={(v) => setPayment(v)}
               error={errors.paymentMethod}
-              options={payOptions.map((p) => ({ value: p, label: p === 'pay_at_counter' ? 'Kasada öde' : PAYMENT_METHOD_LABELS[p] }))}
+              options={payOptions.map((p) => ({ value: p, label: paymentMethodLabel(p, fulfillment) }))}
             />
             {payment === 'meal_card_on_delivery' ? (
               <Field label="Yemek kartı markası" error={errors.mealCardBrand}>

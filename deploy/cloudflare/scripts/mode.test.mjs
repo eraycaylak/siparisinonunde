@@ -306,6 +306,7 @@ const FULL_INPUTS = {
   WABA_CONVERSATION_CAP: '1000',
   WABA_SHED_NONCRITICAL: '1',
   TENANT_DELETION_ENABLED: '1',
+  USER_ANONYMIZE_MAX_PER_RUN: '25',
   NETGSM_API_KEY: '11111111-2222-3333-4444-555555555555',
   NETGSM_HEADER: 'YEMEKGELSIN',
   NETGSM_OTP_CHANNEL: 'otp',
@@ -459,7 +460,7 @@ test('wrangler.jsonc: künye, canary ve kota değişkenleri vars\'ta TANIMLI; k�
     'LEGAL_ENTITY_TAX_OFFICE', 'LEGAL_ENTITY_TAX_NO', 'LEGAL_ENTITY_MERSIS', 'LEGAL_ENTITY_CHAMBER',
     'LEGAL_ENTITY_KEP', 'LEGAL_SUPPORT_EMAIL', 'CANARY_ENABLED', 'CANARY_STALE_ALERT',
     'WABA_CONVERSATION_CAP', 'WABA_SHED_NONCRITICAL',
-    'TENANT_DELETION_ENABLED',
+    'TENANT_DELETION_ENABLED', 'USER_ANONYMIZE_MAX_PER_RUN',
   ];
   for (const name of beklenen) {
     assert.ok(name in vars, `wrangler.jsonc vars içinde eksik: ${name} (operatör nereye yazacağını bulamaz)`);
