@@ -13,6 +13,7 @@ import { branches, cancellationRequests, orderItemOptions, orderItems, reviews, 
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { trackResponseExtSchema, type TrackResponseExt } from '@siparis/core/orders/contracts';
 import { normalizeAlarmPolicy } from './alarm-policy';
+import { loadItemsChanges } from './items-change';
 import type { TenantRow } from './store-context';
 import type { OrderRow } from './summary';
 import { pendingSmsCode } from './otp-limits';
@@ -90,6 +91,7 @@ export async function buildTrackView(
     courierName = firstName(u?.name);
   }
 
+  const itemsChange = (await loadItemsChanges(db, order.tenantId, [order.id])).get(order.id) ?? null;
   const reasonText = reasonTextOf(order);
   const channels = await loadVerificationChannels(db, tenant, order.branchId, input.config);
   let verification: TrackResponseExt['order']['verification'] = null;
@@ -172,6 +174,7 @@ export async function buildTrackView(
       note: order.note,
       readyAt: iso(order.readyAt),
       cancelRequestStatus: cancelReq ? cancelReq.status : null,
+      itemsChange,
       approvalDelay,
       verification,
     },

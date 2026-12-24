@@ -17,11 +17,12 @@ import { ME_QUERY_KEY, useMe } from '@/lib/auth';
 import { formatMoney, formatRelative, formatTime } from '@/lib/format';
 import { alarmSound } from '@/components/live/alarm-sound';
 import { mapAddress, mapLinks, paymentCourierLabel, telHref } from '@/components/orders/labels';
+import { ItemsChangeNote } from '@/components/orders/items-change-note';
 import { OrderItems } from '@/components/orders/order-items';
 import { DeliverSheet, UndeliverableSheet } from './courier-deliver';
 import { canReportUndeliverable, deliverBody, deliveryFailureText, DELIVER_UNDO_MS } from './courier-logic';
 import { CourierPush } from './courier-push';
-import { applySent, newlyAssigned, orderWithQueue, queueKey, type CourierActionKind, type CourierRejection } from './courier-queue';
+import { applySent, newlyAssigned, orderWithQueue, queueKey, reducedOrders, type CourierActionKind, type CourierRejection } from './courier-queue';
 import { useCourierQueue } from './use-courier-queue';
 
 const KEY = ['courier', 'orders'] as const;
@@ -168,9 +169,10 @@ export function CourierOrders() {
   );
 }
 
-/** Ekran açıkken yeni sipariş düşünce kısa ses ve titreşim (KY-04). Tarayıcı sesi ancak ilk dokunuştan sonra çalar. */
+/** Ekran açıkken yeni sipariş düşünce ya da siparişten ürün çıkarılınca kısa ses ve titreşim (KY-04). Tarayıcı sesi ancak ilk dokunuştan sonra çalar. */
 function useNewOrderCue(items: CourierOrder[] | undefined) {
   const known = useRef<Set<string> | null>(null);
+  const totals = useRef<ReadonlyMap<string, number>>(new Map());
   useEffect(() => {
     const unlock = () => void alarmSound.unlock({ silent: true });
     window.addEventListener('pointerdown', unlock, { once: true });
@@ -179,11 +181,14 @@ function useNewOrderCue(items: CourierOrder[] | undefined) {
   useEffect(() => {
     if (!items) return;
     const fresh = newlyAssigned(known.current, items);
+    const cheaper = reducedOrders(totals.current, items);
     known.current = new Set(items.map((o) => o.id));
-    if (!fresh.length) return;
+    totals.current = new Map(items.map((o) => [o.id, o.totalKurus]));
+    if (!fresh.length && !cheaper.length) return;
     alarmSound.ding(0.8);
     navigator.vibrate?.([300, 120, 300]);
-    toast.success(fresh.length === 1 ? 'Size yeni sipariş atandı.' : `Size ${fresh.length} yeni sipariş atandı.`);
+    for (const o of cheaper) toast.warning(`#${o.number}: ürün çıkarıldı. Yeni tutar ${formatMoney(o.totalKurus)}.`, { duration: 15_000 });
+    if (fresh.length) toast.success(fresh.length === 1 ? 'Size yeni sipariş atandı.' : `Size ${fresh.length} yeni sipariş atandı.`);
   }, [items]);
 }
 
@@ -246,6 +251,7 @@ function CourierCard({
         </span>
         {open ? <ChevronUp aria-hidden className="size-6" /> : <ChevronDown aria-hidden className="size-6" />}
       </button>
+      {o.itemsChange ? <ItemsChangeNote change={o.itemsChange} /> : null}
 
       {open ? (
         <div className="flex flex-col gap-3 border-t border-border pt-3">

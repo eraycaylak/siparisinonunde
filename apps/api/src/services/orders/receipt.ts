@@ -43,6 +43,8 @@ export function buildReceipt(input: {
   items: ItemWithOptions[];
   business: { name: string; branchName: string | null; phone: string | null; timezone?: string | null };
   copy: boolean;
+  /** Onaydan sonra kalem çıkarıldı */
+  corrected?: boolean;
   trackingUrl: string | null;
   /** branches.receipt_settings (ham jsonb) */
   settings?: unknown;
@@ -68,6 +70,7 @@ export function buildReceipt(input: {
   return {
     type,
     copy: input.copy,
+    ...(input.corrected ? { corrected: true } : {}),
     business: { name: input.business.name, branchName: input.business.branchName, phone: kitchen ? null : input.business.phone },
     number: order.number,
     placedAt: formatClockTR(order.placedAt, tz),
@@ -122,6 +125,7 @@ export function renderReceiptHtml(r: Receipt, widthMm: 58 | 80 = r.layout.widthM
   const lines: string[] = [];
   lines.push(`<div class="c b${r.layout.showLogo ? ' big' : ''}">${esc(r.business.name)}</div>`);
   if (r.copy) lines.push('<div class="c b big">KOPYA</div>');
+  if (r.corrected) lines.push('<div class="c b big">DÜZELTİLDİ</div>');
   lines.push(`<div class="c huge">#${r.number}</div>`);
   lines.push(`<div class="c b">${esc(up(r.fulfillmentLabel))}</div>`);
   lines.push(`<div class="c">Sipariş ${esc(r.placedAt)}${r.estimatedReadyAt ? ` · Hedef ${esc(r.estimatedReadyAt)}` : ''}</div>`);

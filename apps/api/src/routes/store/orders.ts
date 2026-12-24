@@ -36,7 +36,7 @@ import { and, desc, eq, isNull, lt, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { smsOtpResponseSchema, smsVerifyResponseSchema, trackCancelResponseSchema } from '@siparis/core/orders/contracts';
-import { orderContractResponseSchema } from '@siparis/core/legal/order-contract';
+import { orderContractViewSchema } from '@siparis/core/orders/order-contract-view';
 import type { Config } from '../../config';
 import { alert } from '../../lib/alert';
 import { AppError, conflict, notFound } from '../../lib/errors';
@@ -567,7 +567,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   });
 
   // GET /store/track/:token/contract — "Onayladığınız sözleşme" (03 §7.6): sipariş anında saklanan örnek
-  app.get('/track/:token/contract', { schema: { params: tokenParams, response: { 200: orderContractResponseSchema } } }, async (request, reply) => {
+  app.get('/track/:token/contract', { schema: { params: tokenParams, response: { 200: orderContractViewSchema } } }, async (request, reply) => {
     noStore(reply);
     const { order } = await loadTracked(app.db, app.config, request.params.token);
     return loadOrderContract(app.db, order, { masked: true });

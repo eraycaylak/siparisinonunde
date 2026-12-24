@@ -1,8 +1,9 @@
 // "Düzelt" sayfasının saf mantığı (04 §4.12): form değerleri ve yalnız DEĞİŞEN alanlardan oluşan istek.
 
 import type { OrderDetailExt, PanelEditOrderRequest } from '@siparis/core/orders/contracts';
-import type { FulfillmentType, MealCardBrand, OrderStatus, PaymentMethod } from '@siparis/core/enums';
+import { ITEM_REDUCTION_STATUSES, type FulfillmentType, type ItemReductionReason, type MealCardBrand, type OrderStatus, type PaymentMethod } from '@siparis/core/enums';
 import { businessDateString } from '@siparis/core/hours';
+import { ITEM_REDUCTION_ERROR_TEXT, reduceOrderItems } from '@siparis/core/orders/item-reduction';
 import { isValidTrPhone, normalizeTrPhone } from '@siparis/core/phone';
 import { formatKurus } from '@siparis/core/money';
 import { formatPhone, parseTlToKurus } from '@/lib/format';
@@ -15,11 +16,15 @@ export interface EditForm {
   paymentMethod: PaymentMethod;
   mealCardBrand: string;
   changeFor: string;
+  /** Yalnız AZALTILAN satırların yeni adedi (0 = çıkar) */
+  quantities: Record<string, number>;
+  itemsReason: ItemReductionReason | null;
+  customerAgreed: boolean;
 }
 
 type EditableOrder = Pick<
   OrderDetailExt,
-  'addressLine' | 'directions' | 'customerPhone' | 'internalNote' | 'paymentMethod' | 'mealCardBrand' | 'changeForKurus' | 'totalKurus' | 'fulfillmentType'
+  'addressLine' | 'directions' | 'customerPhone' | 'internalNote' | 'paymentMethod' | 'mealCardBrand' | 'changeForKurus' | 'totalKurus' | 'fulfillmentType' | 'items' | 'deliveryFeeKurus' | 'subtotalKurus'
 >;
 
 const OPEN_STATUSES: readonly OrderStatus[] = ['new', 'accepted', 'preparing', 'ready', 'on_the_way'];
@@ -29,6 +34,23 @@ export function editScope(o: { status: OrderStatus; deliveredAt?: string | null;
   if (OPEN_STATUSES.includes(o.status)) return 'all';
   if (o.status !== 'delivered' || !o.deliveredAt || o.paymentMethod === 'online_card') return null;
   return businessDateString(new Date(o.deliveredAt), cutoff) === businessDateString(now, cutoff) ? 'payment' : null;
+}
+
+/** Kalem çıkarma bu durumda açık mı; değilse kasiyere gösterilecek neden. */
+export function itemsLockedText(status: OrderStatus): string | null {
+  if ((ITEM_REDUCTION_STATUSES as readonly OrderStatus[]).includes(status)) return null;
+  return status === 'new' ? 'Ürün çıkarmak için önce siparişi onaylayın.' : 'Sipariş yola çıktı, artık ürün çıkarılamaz.';
+}
+
+/**
+ * Azaltmanın önizlemesi: sunucuyla AYNI saf kural. Yalnız gösterim içindir, isteğe tutar yazılmaz. İndirim, detaydaki
+ * tutarlardan bulunur (ara toplam + teslimat − toplam).
+ */
+export function previewItems(o: Pick<EditableOrder, 'items' | 'deliveryFeeKurus' | 'subtotalKurus' | 'totalKurus'>, quantities: Record<string, number>) {
+  const items = o.items.map((i) => ({ ...i, unitPriceKurus: i.unitPriceKurus ?? 0, optionsUnitKurus: i.optionsUnitKurus ?? 0, lineTotalKurus: i.lineTotalKurus ?? 0 }));
+  const deliveryFeeKurus = o.deliveryFeeKurus ?? 0;
+  const discountKurus = Math.max(0, (o.subtotalKurus ?? 0) + deliveryFeeKurus - (o.totalKurus ?? 0));
+  return reduceOrderItems(items, Object.entries(quantities).map(([id, quantity]) => ({ id, quantity })), { deliveryFeeKurus, discountKurus });
 }
 
 /** Bu siparişte panelden seçilebilen ödeme yöntemleri: şubede açık olanlar (online kart hariç) + gel-al'da kasada ödeme. */
@@ -48,6 +70,9 @@ export function editFormOf(o: EditableOrder): EditForm {
     paymentMethod: o.paymentMethod,
     mealCardBrand: o.mealCardBrand ?? '',
     changeFor: o.changeForKurus ? formatKurus(o.changeForKurus) : '',
+    quantities: {},
+    itemsReason: null,
+    customerAgreed: false,
   };
 }
 
@@ -77,11 +102,23 @@ export function editRequest(o: EditableOrder, form: EditForm, scope: 'all' | 'pa
     if (form.internalNote.trim() !== (o.internalNote ?? '')) body.internalNote = form.internalNote.trim() || null;
   }
 
+  let totalKurus = o.totalKurus;
+  const reduction = scope === 'all' ? previewItems(o, form.quantities) : { kind: 'unchanged' as const };
+  if (reduction.kind === 'error') errors.items = ITEM_REDUCTION_ERROR_TEXT[reduction.code];
+  if (reduction.kind === 'ok') {
+    totalKurus = reduction.amounts.totalKurus;
+    if (!form.itemsReason) errors.itemsReason = 'Sebebi seçin.';
+    if (!form.customerAgreed) errors.customerAgreed = 'Önce müşteriyi arayıp onayını alın.';
+    body.items = reduction.changed.map((c) => ({ id: c.item.id, quantity: c.after }));
+    if (form.itemsReason) body.itemsReason = form.itemsReason;
+    body.customerAgreed = form.customerAgreed;
+  }
+
   const brand = form.paymentMethod === 'meal_card_on_delivery' ? form.mealCardBrand : '';
   if (form.paymentMethod === 'meal_card_on_delivery' && !brand) errors.mealCardBrand = 'Markayı seçin.';
   const changeFor = form.paymentMethod === 'cash_on_delivery' && form.changeFor.trim() ? parseTlToKurus(form.changeFor) : 0;
   if (changeFor === null) errors.changeForKurus = 'Tutarı rakamla yazın (ör. 1.000 ya da 250,50).';
-  else if (changeFor > 0 && o.totalKurus != null && changeFor < o.totalKurus) errors.changeForKurus = 'Para üstü tutarı sipariş toplamından az olamaz.';
+  else if (changeFor > 0 && totalKurus != null && changeFor < totalKurus) errors.changeForKurus = 'Para üstü tutarı sipariş toplamından az olamaz.';
   if (form.paymentMethod !== o.paymentMethod || brand !== (o.mealCardBrand ?? '')) {
     body.paymentMethod = form.paymentMethod;
     if (brand) body.mealCardBrand = brand as MealCardBrand;

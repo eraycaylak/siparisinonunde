@@ -679,6 +679,7 @@ Sunucu, istemciden gelen ücret ve bölge bilgisini yok sayar ve hesabı yeniden
 1. İşletme adı · "Sipariş #1047"; **durum başlığı + büyük saat** ("YOLDA · Tahmini 20.35"); **adım çubuğu** (her adımda saat; renk + ikon + kelime); `on_the_way`'de **kurye kartı** ("Kurye: Burak").
 2. **Aksiyonlar:** [İşletmeyi ara] [WhatsApp'tan yaz]; duruma göre [İptal et] / [İptal talebi gönder]; teslimden sonra [Değerlendir]; teslim, ret ve iptalden sonra [Aynısını sipariş ver] ve [Menüye dön].
 3. **Sipariş özeti:** kalemler, seçenekler, not, ara toplam, teslimat, toplam (KDV dahil), ödeme ve para üstü. **Teslimat:** maskeli adres; gel-alda şube adresi ve harita linki.
+   **Sonradan çıkarılan ürün (24.12.2026):** işletme onaydan sonra ürün çıkardıysa durumun altında "İşletme siparişinizden şunu çıkardı: 1× Ayran", yeni ve önceki tutar yazar; özet güncel kalemleri gösterir. [İşletmeyi ara] ve [İptal talebi gönder] yerinde kalır.
 4. **Belgeler:** siparişin sürümüyle ön bilgilendirme formu ve mesafeli satış sözleşmesi, aydınlatma metni. **Kanal çağrısı** (Akış B ve E): "Bir dahaki siparişinizi WhatsApp'tan verebilirsiniz" + `wa.me` butonu.
 
 ### 7.3 Durum çizelgesi, ETA, kurye ve iletişim
@@ -714,7 +715,7 @@ Sunucu, istemciden gelen ücret ve bölge bilgisini yok sayar ve hesabı yeniden
 
 ### 7.6 Onayladığınız sözleşme
 
-Takip sayfasındaki sipariş özetinin altındaki bağlantı `/t/{token}/sozlesme` sayfasını açar: sipariş özeti, doldurulmuş ön bilgilendirme formu ve mesafeli satış sözleşmesi, **sipariş anında saklanan** hâliyle (`order_contract_snapshots`). Yazdırılır ya da PDF olarak kaydedilir. Telefon ve adres maskelidir. Takip bağlantısıyla birlikte kapanır (final + 7 gün); sonrasında örneği işletme panelden verir (04 §4.11). Örneği olmayan eski siparişte bu açıkça yazılır, güncel metin onaylanmış gibi gösterilmez.
+Takip sayfasındaki sipariş özetinin altındaki bağlantı `/t/{token}/sozlesme` sayfasını açar: sipariş özeti, doldurulmuş ön bilgilendirme formu ve mesafeli satış sözleşmesi, **sipariş anında saklanan** hâliyle (`order_contract_snapshots`). Yazdırılır ya da PDF olarak kaydedilir. Telefon ve adres maskelidir. Takip bağlantısıyla birlikte kapanır (final + 7 gün); sonrasında örneği işletme panelden verir (04 §4.11). Örneği olmayan eski siparişte bu açıkça yazılır, güncel metin onaylanmış gibi gösterilmez. Onaydan sonra ürün çıkarıldıysa saklanan metin değişmez; sayfanın başında neyin çıktığı ve güncel tutar ayrıca yazar.
 
 ```text
 +--------------------------------------+

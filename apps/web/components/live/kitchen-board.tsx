@@ -8,6 +8,7 @@ import type { ActiveOrdersResponse, OrderCard } from '@siparis/core/orders/contr
 import { Button, EmptyState, Spinner } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatElapsed, formatTime, trUpper } from '@/lib/format';
+import { ItemsChangeNote } from '@/components/orders/items-change-note';
 import { OrderItems } from '@/components/orders/order-items';
 import { useOrderSheets } from '@/components/orders/order-sheets';
 import { useNewOrderAlarm } from './new-order-alarm';
@@ -103,6 +104,7 @@ function KitchenCard({ card, now, usePreparingStep }: { card: OrderCard; now: nu
         </span>
       </header>
       <OrderItems items={card.items} large />
+      {card.itemsChange ? <ItemsChangeNote change={card.itemsChange} large /> : null}
       {card.note ? (
         <p className="flex items-start gap-2 rounded-md bg-note px-3 py-2 text-lg font-semibold text-note-fg">
           <StickyNote aria-hidden className="mt-1 size-5 shrink-0" /> {card.note}

@@ -10,6 +10,7 @@ import { cn } from '@/lib/cn';
 import { formatElapsed, formatMoney, formatTime } from '@/lib/format';
 import { autoPrintKinds, openReceipt } from '@/components/orders/api';
 import { changeText, paymentShort, rejectLabel } from '@/components/orders/labels';
+import { ItemsChangeNote } from '@/components/orders/items-change-note';
 import { OrderItems } from '@/components/orders/order-items';
 import { useOrderSheets } from '@/components/orders/order-sheets';
 import { DELIVERY_FAILURE_REASON_LABELS } from '@siparis/core/orders/delivery';
@@ -172,6 +173,7 @@ export function OrderCardView({ card, now, usePreparingStep, alarming, onSeen, a
 
       <OrderItems items={card.items} max={kitchen ? undefined : 3} large={kitchen} />
 
+      {card.itemsChange ? <ItemsChangeNote change={card.itemsChange} /> : null}
       {card.note ? (
         <p className="flex items-start gap-1 rounded-sm bg-note px-2 py-1 text-sm font-semibold text-note-fg">
           <StickyNote aria-hidden className="mt-0.5 size-4 shrink-0" />

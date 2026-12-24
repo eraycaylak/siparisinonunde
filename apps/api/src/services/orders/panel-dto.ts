@@ -19,6 +19,7 @@ import {
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { scrubPersonal, stripPrices } from '../../lib/sse';
 import { loadDeliveryFailures } from './courier';
+import { loadItemsChanges } from './items-change';
 import { toOrderSummary, type OrderRow } from './summary';
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
@@ -109,6 +110,10 @@ export async function buildCards(db: Database, rows: OrderRow[]): Promise<OrderC
     (await Promise.all([...new Set(rows.map((r) => r.tenantId))].map((t) => loadDeliveryFailures(db, t, ids)))).flatMap((m) => [...m]),
   );
 
+  const itemChanges = new Map(
+    (await Promise.all([...new Set(rows.map((r) => r.tenantId))].map((t) => loadItemsChanges(db, t, ids)))).flatMap((m) => [...m]),
+  );
+
   const custMap = new Map(custRows.map((c) => [c.id, c]));
   const courierMap = new Map(courierRows.map((c) => [c.id, c.name]));
   const reqMap = new Map(reqRows.map((r) => [r.orderId, r.id]));
@@ -163,6 +168,7 @@ export async function buildCards(db: Database, rows: OrderRow[]): Promise<OrderC
       })(),
       deliveryAttempts: failures.get(r.id)?.attempts ?? 0,
       delayNoticeCount: r.delayNoticeCount,
+      itemsChange: itemChanges.get(r.id) ?? null,
       suggestedEtaMinutes: suggest(r),
     };
   });

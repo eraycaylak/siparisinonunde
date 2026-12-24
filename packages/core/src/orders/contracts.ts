@@ -6,8 +6,10 @@ import { z } from 'zod';
 import { idSchema, kurusSchema, nonNegativeKurusSchema } from '../contracts/common';
 import { cancelOrderRequestSchema, orderDetailSchema, orderSummarySchema, rejectOrderRequestSchema, assignCourierRequestSchema } from '../contracts/orders';
 import { cartItemSchema, storeLegalSchema, trackResponseSchema } from '../contracts/store';
-import { TENANT_CANCEL_REASONS, courierCollectedPaymentMethodSchema, deliveryZoneKindSchema, mealCardBrandSchema, paymentMethodSchema } from '../enums';
+import { TENANT_CANCEL_REASONS, courierCollectedPaymentMethodSchema, deliveryZoneKindSchema, itemReductionReasonSchema, mealCardBrandSchema, paymentMethodSchema } from '../enums';
 import { DELIVERY_FAILURE_NOTE_MAX, deliveryFailureReasonSchema } from './delivery';
+import { MAX_CART_LINES, MAX_ITEM_QUANTITY } from '../pricing';
+import { itemsChangeSchema } from './item-reduction';
 
 const isoNullable = z.string().nullable();
 
@@ -75,6 +77,8 @@ export const orderCardSchema = orderSummarySchema.extend({
   lastDeliveryFailure: z.object({ reason: deliveryFailureReasonSchema, at: z.string() }).nullable().optional(),
   deliveryAttempts: z.number().int().optional(),
   delayNoticeCount: z.number().int(),
+  /** Onaydan sonra çıkarılan kalemler (04 §4.12); mutfak projeksiyonunda tutar yoktur. */
+  itemsChange: itemsChangeSchema.nullable().optional(),
   /** "Onayla · N dk" varsayılanı (04 §4.6): paket = bölge + hazırlık (+ yoğunluk), gel-al = hazırlık (+ yoğunluk); 5'e yuvarlı. */
   suggestedEtaMinutes: z.number().int().nullable(),
 });
@@ -180,8 +184,9 @@ export type PanelAssignCourierRequest = z.infer<typeof panelAssignCourierRequest
 export const INTERNAL_NOTE_MAX = 300;
 
 /**
- * Verilmiş siparişi düzeltme (04 §4.12). Yalnız gönderilen alanlar değişir. Mahalle, bölge, ücret, kalem ve toplam bu
- * uçtan değişmez. `null` alanı boşaltır.
+ * Verilmiş siparişi düzeltme (04 §4.12). Yalnız gönderilen alanlar değişir; mahalle, bölge ve teslimat ücreti bu uçtan
+ * değişmez. `null` alanı boşaltır. `items`: yalnız azalan kalemler ve YENİ adetleri (0 = çıkar). Fiyat gönderilmez,
+ * yeni toplamı sunucu sipariş anındaki fiyatlardan hesaplar; sebep ve müşteri onayı zorunludur.
  */
 export const panelEditOrderRequestSchema = z
   .object({
@@ -194,8 +199,19 @@ export const panelEditOrderRequestSchema = z
     paymentMethod: paymentMethodSchema.optional(),
     mealCardBrand: mealCardBrandSchema.nullable().optional(),
     changeForKurus: nonNegativeKurusSchema.nullable().optional(),
+    items: z
+      .array(z.object({ id: idSchema, quantity: z.number().int().min(0).max(MAX_ITEM_QUANTITY) }))
+      .min(1)
+      .max(MAX_CART_LINES)
+      .refine((l) => new Set(l.map((i) => i.id)).size === l.length, { message: 'Aynı ürün satırı iki kez gönderildi.' })
+      .optional(),
+    itemsReason: itemReductionReasonSchema.optional(),
+    /** "Müşteriyi arayıp onayını aldım" kutusu. */
+    customerAgreed: z.boolean().optional(),
   })
-  .refine((b) => Object.entries(b).some(([k, v]) => k !== 'version' && v !== undefined), { message: 'Değiştirilecek bir alan gönderin.' });
+  .refine((b) => !b.items || b.itemsReason, { path: ['itemsReason'], message: 'Sebebi seçin.' })
+  .refine((b) => !b.items || b.customerAgreed === true, { path: ['customerAgreed'], message: 'Önce müşteriyi arayıp onayını alın.' })
+  .refine((b) => Object.entries(b).some(([k, v]) => !['version', 'itemsReason', 'customerAgreed'].includes(k) && v !== undefined), { message: 'Değiştirilecek bir alan gönderin.' });
 export type PanelEditOrderRequest = z.infer<typeof panelEditOrderRequestSchema>;
 
 export const courierListResponseSchema = z.object({
@@ -382,8 +398,10 @@ export type ReceiptType = (typeof RECEIPT_TYPES)[number];
 
 export const receiptSchema = z.object({
   type: z.enum(RECEIPT_TYPES),
-  /** Yeniden baskı: "KOPYA". */
+  /** Yeniden baskı: "KOPYA". Kalem çıkarıldıktan sonraki ilk baskı kopya sayılmaz. */
   copy: z.boolean(),
+  /** Kalem çıkarılmış sipariş: "DÜZELTİLDİ" (04 §4.12). */
+  corrected: z.boolean().optional(),
   business: z.object({ name: z.string(), branchName: z.string().nullable(), phone: z.string().nullable() }),
   number: z.number().int(),
   /** "20.35" */
@@ -472,6 +490,8 @@ export const courierOrderSchema = z.object({
   changeKurus: z.number().int().nullable(),
   note: z.string().nullable(),
   items: z.array(z.object({ name: z.string(), quantity: z.number().int(), options: z.array(z.string()), note: z.string().nullable() })),
+  /** İşletmenin sonradan çıkardığı kalemler: kurye eski tutarı istemesin (04 §9.2). */
+  itemsChange: itemsChangeSchema.nullable().optional(),
   estimatedReadyAt: z.string().nullable(),
   readyAt: z.string().nullable(),
   onTheWayAt: z.string().nullable(),
@@ -557,6 +577,8 @@ export const trackResponseExtSchema = trackResponseSchema.extend({
     note: z.string().nullable(),
     readyAt: z.string().nullable(),
     cancelRequestStatus: z.enum(['pending', 'approved', 'rejected']).nullable(),
+    /** İşletmenin onaydan sonra çıkardığı kalemler ve onaylanan ilk tutar (03 §7.2). */
+    itemsChange: itemsChangeSchema.nullable().optional(),
     /** `new` iken onay gecikmesi satırı (03 §7.3): noticeAt'ten sonra gösterilir. */
     approvalDelay: z.object({ noticeAt: z.string(), autoCancelAt: z.string() }).nullable(),
     /** `awaiting_customer` iken doğrulama ekranı (S-06B/C). */

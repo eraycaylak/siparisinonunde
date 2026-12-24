@@ -3,13 +3,15 @@
 import { createHash } from 'node:crypto';
 import { maskPhone } from '@siparis/core';
 import type { MealCardBrand } from '@siparis/core/enums';
-import { buildOrderContract, orderContractPlainText, type OrderContractResponse } from '@siparis/core/legal/order-contract';
+import { buildOrderContract, orderContractPlainText } from '@siparis/core/legal/order-contract';
+import type { OrderContractView } from '@siparis/core/orders/order-contract-view';
 import type { QuoteResult } from '@siparis/core/pricing';
 import { legalAcceptances, orderContractSnapshots, tenants, type Database } from '@siparis/db';
 import { and, eq } from 'drizzle-orm';
 import { formatPhone } from '@siparis/core/phone';
 import { notFound } from '../../lib/errors';
 import { loadLegalStore, type BranchRow, type TenantRow } from '../storefront/load';
+import { loadItemsChanges } from './items-change';
 import type { OrderRow } from './summary';
 
 export async function saveOrderContract(
@@ -31,8 +33,8 @@ export async function saveOrderContract(
 }
 
 /** `masked`: takip sayfası (bağlantıyı gören herkes açar) alıcının açık telefonunu ve adresini göstermez. */
-export async function loadOrderContract(db: Database, order: OrderRow, opts: { masked: boolean }): Promise<OrderContractResponse> {
-  const [[tenant], [row], [accepted]] = await Promise.all([
+export async function loadOrderContract(db: Database, order: OrderRow, opts: { masked: boolean }): Promise<OrderContractView> {
+  const [[tenant], [row], [accepted], changes] = await Promise.all([
     db.select({ name: tenants.name, slug: tenants.slug }).from(tenants).where(eq(tenants.id, order.tenantId)),
     db
       .select()
@@ -44,6 +46,7 @@ export async function loadOrderContract(db: Database, order: OrderRow, opts: { m
       .where(
         and(eq(legalAcceptances.tenantId, order.tenantId), eq(legalAcceptances.orderId, order.id), eq(legalAcceptances.document, 'mesafeli_satis')),
       ),
+    loadItemsChanges(db, order.tenantId, [order.id]),
   ]);
   if (!tenant) throw notFound('Sipariş bulunamadı.');
   const area = order.neighborhood ? `${order.neighborhood} Mah.` : null;
@@ -61,5 +64,6 @@ export async function loadOrderContract(db: Database, order: OrderRow, opts: { m
     buyer: buyer.filter((b): b is [string, string] => Boolean(b[1])).map(([label, value]) => ({ label, value })),
     acceptance: accepted ? { version: accepted.version, acceptedAt: accepted.acceptedAt.toISOString() } : null,
     contract: row ? { version: row.version, sha256: row.sha256, createdAt: row.createdAt.toISOString(), documents: row.body.documents } : null,
+    itemsChange: changes.get(order.id) ?? null,
   };
 }

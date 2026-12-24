@@ -1,6 +1,6 @@
 // Senaryo 10 — Yoğun saatte panel (04 §4): dar ekranda sütun sayaçları görünür, geri alma sayfa değişince kaybolmaz,
 // iptal edilen sipariş mutfakta uyarı olur, telefon siparişinde önceki müşterinin adresi kalmaz ve haritayla tanımlı
-// bölge ücretiyle seçilir, verilmiş sipariş düzeltilir.
+// bölge ücretiyle seçilir, verilmiş sipariş düzeltilir, biten ürün siparişten çıkarılır ve müşteri bunu görür.
 
 import { randomUUID } from 'node:crypto';
 import { expect, test } from './support/test';
@@ -17,13 +17,16 @@ interface ManualMenu {
 }
 
 /** Onaylı telefon siparişi (kurulum); arayüz yalnız denenen adımda kullanılır. */
-async function phoneOrder(api: APIRequestContext, input: { name?: string; phone?: string; pickup?: boolean } = {}): Promise<{ id: string; number: number }> {
+async function phoneOrder(api: APIRequestContext, input: { name?: string; phone?: string; pickup?: boolean; ayran?: number } = {}): Promise<{ id: string; number: number }> {
   const menu = (await (await api.get('/api/v1/panel/orders/manual/menu')).json()) as ManualMenu;
-  const product = menu.categories.flatMap((c) => c.products).find((p) => p.name === 'Kaşarlı Pide')!;
+  const productId = (name: string) => menu.categories.flatMap((c) => c.products).find((p) => p.name === name)!.id;
   const neighborhood = menu.zones.find((z) => z.kind === 'neighborhoods')!.neighborhoods[0]!;
   const res = await api.post('/api/v1/panel/orders/manual', {
     data: {
-      items: [{ productId: product.id, quantity: 2, optionIds: [] }],
+      items: [
+        { productId: productId('Kaşarlı Pide'), quantity: 2, optionIds: [] },
+        ...(input.ayran ? [{ productId: productId('Ayran'), quantity: input.ayran, optionIds: [] }] : []),
+      ],
       ...(input.pickup ? { fulfillmentType: 'pickup' } : { fulfillmentType: 'delivery', neighborhood, addressLine: 'Lise Caddesi No: 7' }),
       customerName: input.name ?? uniqueName('Panel'),
       customerPhone: input.phone ?? uniquePhone(),
@@ -131,4 +134,67 @@ test('Verilmiş sipariş düzeltilir: adres, iç not ve ödeme yöntemi', async 
   await expect(drawer).toContainText('Zile basmayın');
   await expect(drawer).toContainText('Düzeltildi · adres, iç not');
   await expect(drawer).toContainText('Ödeme yöntemi değişti');
+});
+
+test('Biten ürün siparişten çıkarılır: müşteri onayı zorunlu, yeni tutar panelde, mutfakta ve takip sayfasında', async ({ page, request, openContext }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await apiLogin(request, DEMO.owner.email, DEMO.owner.password);
+  const order = await phoneOrder(request, { ayran: 2 });
+  type Detail = { totalKurus: number; trackingPath: string; items: { name: string; quantity: number; unitPriceKurus: number }[] };
+  const detail = async () => (await (await request.get(`/api/v1/panel/orders/${order.id}`)).json()) as Detail;
+  const before = await detail();
+  const ayran = before.items.find((i) => i.name === 'Ayran')!;
+
+  const kitchen = await (await openContext()).newPage();
+  await openLive(kitchen, KITCHEN);
+  const ticket = kitchen.getByRole('article').filter({ hasText: `#${order.number}` });
+  await expect(ticket).toContainText('2× Ayran');
+
+  await openLive(page);
+  await page.getByRole('button', { name: /^Onaylandı: \d+ sipariş/ }).click();
+  await orderCard(page, order.number).getByRole('button', { name: 'Diğer işlemler ve ayrıntı' }).click();
+  const drawer = page.getByRole('dialog', { name: `#${order.number}`, exact: true });
+  await drawer.getByRole('button', { name: 'Düzelt', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: `#${order.number} siparişi düzelt` });
+
+  // Hepsi çıkarsa iptal yolu gösterilir
+  await sheet.getByRole('button', { name: 'Ayran: çıkar' }).click();
+  await sheet.getByRole('button', { name: 'Kaşarlı Pide: çıkar' }).click();
+  await expect(sheet.getByRole('button', { name: 'Siparişi iptal et' })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Kaşarlı Pide: geri al' }).click();
+  await sheet.getByRole('button', { name: 'Kaşarlı Pide: bir azalt' }).click();
+  await expect(sheet).toContainText('Yeni tutar');
+  await expectNoHorizontalOverflow(page, 'ürün çıkarma 375');
+  for (const b of await sheet.locator('fieldset button, fieldset label, fieldset a').all()) {
+    const box = await b.boundingBox();
+    if (box) expect(box.height, await b.innerText()).toBeGreaterThanOrEqual(44);
+  }
+
+  // Onay kutusu olmadan kaydedilmez
+  await sheet.getByRole('button', { name: 'Kaydet' }).click();
+  await expect(sheet).toContainText('Önce müşteriyi arayıp onayını alın.');
+  await sheet.getByText('Ürün kalmadı', { exact: true }).click();
+  await sheet.getByLabel(/^Müşteriyi aradım/).check();
+  await sheet.getByRole('button', { name: 'Kaydet' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText('Ürün çıkarıldı. Fişi yeniden yazdırın.')).toBeVisible();
+  await expect(drawer).toContainText('Çıkarıldı: 1× Kaşarlı Pide, 2× Ayran');
+  await expect(drawer).toContainText('Ürün çıkarıldı · Ürün kalmadı');
+
+  const after = await detail();
+  const pide = before.items.find((i) => i.name === 'Kaşarlı Pide')!;
+  expect(after.totalKurus).toBe(before.totalKurus - pide.unitPriceKurus - 2 * ayran.unitPriceKurus);
+  expect(after.items.map((i) => [i.name, i.quantity])).toEqual([['Kaşarlı Pide', 1]]);
+
+  // Mutfak ekranı yenilenmeden güncellenir
+  await expect(ticket).toContainText('Çıkarıldı: 1× Kaşarlı Pide, 2× Ayran');
+  await expect(ticket).not.toContainText('Yeni tutar');
+  await kitchen.context().close();
+
+  const tl = new Intl.NumberFormat('tr-TR', { minimumFractionDigits: 2 }).format(after.totalKurus / 100);
+  await page.goto(before.trackingPath);
+  await expect(page.getByText('İşletme siparişinizden şunu çıkardı: 1× Kaşarlı Pide, 2× Ayran')).toBeVisible();
+  await expect(page.getByText(/^Yeni tutar/)).toContainText(tl);
+  await expect(page.getByRole('button', { name: 'İptal talebi gönder' })).toBeVisible();
+  await expectNoHorizontalOverflow(page, 'takip 375');
 });

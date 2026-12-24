@@ -142,3 +142,8 @@ export function orderWithQueue(o: CourierOrder, actions: readonly CourierAction[
 export function newlyAssigned(known: ReadonlySet<string> | null, items: readonly Pick<CourierOrder, 'id'>[]): string[] {
   return known ? items.filter((o) => !known.has(o.id)).map((o) => o.id) : [];
 }
+
+/** Tutarı son listeden beri düşen siparişler (işletme ürün çıkardı): kurye eski tutarı istemesin. */
+export function reducedOrders<T extends Pick<CourierOrder, 'id' | 'totalKurus'>>(before: ReadonlyMap<string, number>, items: readonly T[]): T[] {
+  return items.filter((o) => (before.get(o.id) ?? 0) > o.totalKurus);
+}

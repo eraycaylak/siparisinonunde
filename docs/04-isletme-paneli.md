@@ -489,18 +489,27 @@ Tablette sağdan açılır (kanban görünür kalır), telefonda tam ekran.
 
 ### 4.12 Sipariş düzenleme
 
-**Uygulanan (24.12.2026):** detay çekmecesinde **[Düzelt]**: adres satırı, adres tarifi, telefon, iç not, ödeme yöntemi ve para üstü (`new` → `on_the_way`). Kartta ve bugün teslim edilen siparişin detayında **[Farklı yöntemle ödendi]**: yalnız ödeme yöntemi, `delivered` sonrasında aynı iş günü. Uç: `PATCH /panel/orders/:id` (`version` zorunlu, `owner`/`manager`/`cashier`). Mahalle, bölge, ücret, haritadaki işaret, müşteri kaydı ve toplam değişmez; önceden kartla ödenen siparişte yöntem kilitlidir. Zaman çizelgesi hangi alanın değiştiğini yazar, içeriğini yazmaz; denetim kaydında telefon maskelidir. İç notu mutfak görmez, fişe basılmaz, sipariş notuyla birlikte 30 gün sonra silinir. **Kalem çıkarma henüz uygulanmadı** (ayrı iş).
+**Uygulanan (24.12.2026):** detay çekmecesinde **[Düzelt]**: adres satırı, adres tarifi, telefon, iç not, ödeme yöntemi ve para üstü (`new` → `on_the_way`). Kartta ve bugün teslim edilen siparişin detayında **[Farklı yöntemle ödendi]**: yalnız ödeme yöntemi, `delivered` sonrasında aynı iş günü. Uç: `PATCH /panel/orders/:id` (`version` zorunlu, `owner`/`manager`/`cashier`). Mahalle, bölge, ücret, haritadaki işaret, müşteri kaydı ve toplam değişmez; önceden kartla ödenen siparişte yöntem kilitlidir. Zaman çizelgesi hangi alanın değiştiğini yazar, içeriğini yazmaz; denetim kaydında telefon maskelidir. İç notu mutfak görmez, fişe basılmaz, sipariş notuyla birlikte 30 gün sonra silinir.
+
+**Ürün çıkarma ve adet azaltma — uygulanan (24.12.2026):** aynı **[Düzelt]** ekranında, aynı uç ve rollerle. Ürün eklenmez, adet artmaz, tutar yükselmez.
+
+- **Ne zaman:** `accepted`, `preparing`, `ready`. Onaydan önce ekran "önce siparişi onaylayın" der; yola çıkan ve biten siparişte kapalıdır (409 `order_not_editable`). En az bir ürün kalır; hepsi çıkarılırsa ekran **[Siparişi iptal et]** yolunu gösterir (sunucuda 422 `last_item`).
+- **Tutar kuralı (müşteri lehine):** yeni tutarı yalnız sunucu, sipariş anında kopyalanan fiyatlardan hesaplar. Teslimat ücreti sipariş anındaki gibi kalır: ücretsiz teslimat ücretli olmaz. İndirim tutarı korunur, kalan ara toplamı aşamaz. Minimum sepete yeniden bakılmaz.
+- **Müşteri onayı:** sebep (`item_unavailable`, `customer_request`, `other`) ve "Müşteriyi aradım, yeni tutarı söyledim, onayını aldım." kutusu zorunludur. Otomatik WhatsApp ya da SMS gitmez.
+- **Önceden ödenen sipariş:** ekran farkı işletmenin iade edeceğini yazar; platform para tutmaz.
+- **Fiş:** kaydedince "Fişi yeniden yazdırın" uyarısı çıkar. Yeni fişte "DÜZELTİLDİ" yazar; değişiklikten sonraki ilk baskı KOPYA sayılmaz.
+- **Kim görür:** panel ve mutfak canlı güncellenir (mutfakta tutar yok). Kurye ekranı en geç 30 sn içinde yeni tutarı gösterir, ses ve uyarı verir. Takip sayfası neyin çıktığını ve yeni tutarı yazar ([03](03-musteri-deneyimi-ve-storefront.md) §7.2).
+- **Kayıt:** `order_events` `order_items_reduced` ve `audit_log` `order.edit` eski/yeni kalemleri, tutarları, sebebi ve yapanı tutar. Onaylanmış sözleşme örneği değişmez. Raporlar ve gün sonu yeni tutarı kullanır.
 
 | Değişiklik | Hangi durumlarda | Müşteri etkisi | Faz |
 |---|---|---|---|
 | Adres tarifi, kat/daire, teslimat telefonu düzeltme | `new`'den `on_the_way`'e kadar (dahil) | Mesaj yok; takip sayfası güncellenir | 1 |
 | Ödeme yöntemi değişikliği (nakit ↔ kart ↔ yemek kartı, para üstü) | `new`'den `on_the_way`'e kadar (dahil); `delivered` sonrası yalnız kurye/kasiyer "farklı yöntemle ödendi" kaydı | Mesaj yok | 1 |
 | İşletme iç notu ekleme ("zili çalma dedi") | Her durumda | Yok | 1 |
-| **Kalem çıkarma** (ürün kalmadı) | `new`, `accepted`, `preparing` | Önce müşteriyle sohbetten mutabakat (hazır cevap); kasiyer "Müşteri onayladı" kutusunu işaretlemeden kaydedilmez. Toplam sunucuda yeniden hesaplanır, fişte "DÜZELTİLDİ", audit log | 1 |
+| **Ürün çıkarma, adet azaltma** | `accepted`, `preparing`, `ready` | Müşteri aranır, onay kutusu işaretlenmeden kaydedilmez. Mesaj yok; takip sayfası çıkan ürünü ve yeni tutarı yazar | 1 |
 | Kalem ekleme / değiştirme, seçenek değiştirme | `new`, `accepted`, `preparing` | Müşteriye butonlu onay mesajı ("Onsuz devam et / Yerine X / İptal"), cevapla sipariş güncellenir (A05 M14) | 2 |
 | Teslim türü değişikliği (paket ↔ gel-al) | — | Faz 1'de yok: `out_of_zone` ile reddedilir, müşteri "Gel-al sipariş ver" ile yeniden verir | 2 (değerlendirme) |
 
-- Düzenleme sonrası toplam minimum sepetin altına düşerse uyarı çıkar, engellemez.
 - Her düzenleme `order_events` ve `audit_log`'a önce/sonra ile yazılır; `version` artar.
 
 ### 4.13 Telefon siparişi (Akış E, P-06)
@@ -568,7 +577,7 @@ Kasiyer **[+ Telefon siparişi]** der; hedef: sık müşteride 60 sn'nin altınd
   - **Mutfak fişi:** büyük sipariş no, teslim türü, planlı saat, kalemler ve seçenekler, **ÇIKARILACAKLAR** büyük/kalın, notlar; **fiyat yok**, **kişisel veri yok** (müşteri adı, telefonu, adresi basılmaz).
   - **Kasa/kurye fişi:** + işletme adı, tarih, müşteri adı, **teslimat telefonu maskeli** (yalnız son 4 hane: "0 5•• ••• •• 12"), paket fişinde adres + adres tarifi tam, tutarlar, KDV dahil toplam, ödeme yöntemi ve para üstü, takip/harita QR'ı, **"Mali değeri yoktur"** (mali müşavir teyidi). Fiş pakete iliştirilip üçüncü kişilere ulaşabileceği için tam telefon basılmaz; kurye müşteriyi kurye görünümündeki [Müşteriyi ara] ile arar (§9.2).
   - Kural ve şablon: [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §7 "Fişte kişisel veri", [D06 §9.2](06-teknik-mimari.md). Logo, "Bir sonraki siparişinizi WhatsApp'tan verin" satırı ve KVKK kısa notu önerisi: [12](12-marka-tasarim-ve-kullanilabilirlik.md) §7.4.
-- **Ne zaman:** ayara göre "Onaylanınca yazdırma penceresini otomatik aç" (varsayılan açık; telefonda cihaz seçimi yapılana kadar kapalı) veya elle ⋯ → Yazdır. "Onaylı olarak kaydet" denen telefon siparişinde de aynı fişler açılır. Bilgisayarda fiş penceresi baskı bitince kendiliğinden kapanır. Yeniden baskıda **"KOPYA"** ibaresi.
+- **Ne zaman:** ayara göre "Onaylanınca yazdırma penceresini otomatik aç" (varsayılan açık; telefonda cihaz seçimi yapılana kadar kapalı) veya elle ⋯ → Yazdır. "Onaylı olarak kaydet" denen telefon siparişinde de aynı fişler açılır. Bilgisayarda fiş penceresi baskı bitince kendiliğinden kapanır. Yeniden baskıda **"KOPYA"** ibaresi; ürün çıkarılan siparişte **"DÜZELTİLDİ"** (§4.12).
 - **Diyalogsuz yazdırma:** Chrome `--kiosk-printing` kısayolu kurulum rehberinde adım adım (teyit edilmeli).
 - **Ayarlar (P-22):** kağıt genişliği, hangi fişler, kopya sayısı, yazı boyutu (Normal/Büyük), **[Test fişi yazdır]** (Türkçe karakter kontrol satırı: "ĞÜŞİÖÇ ğüşıöç").
 - **[Faz 2]** Android/Sunmi uygulamasında ve Windows ajanında **otomatik sessiz baskı**, yazıcı yönlendirme (mutfak/bar/kasa), yazıcı hatası uyarısı: "Yazıcı hatası: kağıt bitti olabilir. [Tekrar bas]" (D06 §9.4–9.5). **[Faz 3]** Star CloudPRNT.

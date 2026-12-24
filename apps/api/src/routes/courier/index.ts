@@ -28,6 +28,7 @@ import {
   recordPaymentMethodChange,
   resolveCourierPayment,
 } from '../../services/orders/courier';
+import { loadItemsChanges } from '../../services/orders/items-change';
 import { loadItems } from '../../services/orders/panel-dto';
 import { emitOrderUpdated, type OrderRow } from '../../services/orders/summary';
 import { transitionOrder } from '../../services/orders/transition';
@@ -48,6 +49,11 @@ async function toCourierDtos(db: Database, tenantId: string, rows: OrderRow[]) {
   );
   const branchPayments = await loadBranchPaymentMap(db, tenantId, [...new Set(rows.map((r) => r.branchId))]);
   const failures = await loadDeliveryFailures(
+    db,
+    tenantId,
+    rows.map((r) => r.id),
+  );
+  const itemChanges = await loadItemsChanges(
     db,
     tenantId,
     rows.map((r) => r.id),
@@ -94,6 +100,7 @@ async function toCourierDtos(db: Database, tenantId: string, rows: OrderRow[]) {
         options: i.options.map((x) => x.optionName),
         note: i.note,
       })),
+      itemsChange: itemChanges.get(o.id) ?? null,
       estimatedReadyAt: iso(o.estimatedReadyAt),
       readyAt: iso(o.readyAt),
       onTheWayAt: iso(o.onTheWayAt),

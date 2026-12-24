@@ -19,6 +19,7 @@ import { apiFetch, errorMessage, isApiError, useApiQuery } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatMoney, formatTime } from '@/lib/format';
 import { storefrontHref } from '@/lib/storefront-url';
+import { ItemsChangeNotice } from './items-change-notice';
 import { ReorderBox } from './reorder-box';
 import { VerificationScreen } from './verification-screen';
 import { availableImprintRows, complaintContact, imprintEtbisUrl } from '@/components/storefront/legal/store-legal';
@@ -199,6 +200,8 @@ function TrackingView({ token, data, refetch }: { token: string; data: TrackResp
           <p className="text-3xl font-extrabold tabular-nums">Tahmini {formatTime(o.etaAt)}</p>
         ) : null}
       </header>
+
+      {o.itemsChange && o.status !== 'cancelled' ? <ItemsChangeNotice change={o.itemsChange} canRequestCancel={o.canRequestCancel} /> : null}
 
       <ol className="flex flex-col gap-2" aria-label="Sipariş adımları">
         {o.timeline.map((t, i) => {

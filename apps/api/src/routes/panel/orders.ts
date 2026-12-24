@@ -44,10 +44,10 @@ import {
   waAccounts,
   type Database,
 } from '@siparis/db';
-import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { orderContractResponseSchema } from '@siparis/core/legal/order-contract';
+import { orderContractViewSchema } from '@siparis/core/orders/order-contract-view';
 import { audit, auditActor } from '../../lib/audit';
 import { AppError, conflict, forbidden, notFound } from '../../lib/errors';
 import { cancelJobs, enqueueJob, generationKey } from '../../lib/jobs';
@@ -57,6 +57,7 @@ import { finalizeRejectionKey } from '../../services/orders/alarm-policy';
 import { attachVerifiedCustomer, insertOrderWithItems, rememberAddress, upsertCustomerByPhone } from '../../services/orders/create-order';
 import { soldOutUntilFor } from '../../services/menu/sold-out';
 import { loadOrderContract } from '../../services/orders/contract-snapshot';
+import { loadItemsChanges } from '../../services/orders/items-change';
 import { editOrder } from '../../services/orders/edit';
 import { phoneOrderNotifyFields } from '../../services/orders/notify-consent';
 import {
@@ -660,13 +661,13 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   });
 
   // GET /panel/orders/:id/contract — "Sözleşme örneği" (04 §4.11): müşteriye ya da hakem heyetine verilecek kopya
-  app.get('/orders/:id/contract', { ...staff, schema: { params: idParams, response: { 200: orderContractResponseSchema } } }, async (request) => {
+  app.get('/orders/:id/contract', { ...staff, schema: { params: idParams, response: { 200: orderContractViewSchema } } }, async (request) => {
     const auth = tenantAuth(request);
     return loadOrderContract(app.db, await loadOrderFor(app.db, auth, request.params.id), { masked: isSupportSession(request) });
   });
 
-  // PATCH /panel/orders/:id — sipariş düzeltme (04 §4.12): adres satırı, tarif, teslimat telefonu, iç not, ödeme yöntemi.
-  // Bölge, ücret, kalem ve toplam değişmez. Sürüm zorunludur (iki kasiyer birbirinin düzeltmesini ezmesin).
+  // PATCH /panel/orders/:id — sipariş düzeltme (04 §4.12): adres satırı, tarif, teslimat telefonu, iç not, ödeme yöntemi,
+  // kalem çıkarma / adet azaltma. Bölge ve teslimat ücreti değişmez, toplam yalnız azalabilir. Sürüm zorunludur (iki kasiyer birbirinin düzeltmesini ezmesin).
   app.patch(
     '/orders/:id',
     { ...staff, schema: { params: idParams, body: panelEditOrderRequestSchema, response: { 200: cardResponse } } },
@@ -1167,10 +1168,12 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     const order = await loadOrderFor(app.db, auth, request.params.id);
     const [tenant] = await app.db.select().from(tenants).where(eq(tenants.id, auth.tenantId));
     const [branch] = await app.db.select().from(branches).where(eq(branches.id, order.branchId));
+    const itemsChange = (await loadItemsChanges(app.db, auth.tenantId, [order.id])).get(order.id);
+    // Kalem çıkarıldıysa eski fişler geçersizdir: sonraki ilk baskı KOPYA değil DÜZELTİLDİ olur
     const printedBefore = await app.db
       .select({ id: orderEvents.id })
       .from(orderEvents)
-      .where(and(eq(orderEvents.orderId, order.id), eq(orderEvents.type, 'printed'), sql`${orderEvents.reason} = ${q.type}`))
+      .where(and(eq(orderEvents.orderId, order.id), eq(orderEvents.type, 'printed'), sql`${orderEvents.reason} = ${q.type}`, itemsChange ? gt(orderEvents.createdAt, new Date(itemsChange.at)) : undefined))
       .limit(1);
     // Salt-okunur destek oturumu fişi yalnız önizler; "basıldı" yazarsa mutfağın ilk gerçek fişi KOPYA çıkardı
     if (q.print === '1' && !auth.readOnly) {
@@ -1196,6 +1199,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       items,
       business: { name: tenant!.name, branchName: branch?.name ?? null, phone: branch?.phone ?? tenant!.phone, timezone: branch?.timezone },
       copy: printedBefore.length > 0,
+      corrected: Boolean(itemsChange),
       trackingUrl: trackingUrl(app.config.APP_BASE_URL, order.id, app.config.TRACKING_SECRET),
       settings: branch?.receiptSettings,
       waPhone: wa?.displayPhone ?? null,

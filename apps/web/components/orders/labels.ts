@@ -2,10 +2,12 @@
 
 import {
   CANCEL_REASON_LABELS,
+  ITEM_REDUCTION_REASON_LABELS,
   MEAL_CARD_BRAND_LABELS,
   PAYMENT_METHOD_LABELS,
   REJECTION_REASON_LABELS,
   type CancelReason,
+  type ItemReductionReason,
   type MealCardBrand,
   type OrderStatus,
   type PaymentMethod,
@@ -106,6 +108,8 @@ export function eventLabel(e: { type: string; toStatus?: string | null; reason?:
       const fields = (e.reason ?? '').split(',').flatMap((f) => EDITED_FIELD_LABELS[f] ?? []);
       return fields.length ? `Düzeltildi · ${fields.join(', ')}` : 'Düzeltildi';
     }
+    case 'order_items_reduced':
+      return `Ürün çıkarıldı · ${ITEM_REDUCTION_REASON_LABELS[(e.reason ?? 'other') as ItemReductionReason] ?? 'Diğer'}`;
     case 'delivery_failed':
       return `Teslim edilemedi · ${DELIVERY_FAILURE_REASON_LABELS[(e.reason ?? 'other') as DeliveryFailureReason] ?? e.reason}`;
     case 'cancel_requested':

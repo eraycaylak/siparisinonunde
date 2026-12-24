@@ -1,8 +1,8 @@
 'use client';
 
-// "Düzelt" ve "Farklı yöntemle ödendi" alt sayfası (04 §4.12). Kalem, bölge, ücret ve toplam değişmez.
+// "Düzelt" ve "Farklı yöntemle ödendi" alt sayfası (04 §4.12). Bölge ve teslimat ücreti değişmez; ürün yalnız çıkarılır.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { OrderCard, OrderDetailExt } from '@siparis/core/orders/contracts';
 import { MEAL_CARD_BRAND_LABELS, type MealCardBrand } from '@siparis/core/enums';
 import { useBranchSettings } from '@/components/settings/api';
@@ -10,6 +10,7 @@ import { Alert, Button, Field, Input, RadioGroup, Select, Sheet, Spinner, Textar
 import { errorMessage, fieldErrorsOf, useApiQuery } from '@/lib/api';
 import { orderDetailKey } from './api';
 import { editFormOf, editRequest, paymentOptions, type EditForm } from './edit-order-form';
+import { EditOrderItems } from './edit-order-items';
 import { paymentShort } from './labels';
 import type { OrderActions } from './use-order-actions';
 
@@ -19,12 +20,14 @@ export function EditOrderSheet({
   open,
   onOpenChange,
   onSubmit,
+  onCancelOrder,
 }: {
   order: OrderCard | null;
   scope: 'all' | 'payment';
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSubmit: OrderActions['edit'];
+  onCancelOrder: () => void;
 }) {
   const detail = useApiQuery<OrderDetailExt>(orderDetailKey(current?.id ?? '-'), open && current ? `/panel/orders/${current.id}` : null);
   const branch = useBranchSettings(open && current ? current.branchId : null);
@@ -37,10 +40,21 @@ export function EditOrderSheet({
     setForm(null);
     setErrors({});
   }, [open, current?.id, scope]);
+  const seenVersion = useRef<number | null>(null);
   useEffect(() => {
-    // Form bir kez dolar: açıkken gelen tazeleme kasiyerin yazdığını silmez
-    if (d) setForm((f) => f ?? editFormOf(d));
-  }, [d]);
+    if (!d) {
+      seenVersion.current = null;
+      return;
+    }
+    const changed = seenVersion.current != null && seenVersion.current !== d.version;
+    seenVersion.current = d.version;
+    // Form bir kez dolar: açıkken gelen tazeleme kasiyerin yazdığını silmez. Sipariş bu sırada değiştiyse ürün seçimi ve
+    // müşteri onayı eski tutara aittir, yeniden yapılır.
+    if (changed && form && Object.keys(form.quantities).length) {
+      setForm({ ...form, quantities: {}, customerAgreed: false });
+      setErrors({ items: 'Sipariş bu sırada değişti. Ürün seçiminizi yeniden yapın.' });
+    } else if (!form) setForm(editFormOf(d));
+  }, [d, form]);
 
   const set = (patch: Partial<EditForm>) => setForm((f) => (f ? { ...f, ...patch } : f));
   const submit = async () => {
@@ -89,6 +103,7 @@ export function EditOrderSheet({
         <div className="flex flex-col gap-4">
           {scope === 'all' ? (
             <>
+              <EditOrderItems order={d} form={form} errors={errors} onChange={set} onCancelOrder={onCancelOrder} />
               {d.fulfillmentType === 'delivery' ? (
                 <>
                   <Field label="Adres" required error={errors.addressLine} hint={d.neighborhood ? `Mahalle: ${d.neighborhood} (değişmez)` : undefined}>

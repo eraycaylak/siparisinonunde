@@ -42,6 +42,7 @@ import { EditOrderSheet } from './edit-order-sheet';
 import { CancelSheet, CourierSheet, DelaySheet, RejectSheet } from './action-sheets';
 import { cancelLabel, changeText, eventLabel, mapAddress, mapLinks, paymentShort, rejectLabel, telHref } from './labels';
 import { OrderItems } from './order-items';
+import { ItemsChangeNote, reprintNeeded } from './items-change-note';
 import { useAdvances } from './pending-action-bars';
 import { useOrderActions, type OrderActions } from './use-order-actions';
 
@@ -128,6 +129,7 @@ export function OrderSheetsProvider({ role, children }: { role: TenantRole; chil
         open={sheet?.kind === 'edit' || sheet?.kind === 'payment'}
         onOpenChange={(o) => !o && close()}
         onSubmit={actions.edit}
+        onCancelOrder={() => current && openSheet('cancel', current)}
       />
       <OrderDrawer orderId={detailId} onClose={() => setDetailId(null)} />
     </Ctx.Provider>
@@ -279,6 +281,8 @@ export function OrderDrawer({ orderId, onClose }: { orderId: string | null; onCl
               {d.cancelNote ? ` · ${d.cancelNote}` : ''}
             </Alert>
           ) : null}
+
+          {d.card.itemsChange ? <ItemsChangeNote change={d.card.itemsChange} reprint={reprintNeeded(d)} /> : null}
 
           {!kitchen ? (
             <Section title="Müşteri" icon={UserRound}>

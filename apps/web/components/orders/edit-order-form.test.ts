@@ -1,18 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { editFormOf, editRequest, editScope, paymentOptions } from './edit-order-form';
+import { editFormOf, editRequest, editScope, itemsLockedText, paymentOptions, previewItems } from './edit-order-form';
 import { eventLabel } from './labels';
 
+const PIDE = { id: 'p', productId: null, name: 'Kıymalı Pide', quantity: 1, unitPriceKurus: 20_000, optionsUnitKurus: 2_500, lineTotalKurus: 22_500, note: null, options: [] };
+const AYRAN = { id: 'a', productId: null, name: 'Ayran', quantity: 2, unitPriceKurus: 2_500, optionsUnitKurus: 0, lineTotalKurus: 5_000, note: null, options: [] };
 const order = {
   addressLine: 'Lise Cad. No 4 D 3',
   directions: null,
   customerPhone: '+905321234567',
   internalNote: null,
-  paymentMethod: 'cash_on_delivery',
+  paymentMethod: 'cash_on_delivery' as const,
   mealCardBrand: null,
   changeForKurus: 50_000,
   totalKurus: 28_500,
-  fulfillmentType: 'delivery',
-} as const;
+  subtotalKurus: 27_500,
+  deliveryFeeKurus: 1_000,
+  fulfillmentType: 'delivery' as const,
+  items: [PIDE, AYRAN],
+};
 
 describe('sipariş düzeltme isteği', () => {
   it('yalnız değişen alan gönderilir', () => {
@@ -33,6 +38,30 @@ describe('sipariş düzeltme isteği', () => {
     expect(editRequest(order, { ...form, changeFor: '200' }, 'payment')).toMatchObject({ kind: 'invalid' });
   });
 
+  it('ürün çıkarma: yalnız azalan satır ve yeni adedi gider, tutar gitmez; sebep ve müşteri onayı zorunlu', () => {
+    const form = { ...editFormOf(order), quantities: { a: 1 } };
+    expect(previewItems(order, { a: 1 })).toMatchObject({ kind: 'ok', amounts: { totalKurus: 26_000, deliveryFeeKurus: 1_000 } });
+    expect(editRequest(order, form, 'all')).toEqual({ kind: 'invalid', errors: { itemsReason: 'Sebebi seçin.', customerAgreed: 'Önce müşteriyi arayıp onayını alın.' } });
+    expect(editRequest(order, { ...form, itemsReason: 'item_unavailable', customerAgreed: true }, 'all')).toEqual({
+      kind: 'ok',
+      body: { items: [{ id: 'a', quantity: 1 }], itemsReason: 'item_unavailable', customerAgreed: true },
+    });
+    // Geri alınan azaltma değişiklik değildir; ödeme ekranında ürün gönderilmez
+    expect(editRequest(order, { ...form, quantities: {}, customerAgreed: true }, 'all')).toEqual({ kind: 'unchanged' });
+    expect(editRequest(order, form, 'payment')).toEqual({ kind: 'unchanged' });
+  });
+
+  it('ürün çıkarma: son ürün çıkmaz, para üstü yeni tutara göre sınanır, onaysız ve yoldaki siparişte kapalıdır', () => {
+    const form = { ...editFormOf(order), itemsReason: 'other' as const, customerAgreed: true };
+    expect(editRequest(order, { ...form, quantities: { a: 0, p: 0 } }, 'all')).toMatchObject({ kind: 'invalid', errors: { items: expect.stringContaining('en az bir ürün') } });
+    expect(editRequest(order, { ...form, quantities: { a: 0 }, changeFor: '240' }, 'all')).toMatchObject({ kind: 'ok', body: { changeForKurus: 24_000 } });
+    expect(editRequest(order, { ...form, changeFor: '240' }, 'all')).toMatchObject({ kind: 'invalid' });
+    expect(itemsLockedText('accepted')).toBeNull();
+    expect(itemsLockedText('ready')).toBeNull();
+    expect(itemsLockedText('new')).toContain('önce siparişi onaylayın');
+    expect(itemsLockedText('on_the_way')).toContain('yola çıktı');
+  });
+
   it('açık siparişte her alan, aynı iş günü teslim edilende yalnız ödeme düzeltilir', () => {
     const now = new Date('2026-12-24T20:00:00Z');
     const o = { status: 'on_the_way', paymentMethod: 'cash_on_delivery' } as const;
@@ -46,5 +75,6 @@ describe('sipariş düzeltme isteği', () => {
 
   it('zaman çizelgesinde hangi alanın düzeltildiği yazar', () => {
     expect(eventLabel({ type: 'order_edited', reason: 'address,phone' })).toBe('Düzeltildi · adres, telefon');
+    expect(eventLabel({ type: 'order_items_reduced', reason: 'item_unavailable' })).toBe('Ürün çıkarıldı · Ürün kalmadı');
   });
 });

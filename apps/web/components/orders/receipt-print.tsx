@@ -87,6 +87,7 @@ function ReceiptBody({ r }: { r: Receipt }) {
     <div className={cn('receipt', large ? 'text-[15px]' : 'text-[13px]')}>
       <p className={cn('text-center font-bold', r.layout.showLogo && 'text-lg')}>{r.business.name}</p>
       {r.copy ? <p className="text-center text-base font-extrabold">KOPYA</p> : null}
+      {r.corrected ? <p className="text-center text-base font-extrabold">DÜZELTİLDİ</p> : null}
       <p className="text-center text-3xl font-extrabold">#{r.number}</p>
       <p className="text-center font-bold">{trUpper(r.fulfillmentLabel)}</p>
       <p className="text-center">

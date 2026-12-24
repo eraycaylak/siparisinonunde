@@ -95,6 +95,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     title: 'Ürün bitince',
     intro: 'Biten ürünü kapatırsanız müşteri sipariş edemez; ertesi gün kendiliğinden açılır.',
     steps: ['Menü sayfasında ürünü bulun (üstteki arama kutusunu kullanabilirsiniz).', 'Ürünün “Tükendi” anahtarını açın.', 'Ürün yeniden gelirse aynı anahtarı kapatın.'],
+    notes: ['Onayladığınız siparişteki ürün bittiyse kasiyer ya da yönetici siparişi açıp “Düzelt” ile ürünü çıkarır; önce müşteriyi arayıp onayını alın, sonra fişi yeniden yazdırın.'],
     link: { href: '/panel/menu', label: 'Menüyü aç' },
     roles: ALL,
   },

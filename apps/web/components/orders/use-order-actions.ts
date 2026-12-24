@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import type { OrderCardResponse, PanelCancelRequest, PanelEditOrderRequest, PanelRejectRequest } from '@siparis/core/orders/contracts';
 import { errorMessage, isApiError } from '@/lib/api';
 import { asOwnCancel } from '@/components/live/attention';
-import { ORDERS_ACTIVE_KEY, ORDERS_LIST_KEY, orderActions, orderDetailKey, upsertCard } from './api';
+import { ORDERS_ACTIVE_KEY, ORDERS_LIST_KEY, openReceipt, orderActions, orderDetailKey, upsertCard } from './api';
 
 /**
  * Sipariş aksiyonları: başarılı yanıttaki kart önbelleğe yazılır; hata Türkçe tostla gösterilir ve
@@ -39,7 +39,17 @@ export function useOrderActions() {
       advance: (id: string, to: 'preparing' | 'ready' | 'on_the_way' | 'delivered', version?: number) =>
         run(id, () => orderActions.advance(id, to, version)),
       cancel: (id: string, body: PanelCancelRequest) => asOwnCancel(id, () => run(id, () => orderActions.cancel(id, body), 'Sipariş iptal edildi.')),
-      edit: (id: string, body: PanelEditOrderRequest) => run(id, () => orderActions.edit(id, body), 'Sipariş düzeltildi.'),
+      edit: async (id: string, body: PanelEditOrderRequest) => {
+        const res = await run(id, () => orderActions.edit(id, body), body.items ? undefined : 'Sipariş düzeltildi.');
+        // Mutfaktaki ve paketteki fiş eski ürünü ve eski tutarı gösterir
+        if (body.items) {
+          toast.success('Ürün çıkarıldı. Fişi yeniden yazdırın.', {
+            duration: 15_000,
+            action: { label: 'Fişi yazdır', onClick: () => openReceipt(id, res.order.fulfillmentType === 'delivery' ? ['kitchen', 'delivery'] : 'kitchen') },
+          });
+        }
+        return res;
+      },
       delay: async (id: string, extra: number) => {
         const res = await run(id, () => orderActions.delay(id, extra));
         // Mesaj gidemediyse (SMS ile doğrulanan sipariş, kapalı 24 saat penceresi) "bildirildi" denmez

@@ -1,5 +1,6 @@
-// Verilmiş siparişi düzeltme (04 §4.12): adres satırı, tarif, teslimat telefonu, iç not ve ödeme yöntemi.
-// Mahalle, bölge, ücret, kalem ve toplam BU YOLDAN DEĞİŞMEZ; müşteri kaydı da değişmez (yalnız bu siparişin bilgisi).
+// Verilmiş siparişi düzeltme (04 §4.12): adres satırı, tarif, teslimat telefonu, iç not, ödeme yöntemi ve kalem ÇIKARMA
+// (items-change.ts). Mahalle, bölge ve teslimat ücreti BU YOLDAN DEĞİŞMEZ, toplam yalnız azalabilir; müşteri kaydı da
+// değişmez (yalnız bu siparişin bilgisi).
 // Olay günlüğü ve denetim kaydına telefon maskeli yazılır, adres/tarif/not içeriği hiç yazılmaz.
 
 import {
@@ -15,6 +16,8 @@ import { orderEvents, orders, type Database } from '@siparis/db';
 import { and, eq } from 'drizzle-orm';
 import { AppError, conflict } from '../../lib/errors';
 import { loadOrderBranch, recordPaymentMethodChange } from './courier';
+import { applyItemReduction, recordItemsReduced } from './items-change';
+import { loadItems } from './panel-dto';
 import { fieldError, validatePayment } from './payment';
 import { emitOrderUpdated, type OrderRow } from './summary';
 
@@ -82,6 +85,14 @@ export async function editOrder(
     fields.push('internal_note');
   }
 
+  // --- Kalem çıkarma (ödeme kuralları yeni toplama göre sınansın diye önce) ---------------------
+  const reduction = body.items ? await applyItemReduction(tx, o, (await loadItems(tx, [o.id])).get(o.id) ?? [], body) : null;
+  if (reduction) {
+    Object.assign(patch, reduction.amounts);
+    auditData.items = reduction.data;
+  }
+  const totalKurus = reduction?.amounts.totalKurus ?? o.totalKurus;
+
   // --- Ödeme -------------------------------------------------------------------------------------
   let paymentPatch: { paymentMethod: OrderRow['paymentMethod']; mealCardBrand: MealCardBrand | null } | null = null;
   if (body.paymentMethod !== undefined || body.mealCardBrand !== undefined || body.changeForKurus !== undefined) {
@@ -104,7 +115,7 @@ export async function editOrder(
       if (o.paymentMethod === 'online_card' || method === 'online_card') {
         throw new AppError(422, 'payment_method_locked', 'Kartla önceden ödenen siparişte ödeme yöntemi değiştirilemez.');
       }
-      validatePayment(branch, { fulfillmentType: o.fulfillmentType, paymentMethod: method, mealCardBrand: brand, changeForKurus: changeFor }, o.totalKurus);
+      validatePayment(branch, { fulfillmentType: o.fulfillmentType, paymentMethod: method, mealCardBrand: brand, changeForKurus: changeFor }, totalKurus);
       patch.paymentMethod = method;
       patch.mealCardBrand = brand;
       patch.changeForKurus = changeFor;
@@ -118,13 +129,14 @@ export async function editOrder(
     }
   }
 
-  if (!fields.length && !paymentPatch) return { order: o, changed: false, audit: {} };
+  if (!fields.length && !paymentPatch && !reduction) return { order: o, changed: false, audit: {} };
 
   const [updated] = await tx
     .update(orders)
     .set({ ...patch, version: o.version + 1, updatedAt: now })
     .where(and(eq(orders.id, o.id), eq(orders.tenantId, o.tenantId)))
     .returning();
+  if (reduction) await recordItemsReduced(tx, { order: o, data: reduction.data, actorUserId: input.actorUserId, now });
   if (paymentPatch) await recordPaymentMethodChange(tx, { order: o, patch: paymentPatch, actorUserId: input.actorUserId, now, by: 'panel' });
   if (fields.length) {
     await tx.insert(orderEvents).values({

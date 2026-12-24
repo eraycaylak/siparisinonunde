@@ -14,6 +14,7 @@ import {
   orderWithQueue,
   parseQueue,
   queueKey,
+  reducedOrders,
   removeAction,
   sendFailure,
   type CourierAction,
@@ -104,5 +105,10 @@ describe('kuyruğun ekrana etkisi', () => {
   it('ilk yüklemede ses çalmaz, sonradan düşen sipariş yeni sayılır', () => {
     expect(newlyAssigned(null, data.items)).toEqual([]);
     expect(newlyAssigned(new Set(['o1']), data.items)).toEqual(['o2']);
+  });
+
+  it('tutarı düşen sipariş kuryeye bildirilir; yeni gelen ve aynı kalan bildirilmez', () => {
+    const items = [{ id: 'a', totalKurus: 200 }, { id: 'b', totalKurus: 100 }, { id: 'c', totalKurus: 50 }];
+    expect(reducedOrders(new Map([['a', 300], ['b', 100]]), items)).toEqual([items[0]]);
   });
 });

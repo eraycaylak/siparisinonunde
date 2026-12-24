@@ -108,6 +108,18 @@ export const TENANT_CANCEL_REASONS = [
   'other',
 ] as const satisfies readonly CancelReason[];
 
+// Kalem çıkarma / adet azaltma sebebi (00 §5; 04 §4.12)
+export const ITEM_REDUCTION_REASONS = ['item_unavailable', 'customer_request', 'other'] as const;
+export type ItemReductionReason = (typeof ITEM_REDUCTION_REASONS)[number];
+export const itemReductionReasonSchema = zEnum(ITEM_REDUCTION_REASONS);
+export const ITEM_REDUCTION_REASON_LABELS: Record<ItemReductionReason, string> = {
+  item_unavailable: 'Ürün kalmadı',
+  customer_request: 'Müşteri istedi',
+  other: 'Diğer',
+};
+/** Kalem yalnız onaylanmış, yola çıkmamış ve bitmemiş siparişte çıkarılır. */
+export const ITEM_REDUCTION_STATUSES = ['accepted', 'preparing', 'ready'] as const satisfies readonly OrderStatus[];
+
 export const CANCELLED_BY = ['customer', 'tenant', 'system'] as const;
 export type CancelledBy = (typeof CANCELLED_BY)[number];
 export const cancelledBySchema = zEnum(CANCELLED_BY);
