@@ -575,7 +575,9 @@ jobs:
           echo "/demo: kayda yönlendiriyor; lead ucu açık (API bal küpüyle 204; kayıt oluşmadı)"
           # Yeni işletme kaydı açık: kayıt formu görünür, "çok yakında" bilgisi yok
           page=$(curl -s --max-time 60 "$SITE_URL/panel/kayit" || true)
-          grep -q 'İşletme hesabını aç' <<< "$page" || fail "/panel/kayit kayıt formunu göstermiyor (signup_open kapalı mı? Yönetici /admin/bayraklar'dan kapattıysa bilinçli bir karardır)"
+          # Başlık metnine değil formdaki sabit alana bakılır (signup-form.tsx bal küpü): metin değişince sağlam dağıtım geri
+          # alınmıştı (24.12.2026) ve `ref` ile eski sürüme dönüşte de aynı denetim geçmeli
+          grep -q 'name="website"' <<< "$page" || fail "/panel/kayit kayıt formunu göstermiyor (signup_open kapalı mı? Yönetici /admin/bayraklar'dan kapattıysa bilinçli bir karardır)"
           if grep -q 'Kayıtlar çok yakında açılıyor' <<< "$page"; then fail "/panel/kayit hâlâ \"Kayıtlar çok yakında açılıyor\" diyor (signup_open açık olmalı)"; fi
           code=$(curl -s --max-time 60 "$SITE_URL/api/v1/public/signup-status" || true)
           grep -q '"open":true' <<< "$code" || fail "GET /api/v1/public/signup-status kayıt açık demiyor ($code)"

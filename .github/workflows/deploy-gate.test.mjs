@@ -225,6 +225,14 @@ test('Cloudflare yolunda duman testi kırmızıysa otomatik geri alma var', () =
   assert.ok(has(text, '$GITHUB_STEP_SUMMARY'), 'geri alma sonucu iş akışı özetine yazılmalı');
 });
 
+test('Cloudflare duman testi kayıt formunu metne değil sabit alana bakarak tanır ve alan formda vardır', () => {
+  const yml = read('.github/workflows/deploy-dev-cloudflare.yml');
+  assert.match(yml, /grep -q 'name="website"' <<< "\$page" \|\| fail "\/panel\/kayit/);
+  assert.match(read('apps/web/components/auth/signup-form.tsx'), /name="website"/);
+  // Kapalı kayıt ekranında form çizilmez: alan sayfanın kendisinde durmamalı
+  assert.doesNotMatch(read('apps/web/app/panel/kayit/page.tsx'), /name="website"/);
+});
+
 test('Cloudflare duman testi GERÇEKTEN dağıtılan sürümü arar (github.sha değil)', () => {
   // `ref` ile eski bir sürüme dönüldüğünde github.sha iş akışını tetikleyen commit'tir. APP_VERSION ve duman
   // testinin karşılaştırması bunu kullanırsa geri alma dağıtımı 20 dk boyunca hiç gelmeyecek bir sürümü bekler.
