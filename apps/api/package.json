@@ -13,7 +13,7 @@
   "dependencies": {
     "@fastify/cookie": "^11.0.0",
     "@fastify/multipart": "^9.0.0",
-    "@fastify/static": "^10.1.2",
+    "@fastify/static": "^11.0.0",
     "@siparis/core": "workspace:*",
     "@siparis/db": "workspace:*",
     "drizzle-orm": "^0.45.0",
