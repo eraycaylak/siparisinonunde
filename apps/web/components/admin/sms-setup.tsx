@@ -35,7 +35,7 @@ const PORTAL_STEPS: readonly { title: string; text: string }[] = [
   },
   {
     title: 'Gönderici başlığını seçin',
-    text: 'Müşterinin telefonunda görünen ad. Hesapta onaylı bir başlık varsa (ör. LAZIMLOJSTK) onunla başlayabilirsiniz; işletmenin adı her mesajın içinde yazar. Müşteriye tanıdık gelmesi için YEMEKGELSIN başlığına da başvurun (en çok 11 karakter; Netgsm onaylar).',
+    text: 'Müşterinin telefonunda görünen ad. Hesapta onaylı LAZIMLOJSTK başlığını, Netgsm’deki yazımıyla girin; yeni başlık başvurusu gerekmez. Siparişin hangi işletmeden olduğu her mesajın içinde yazar.',
   },
   {
     title: 'Bakiyeyi kontrol edin',

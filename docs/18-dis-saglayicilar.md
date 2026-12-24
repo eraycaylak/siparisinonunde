@@ -131,8 +131,8 @@ raporu yeniden göndermez.
    şart**; kendi numarana deneme için beklemene gerek yok.
 2. Netgsm portalı → **Abonelik İşlemleri → API İşlemleri** → **yalnız Yemek Gelsin için yeni bir API alt kullanıcısı** aç
    (**şart**; LAZIM'ınkini kullanma), SMS yetkisi ver, **IP kısıtı tanımlama**.
-3. **Gönderici başlığı:** onaylı `LAZIMLOJSTK` ile başlanabilir (işletme adı her mesajın içinde yazar). Müşteriye tanıdık gelmesi
-   için `YEMEKGELSIN` (≤ 11 karakter) başvurusu yap.
+3. **Gönderici başlığı:** onaylı `LAZIMLOJSTK` kullanılır (karar 24.12.2026, 00 §7); yeni başvuru gerekmez. İşletme adı her mesajın
+   içinde yazar.
 4. Normal SMS paketi ya da kredi olduğunu kontrol et. **OTP hizmeti gerekmez.**
 5. API İşlemleri ekranında alt kullanıcının **API Anahtarı** (`</>`) düğmesi → ana hesabın telefonuna gelen kod → Kopyala.
    Anahtarı sohbete ya da e-postaya yapıştırma.
