@@ -32,14 +32,14 @@
     "axe-core": "^4.13.0",
     "concurrently": "^9.1.0",
     "eslint": "^9.39.5",
-    "eslint-plugin-import-x": "^4.17.1",
+    "eslint-plugin-import-x": "^4.20.4",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^6.1.1",
     "globals": "^16.5.0",
     "jsdom": "^28.1.0",
-    "tsx": "^4.20.0",
+    "tsx": "^4.23.16",
     "typescript": "5.9.3",
-    "typescript-eslint": "^8.71.0",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^3.2.0"
   }
 }
