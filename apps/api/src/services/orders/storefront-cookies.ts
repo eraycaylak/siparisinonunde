@@ -1,42 +1,32 @@
 // Storefront çerezleri (dilimler arası sözleşme, DILIM-KURALLARI):
 //  - sf_link_<slug>: Akış A link token'ı (ham token; HttpOnly; 2 sa) — dilim 1 yazar, sipariş oluştururken okunur.
-//  - sf_cust_<slug>: "<customerId>.<hmacSha256Hex(SESSION_SECRET, 'sf_cust:' + customerId)>" (90 gün, HttpOnly) —
-//    yalnız müşteri checkout'ta "Bu cihazda hatırla"yı işaretlediyse (rememberDevice: true, 03 §4.4 opt-in) sipariş
-//    oluşturulunca yazılır; dilim 1 "Son siparişin" için okur (services/storefront/cookies.ts ile aynı kanonik biçim).
+//  - sf_cust_<slug>: imzalı müşteri kimliği (90 gün, HttpOnly); biçimin tek kaynağı services/storefront/cookies.ts.
+//    Yalnız müşteri "Bu cihazda hatırla"yı işaretlediyse (03 §4.4 opt-in) VE telefonu doğrulanmışsa yazılır.
 
 import { storefrontLinkTokens, type Database } from '@siparis/db';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { and, eq, gt } from 'drizzle-orm';
 import type { Config } from '../../config';
-import { hmacSha256Hex, safeEqual, sha256Hex } from '../../lib/tokens';
+import { sha256Hex } from '../../lib/tokens';
+import { setCustomerCookie, signCustomerCookie, verifyCustomerCookie } from '../storefront/cookies';
 
-export const CUSTOMER_COOKIE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+export { signCustomerCookie, verifyCustomerCookie };
 
 export const linkCookieName = (slug: string) => `sf_link_${slug}`;
-export const customerCookieName = (slug: string) => `sf_cust_${slug}`;
 
-export function signCustomerCookie(secret: string, customerId: string): string {
-  return `${customerId}.${hmacSha256Hex(secret, `sf_cust:${customerId}`)}`;
-}
-
-/** Geçerli imzalıysa müşteri kimliğini döner. */
-export function verifyCustomerCookie(secret: string, value: string | undefined | null): string | null {
-  if (!value) return null;
-  const i = value.lastIndexOf('.');
-  if (i <= 0) return null;
-  const id = value.slice(0, i);
-  const sig = value.slice(i + 1);
-  return safeEqual(sig, hmacSha256Hex(secret, `sf_cust:${id}`)) ? id : null;
-}
-
-export function setCustomerCookie(reply: FastifyReply, config: Config, slug: string, customerId: string): void {
-  reply.setCookie(customerCookieName(slug), signCustomerCookie(config.SESSION_SECRET, customerId), {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: config.cookieSecure,
-    path: '/',
-    maxAge: Math.floor(CUSTOMER_COOKIE_TTL_MS / 1000),
-  });
+/**
+ * "Bu cihazda hatırla" çerezi (sf_cust) yalnız telefonu doğrulanmış müşteriye verilir: sipariş geçerli bir menü
+ * bağlantısıyla (Akış A) verilmiş ve bağlantının müşterisine yazılmış olmalı. Formda yazılan numara kanıt değildir.
+ */
+export function rememberVerifiedDevice(
+  reply: FastifyReply,
+  config: Config,
+  slug: string,
+  link: Pick<LinkTokenRow, 'customerId'> | null,
+  orderCustomerId: string | null,
+): void {
+  if (!link?.customerId || link.customerId !== orderCustomerId) return;
+  setCustomerCookie(reply, config, slug, link.customerId);
 }
 
 export type LinkTokenRow = typeof storefrontLinkTokens.$inferSelect;

@@ -59,7 +59,7 @@ import {
   tenantOrderingBlocked,
   type TenantRow,
 } from '../../services/orders/store-context';
-import { readLinkToken, setCustomerCookie, type LinkTokenRow } from '../../services/orders/storefront-cookies';
+import { readLinkToken, rememberVerifiedDevice, type LinkTokenRow } from '../../services/orders/storefront-cookies';
 import { emitOrderUpdated, type OrderRow } from '../../services/orders/summary';
 import { buildTrackView, isTrackingExpired, trackResponseExtSchema } from '../../services/orders/tracking-view';
 import { transitionOrder } from '../../services/orders/transition';
@@ -230,7 +230,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       // Aynı anahtar → aynı yanıt (çift dokunuş / ağ tekrarı, 03 K13)
       const existing = await findByIdempotencyKey(app.db, tenant.id, body.idempotencyKey);
       if (existing) {
-        if (existing.customerId && body.rememberDevice === true) setCustomerCookie(reply, app.config, tenant.slug, existing.customerId);
+        // Hatırla çerezi yalnız BU menü bağlantısıyla (WhatsApp'tan doğrulanmış müşteri) verilmiş siparişin tekrarında
+        if (existing.linkTokenId && body.rememberDevice === true) {
+          const link = await readLinkToken(app.db, request, tenant.slug, tenant.id);
+          rememberVerifiedDevice(reply, app.config, tenant.slug, link?.id === existing.linkTokenId ? link : null, existing.customerId);
+        }
         return buildCreateResponse(app.db, app.config, tenant, existing);
       }
 
@@ -372,8 +376,9 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         throw err;
       }
 
-      // "Bu cihazda hatırla" yalnız açık seçimle (03 §4.4 opt-in): işaretsizse çerez yazılmaz
-      if (order.customerId && body.rememberDevice === true) setCustomerCookie(reply, app.config, tenant.slug, order.customerId);
+      // "Bu cihazda hatırla" yalnız açık seçimle (03 §4.4 opt-in) ve yalnız Akış A'da: Akış B'de telefon bu noktada
+      // DOĞRULANMAMIŞTIR; çerez verilirse numarayı bilen herkes o müşterinin adını ve adresini okuyabilir.
+      if (body.rememberDevice === true) rememberVerifiedDevice(reply, app.config, tenant.slug, token, order.customerId);
       request.log.info({ orderId: order.id, number: order.number, flow: flowA ? 'A' : 'B', status: order.status }, 'storefront siparişi');
       return buildCreateResponse(app.db, app.config, tenant, order);
     },

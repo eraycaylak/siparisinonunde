@@ -70,7 +70,8 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   const app = Fastify({
     logger,
     trustProxy: true,
-    bodyLimit: 1024 * 1024,
+    // Kimliksiz büyük gövde doğrulama belleğini şişirmesin; daha büyüğü gereken uç kendi sınırını yazar
+    bodyLimit: 256 * 1024,
     forceCloseConnections: true,
   }).withTypeProvider<ZodTypeProvider>();
 
