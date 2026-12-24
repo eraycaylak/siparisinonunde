@@ -22,7 +22,7 @@
 | **Cloudflare** | Barındırma: Worker, container, R2 yedek, DNS/TLS | **CANLI** | Ürün yok; tek barındırma yolu bu |
 | **WhatsApp iş çözümü sağlayıcısı** (Twilio ya da 360dialog) | Ortak numaranın mesaj iletimi | **Bağlanmadı** (`PLATFORM_WA_PROVIDER=mock`) | Ortak numara kapalı: vitrinde WhatsApp bağlantısı yok, işletmeye WhatsApp uyarısı gitmez (alarm zincirinin 2. halkası düşer) |
 | **SMS (Netgsm)** | Doğrulama kodu, durum SMS'i, işletme alarmı | **Bağlanmadı** (`SMS_PROVIDER=mock`, §2) | Müşteriye SMS yedeği **teklif edilmez** ("işletmeyi arayın"); alarm zincirinin 5 dk SMS halkası `sms_unavailable` notuyla atlanır |
-| **E-posta** | Lead bildirimi, KVKK başvurusu, parola sıfırlama, fatura | **Bağlanmadı** (`EMAIL_PROVIDER=mock`, §3) | Bu akışların hiçbiri e-posta göndermez; çağrı `skipped` döner ve uyarı kanalına düşer |
+| **E-posta (Cloudflare Email Service)** | İşletme hesabının hizmet e-postaları (karşılama, parola, kurulum, deneme) | **Kod hazır; alan adı gönderime alınmadı** (23.12.2026, §3) | Kayıt ve panel çalışır; e-postalar bekler, alan adı açılınca kendiliğinden gider |
 | **Uyarı kanalı** (`ALERT_WEBHOOK_URL`) | Operasyon uyarılarının gittiği tek dış kanal | **Bağlanmadı** (§5) | 17 §1'deki uyarı türlerinin **hiçbiri** sana ulaşmaz; yalnız `wrangler tail`'de görünür |
 | **OpenFreeMap** | Panelde harita döşemeleri | **CANLI** (anahtarsız, §7) | Harita boş kalır; bölge çizimi elle koordinat girmeye düşer |
 | **Google Haritalar bağlantısı** | Yol tarifi için adresi harita uygulamasında açmak | **CANLI** (anahtarsız, §7) | Bağlantı açılmaz; kurye adrese elle gider |
@@ -91,66 +91,55 @@ kanal için:
    koda `'mock'` olarak sabitlenmiştir).
 4. Yukarıdaki 4 adımlı doğrulamayı yap ve sonucunu 13 (varsayım ve teyit kaydı) dosyasına yaz.
 
+**SMS açılınca siteyi güncelle:** SMS canlıda kapalı olduğu için pazarlama metinleri onu "yakında" diye anlatır (24.12.2026). Doğrulama geçince şu dosyalardaki ifadeler birlikte geri çevrilir: `apps/web/lib/plans.ts` (`soon`), `apps/web/lib/faq.ts`, `apps/web/app/(marketing)/{page,nasil-calisir/page,fiyatlar/page}.tsx`. Bunlar yasal içerik özetine girmez.
+
 ---
 
 ## 3. E-posta
 
+> **Karar (23.12.2026, 00 §12a madde 12): sağlayıcı Cloudflare Email Service'tir** (Worker `send_email` bağlaması). Yeni alt işleyen ve API anahtarı gerekmez. **Kanal kodu yazıldı (23.12.2026):** canlıda sağlayıcı kipten türetilir (`cloudflare`); alan adı gönderime alınana kadar hiçbir e-posta gitmez, bekler. Sözleşme, hata sınıfları ve bekleme kuralları [14](14-uygulama-sartnamesi.md) §12.6–§12.7'dedir.
+
 | | |
 |---|---|
-| **Ne işe yarar** | Bugün **hiçbir akış bağlı değil**; kanal bu turda kuruldu. Bağlanacak akışlar aşağıdaki tabloda |
-| **Kod** | Sözleşme `apps/api/src/services/messaging/email-send.ts` → `sendEmail()` · sağlayıcı seçimi `apps/api/src/email/index.ts` → `getEmailProvider()` · adaptörler `apps/api/src/email/providers/{mock,resend}.ts` |
-| **Ortam değişkenleri** | `EMAIL_PROVIDER` = `mock` \| `resend` · `EMAIL_FROM` · `EMAIL_REPLY_TO` (isteğe bağlı) · `RESEND_API_KEY` |
-| **Nereden alınır** | Resend hesabı → API anahtarı (`re_…`) + **gönderici alan adının doğrulanması**: `yemekgelsin.net` için SPF, DKIM ve (önerilir) DMARC DNS kayıtları. Alan adı Cloudflare Registrar'da aynı hesapta olduğu için kayıtlar Cloudflare DNS'e girilir |
-| **Maliyet kalemi** | Aylık e-posta adedine göre paket; düşük hacimde ücretsiz katman yeterli olabilir (**teyit edilmeli**). Alan adı doğrulaması ücretsizdir |
-| **Neden HTTP API, SMTP değil** | Canlı ortam Worker + tek container'dır; giden SMTP (25/465/587) bu ortamda güvenilir değil ve yeni bir npm bağımlılığı (nodemailer) ister. HTTP API `fetch` ile çalışır, bağımlılık eklemez |
+| **Ne işe yarar** | İşletme hesabının hizmet e-postaları (karşılama, parola, kurulum, deneme bitişi). Reklam ve kampanya gönderilmez (İYS; Cloudflare de yalnız işlem e-postasını destekler) |
+| **Kod** | Worker: `deploy/cloudflare/src/eposta.ts` (iç uç, hata sınıfları, tekilleştirme) · API: `apps/api/src/services/account-email/index.ts` (giden kutusu), `renderers.ts` (şablon bağlama), `schedule.ts` (hatırlatma ve deneme e-postaları) · `apps/api/src/services/messaging/email-send.ts` → `deliverEmail()` (taşıma), `sendEmail()` (kutusuz tek seferlik) · adaptörler `apps/api/src/email/providers/{mock,cloudflare,resend}.ts` |
+| **Yol** | Worker süreci → `http://eposta.internal/v1/gonder` → container'dan çıkarken Worker'a düşer (`outboundByHost`) → `env.EPOSTA.send()`. İnternete açık uç yoktur |
+| **Gönderen / yanıt** | `Yemek Gelsin <bilgi@yemekgelsin.net>` / `destek@yemekgelsin.net` (Email Routing catch-all → Gmail). Worker `vars`'ında; bağlama yalnız bu göndereni kabul eder |
+| **Ortam değişkenleri** | Secret **yok**. Container'a yalnız `EMAIL_GATEWAY_URL=http://eposta.internal` verilir (kipten; gizli staging'de verilmez → `mock`; staging'de `mock` teslim etmez sayılır, e-postalar bekler), API `EMAIL_PROVIDER`'ı ondan seçer; Worker `vars`: `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME`, `EMAIL_REPLY_TO` |
+| **Maliyet** | Workers Paid'de ayda 3.000 e-posta dahil, sonrası 1.000'i 0,35 $ (belge `email-service/platform/pricing`, 23.12.2026). Yeni hesabın günlük kotası sayı olarak yazmıyor (13 V-120) |
+| **Alternatif** | Resend adaptörü kodda durur (`EMAIL_PROVIDER=resend` + `RESEND_API_KEY` + `EMAIL_FROM`), canlıda kullanılmaz. Seçilirse yeni alt işleyendir (ABD): önce 08 §2.11, `/yasal/alt-isleyenler`, aydınlatma metinleri ve 30 gün önceden bildirim |
 
-### Hangi akışlar e-postaya bağlanacak (kod HENÜZ bağlamadı)
+### Akışlar
 
-| `purpose` | Akış | Alıcı | Niçin e-posta | Dayanak |
-|---|---|---|---|---|
-| `lead_notice` | Pazarlama sitesindeki demo / hesaplayıcı formu | **biz** (satış adresi) | Talep geldiğini panele bakmadan öğrenmek | 08 §2.8 satır 15 |
-| `kvkk_request` | KVKK m.11 başvurusu alındı bilgisi | **başvuran** (ziyaretçi) | Başvurunun alındığı ve 30 günlük süre yazılı olarak bildirilmeli | 08 §2.10; m.13 |
-| `password_reset` | Panel kullanıcısının parola sıfırlama bağlantısı | panel kullanıcısı | Tek kanalı WhatsApp olan bir hesap telefonunu kaybederse başka yol kalmıyor | 15 §5 |
-| `invoice` | Abonelik faturası / ödeme bildirimi | işletme yetkilisi | Fatura belgesinin işletmeye ulaşması | 08 §6 |
-| `ops_test` | Kurulum doğrulaması (elle tek mesaj) | nöbetçi | Kanalın çalıştığını kanıtlamak | bu bölüm |
+Hesap e-postalarının tablosu (tetik, konu, içerik, durma koşulu) 14 §12.8'dedir; şablonlar `apps/api/src/email/templates/`'te, bağlanmaları `services/account-email/renderers.ts`'tedir. **Dokuz e-postanın hepsi bağlıdır (23.12.2026):** karşılama, doğrulama, parola sıfırlama, parola değişti, kurulum hatırlatması (en çok 3), sayfanız yayında, deneme bitiyor / bitti / sipariş durdu. Hatırlatma ve deneme e-postalarını `cron.account_emails` (saatlik, 10:00–19:59) üretir. Örnekleri görmek için `node --import tsx scripts/email-preview.ts` (hiçbir şey göndermez). E-postadaki tek görsel `yemekgelsin.net/brand/icon-192.png`'dir (izleme yok). Bağlantılı e-postada belirteç yalnız `accountEmailLink()` ile alınır ve **`SESSION_SECRET`** ile imzalanır: bu gizli değer değişirse gönderilmiş bağlantılar ölmez, yeniden denenen e-posta yeni bağlantı taşır (14 §12.4). Kapsam dışı kalanlar: `lead_notice` (demo formu bize haber verir), `kvkk_request` (KVKK m.11 başvurusu alındı bilgisi), `invoice` (abonelik faturası); her biri kendi metnini ve yasal incelemesini ister.
 
-> **Akışları bağlamak ayrı iştir.** Her satır kendi metnini, ret/şikâyet yolunu ve saklama süresini getirir;
-> `kvkk_request` ve `invoice` ayrıca yasal metin gerektirir. Bu turda yalnız kanal kuruldu.
->
-> **Yeni bir alt işleyen eklenmesi demektir:** e-posta sağlayıcısı devreye alınmadan **önce** 08 §2.11 aktarım
-> envanteri, `/yasal/alt-isleyenler` sayfası (`apps/web/app/(marketing)/yasal/alt-isleyenler/page.tsx`) ve
-> aydınlatma metinleri güncellenir; işletmelere **30 gün önceden** bildirilir (08 §2.2 madde 5). Resend ABD
-> merkezlidir → **yurt dışı aktarım**, KVKK m.9 (standart sözleşme + Kurum bildirimi).
+> **Yasal metin koşulu karşılandı (23.12.2026, sürüm `2026-12-24`; CLAUDE.md değişmez kural 7):** Cloudflare'in amaçlarına "işletme yetkilisine hizmet e-postası iletimi" eklendi (`kvkk-aydinlatma`, `gizlilik`, `alt-isleyenler`; 08 §2.11). Alan adı bu sürüm **canlıya çıktıktan sonra** gönderime alınır.
+
+**Kullanıcı ekranı:** kayıt sonu (`/panel/kayit/tamam`) ve Kurulum sayfası e-postanın gerçek durumunu gösterir; "gönderdik" yalnız satır `sent` ise yazılır. "Yeniden gönder" ve "Adresi düzelt" oradadır. İşletme "e-posta gelmedi" derse admin → işletme detayı → **Hesap e-postaları** kartında amaç, durum ve hata kodu görünür (14 §12.12).
+
+### ⚠️ Eray'ın tek seferlik adımı (e-posta)
+
+1. Cloudflare paneli → **Compute → Email Service → Email Sending → Onboard Domain** → `yemekgelsin.net` → **Done**. DNS kayıtlarını (`cf-bounce` alt alanında MX, SPF, DKIM) Cloudflare ekler; genellikle 5–15 dk. Email Routing (gelen posta) etkilenmez.
+2. **DMARC'a bakın:** alan adında DMARC kaydı yoksa `p=reject` eklenir. O andan sonra `destek@yemekgelsin.net` adına Gmail'den ("şu adresten gönder") yazılan yanıtlar alıcıda reddedilebilir (13 V-121). Belge, başka bir hizmet de aynı alan adıyla e-posta gönderiyorsa politikayı `p=none` yapmayı önerir (DNS → Records → `_dmarc`; kayıt düzenlenebilir).
+
+**Otomatik deneme:** dağıtım iş akışı duman testinden sonra `wrangler email sending settings` ile durumu okur ve kapalıysa `enable` dener (`deploy-dev-cloudflare.yml` "E-posta gönderimi"). Bunun için token'a **Account > Email Sending > Edit** eklenmelidir; yoksa adım yalnız uyarı yazar. `enable` komutunun DNS kayıtlarını panel gibi kendisinin ekleyip eklemediği **teyit edilmeli** (13 V-119). Adım dağıtımı hiçbir koşulda durdurmaz.
 
 ### Nasıl doğrulanır
 
-1. Canlı açılış günlüğünde `EMAIL_PROVIDER=mock` uyarısı görünmemeli.
-2. Tek `ops_test` mesajı gönder (geçici bir admin ucu ya da container içi betik ile `sendEmail` çağır) →
-   nöbetçi adrese ulaşmalı.
-3. Dönen `providerMessageId` **`mock-email.` ile başlamıyor** olmalı; sağlayıcı panelinde aynı kimlik görünmeli.
-4. `notifications` tablosunda `channel='email'` satırı `status='sent'`; `payload.to` **maskeli**
-   (`no***@yemekgelsin.net`) olmalı — açık adres görünüyorsa maskeleme kırılmıştır.
+1. Admin → **Özet** → "E-posta gönderimi" kartı: ilk e-posta gidince "Çalışıyor"; alan adı hazır değilken "Hazır değil · n e-posta bekliyor · `E_…`".
+2. `npx wrangler tail siparisinonunde-dev`: `e-posta gönderildi: amaç=…` ya da `e-posta gönderilemedi: amaç=… kod=… sınıf=…`. Bu satırlarda adres **görünmemelidir**.
+3. `email_messages` satırı `status='sent'` ve `provider_message_id` dolu; Cloudflare → Email Sending → Activity log'da aynı ileti.
 
 ### Çalışmazsa ne olur
 
 | Arıza | Davranış |
 |---|---|
-| `EMAIL_PROVIDER=mock` (bugünkü durum) | `sendEmail` → `{status:'skipped', reason:'provider_not_deliverable'}`; `log.error` + uyarı `email_not_configured` (saatte bir). Tenant'a ait mesajda `notifications` satırı `failed`. **Sessizce "gönderildi" DÖNMEZ** |
-| `EMAIL_PROVIDER=resend`, anahtar/gönderici eksik | **Süreç açılmaz**: `productionConfigErrors` "RESEND_API_KEY ve EMAIL_FROM zorunlu" (fail-fast) |
-| Alan adı doğrulanmamış (401/403/422) | Kalıcı hata: kayıt `failed`, yeniden denenmez, uyarı `email_send_failed` |
-| 429 / 5xx / ağ | Geçici: kuyruktan çağrıldığında yeniden denenir; son denemede `failed` + uyarı |
-| 200 ama mesaj kimliği yok | **Başarı sayılmaz** (`no_id`, geçici): kimliksiz "gönderildi" taklit sağlayıcının yalanının başka biçimidir |
-
-### ⚠️ Eray'ın yapacağı adımlar (e-posta)
-
-1. Sağlayıcı seç (Resend varsayılan; Postmark / Brevo / AWS SES de tek `POST /emails` çağrısıdır — yalnız
-   `apps/api/src/email/providers/` altına ikinci bir dosya yazılır, sözleşme değişmez).
-2. Hesap aç, API anahtarı üret, `yemekgelsin.net` için SPF + DKIM (+ DMARC) kayıtlarını Cloudflare DNS'e gir,
-   alan adını doğrulat.
-3. **08 §2.11 + `/yasal/alt-isleyenler` + aydınlatma metinleri** güncellenmeden kanalı açma (yukarıdaki not).
-4. Worker secret'ları: `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM`, (isteğe bağlı) `EMAIL_REPLY_TO`.
-5. **§11'deki beyaz liste işi** yapılmadan bu secret'lar container'a ulaşmaz.
-6. Doğrulamanın 4 adımını yap.
+| Alan adı gönderime alınmamış ya da kurulum sürüyor (`E_SENDER_DOMAIN_*`, `E_EMAIL_SENDING_NOT_READY`, `E_RECIPIENT_NOT_ALLOWED`) | Kayıt ve panel çalışır. E-posta `pending` bekler (karşılama 14 gün); 5 dk, 15 dk, sonra saatte bir denenir, kanal açılınca bekleyenler **kendiliğinden** gider. Uyarı `email_channel_not_ready` (6 saatte bir). İş kuyruğunda hata birikmez |
+| Kota, geçici hata, ağ, zaman aşımı | `pending`; 1, 5, 15 dk, sonra saatte bir. Süresi dolan `failed` / `gave_up` + uyarı |
+| Alıcı adresi reddediliyor (`E_RECIPIENT_SUPPRESSED`; 3 kez `E_DELIVERY_FAILED`) | `failed`; ekran adresi düzelttirir (14 §12.6) |
+| Yapılandırma ya da kod hatası (`E_SENDER_NOT_VERIFIED`, `E_VALIDATION_ERROR`, `E_HEADER_*`) | `failed` + uyarı `email_send_failed`. `E_SENDER_NOT_VERIFIED`: `vars.EMAIL_FROM_ADDRESS` ile bağlamanın `allowed_sender_addresses`'ı ayrışmıştır |
+| Mesaj kimliği dönmedi | **Başarı sayılmaz** (`kimlik_yok` / `no_id`), yeniden denenir |
+| Yanıt yolda kayboldu, container eski yedekten açıldı | Worker'ın R2 işareti (`e<dönem>/eposta/…`, 30 gün, kişisel veri yok) aynı e-postayı ikinci kez göndermez |
 
 ---
 
@@ -342,22 +331,24 @@ sürece yürürlükteki durum D'dir (RPO ≈ 2 dk) ve bunun yazılı kabulü yok
 | # | Adım | Bağımlı olan | Bölüm |
 |---|---|---|---|
 | 1 | `ALERT_WEBHOOK_URL`'e bir alıcı kanal bağla | 17 §1'deki **tüm** uyarılar; aşağıdaki adımların doğrulanması | §5 |
-| 2 | **Beyaz liste işini yap** (`deploy/cloudflare/src/mode.ts`) | 3 ve 4 numaralı adımlar **buna bağlıdır** | §11 |
+| 2 | **Beyaz liste işini yap** (`deploy/cloudflare/src/mode.ts`; yalnız SMS) | 3 numaralı adım **buna bağlıdır** | §11 |
 | 3 | Netgsm hesabı + başlık onayı + 3 secret | SMS yedeği, 5 dk alarm halkası | §2 |
-| 4 | E-posta sağlayıcısı + alan adı doğrulaması + 3 secret (**önce** 08 §2.11 ve yasal metinler) | Lead, KVKK, parola sıfırlama, fatura akışları | §3 |
+| 4 | Cloudflare → Email Sending → `yemekgelsin.net`'i ekle (tek sefer, secret yok; **önce** 08 §2.11 ve yasal metinler) | Karşılama, parola ve deneme e-postaları | §3 |
 | 5 | WhatsApp iş çözümü sağlayıcısı sözleşmesi + secret'lar | Ortak numara, 2 dk alarm halkası | §6 |
 | 6 | 5651 erişim kaydını canlıda doğrula (Worker yazar; R2'de `e3/erisim-kaydi/` dosyasını indirip üç kontrol; isteğe bağlı önek kilidi) — Logpush kurulmaz | 5651 yer sağlayıcı yükümlülüğü | §8, 15 §13 |
 | 7 | PITR için A–D'den birini seç ve 00 §12a'ya yaz | Dayanıklılık taahhüdü, DPA eki | §9 |
 | 8 | Her adımın doğrulama sonucunu 13 (varsayım ve teyit kaydı) dosyasına yaz | — | — |
 
-**Sıra önemlidir:** 1 olmadan diğerlerinin arızası sana ulaşmaz; 2 olmadan 3 ve 4 için verilen secret'lar
-**hiçbir şey değiştirmez**.
+**Sıra önemlidir:** 1 olmadan diğerlerinin arızası sana ulaşmaz; 2 olmadan 3 için verilen secret'lar
+**hiçbir şey değiştirmez**. 4 numaralı adım 2'ye bağlı değildir.
 
 ---
 
-## 11. DIŞ BAĞIMLILIK — canlı yolda SMS ve e-posta değişkenleri container'a ULAŞMIYOR
+## 11. DIŞ BAĞIMLILIK — canlı yolda SMS değişkenleri container'a ULAŞMIYOR
 
-> **Bu bölüm bir arıza kaydıdır.** §2 ve §3'teki secret'ları vermek, aşağıdaki iki düzeltme yapılmadan
+> **E-posta için kapandı (23.12.2026):** sağlayıcı artık kipten türetilir (`modeSettings().emailProvider`: canlıda `cloudflare`, staging'de `mock`; container'a `EMAIL_GATEWAY_URL` olarak geçer, gerekçe 14 §12.7) ve vars'tan ezilemez; secret gerekmediği için geçirilecek başka değişken yoktur. Aşağısı **yalnız SMS** için geçerlidir.
+>
+> **Bu bölüm bir arıza kaydıdır.** §2'deki secret'ları vermek, aşağıdaki iki düzeltme yapılmadan
 > **hiçbir şeyi değiştirmez.** Değişiklik `deploy/cloudflare/` altındadır ve bu turda **bilerek yapılmadı**
 > (sahiplik alanı dışı; ayrıca kendi beyaz liste kapısı testi var).
 
@@ -371,27 +362,24 @@ Bu satır `passthroughEnv(env)`'den **sonra** yazıldığı için hiçbir `vars`
 SMS sağlayıcısı **her koşulda** taklittir.
 
 **2) Beyaz liste kapalıdır.** `deploy/cloudflare/src/mode.ts:106` → `PASSTHROUGH_KEYS` bir **kapalı** listedir:
-orada yazmayan hiçbir Worker değişkeni container'a geçmez. Listede `NETGSM_*`, `EMAIL_PROVIDER`, `EMAIL_FROM`,
-`EMAIL_REPLY_TO`, `RESEND_API_KEY` **yoktur**. (`ALERT_WEBHOOK_URL` ve `ALERT_MIN_SEVERITY` vardır.)
+orada yazmayan hiçbir Worker değişkeni container'a geçmez. Listede `NETGSM_*` **yoktur**. (`ALERT_WEBHOOK_URL` ve `ALERT_MIN_SEVERITY` vardır.)
 
 Dosyanın kendi yorumu bu sapmanın geçmişini anlatıyor: künye, canary ve WhatsApp kotası değişkenleri de tam bu
 yüzden canlıda hiç devreye girmemişti.
 
 ### Yapılacak düzeltme (sahibi: `deploy/cloudflare/`)
 
-1. `ContainerInputs`'a `SMS_PROVIDER`, `NETGSM_USERCODE`, `NETGSM_PASSWORD`, `NETGSM_HEADER`, `EMAIL_PROVIDER`,
-   `EMAIL_FROM`, `EMAIL_REPLY_TO`, `RESEND_API_KEY` alanlarını ekle.
+1. `ContainerInputs`'a `SMS_PROVIDER`, `NETGSM_USERCODE`, `NETGSM_PASSWORD`, `NETGSM_HEADER` alanlarını ekle.
 2. `SMS_PROVIDER: 'mock'` sabitini kaldır. **Düz passthrough YETMEZ**, çünkü `devToolsAllowed()` gizli
    staging'de WhatsApp simülatörüne yalnız **tüm sağlayıcılar mock iken** izin verir: gerçek bir SMS sağlayıcısı
    staging'e sızarsa simülatör kapanır. Doğru şekil `whatsapp-env.ts` ile aynıdır — kipe duyarlı bir türetme:
    *staging → her zaman `mock`; domain → üçü (usercode/password/header) **tamsa** `netgsm`, aksi halde `mock`.*
    Yarım yapılandırma `netgsm` seçerse `productionConfigErrors` container'ı hiç açmaz; bu yüzden karar
    "üçü tamsa" olmalıdır (iş akışının `deploy-production.yml:469`'daki özet satırı da aynı kuralı anlatıyor).
-3. `EMAIL_PROVIDER` için aynı şekil: domain'de `RESEND_API_KEY` + `EMAIL_FROM` tamsa `resend`, aksi halde `mock`.
-4. `deploy/cloudflare/scripts/mode.test.mjs` içindeki `SCOPE_OUT` listesinden ilgili satırları **sil**
-   (`NETGSM_*` ve bu turda eklenen `EMAIL_*` / `RESEND_API_KEY`) ve yeni türetmeyi sınayan vakalar yaz:
+3. `deploy/cloudflare/scripts/mode.test.mjs` içindeki `SCOPE_OUT` listesinden ilgili satırları **sil**
+   (`NETGSM_*`) ve yeni türetmeyi sınayan vakalar yaz:
    staging'de her zaman mock, domain'de yarım yapılandırmada mock, tam yapılandırmada gerçek sağlayıcı.
-5. `.github/workflows/deploy-dev-cloudflare.yml`'e secret'ları ekle (`deploy-production.yml` `NETGSM_*`'ı
+4. `.github/workflows/deploy-dev-cloudflare.yml`'e secret'ları ekle (`deploy-production.yml` `NETGSM_*`'ı
    zaten okuyor; canlı Cloudflare yolu okumuyor).
 
 **Doğrulama:** `cd deploy/cloudflare && npm test` → beyaz liste kapısı yeşil; sonra dağıtım sonrası

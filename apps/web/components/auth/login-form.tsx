@@ -3,15 +3,14 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { KeyRound, LogIn, MessageCircle, Phone, Smartphone } from 'lucide-react';
+import { KeyRound, LogIn, Smartphone } from 'lucide-react';
 import { Alert } from '@/components/ui/alert';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { FORGOT_PATH } from '@/lib/account';
 import { errorMessage, isApiError } from '@/lib/api';
 import { homePathFor, logout, safeNextPath, useLogin, useMe } from '@/lib/auth';
-import { formatPhone } from '@/lib/format';
-import { SUPPORT_WHATSAPP, supportWhatsappHref } from '@/lib/site';
 import { PasswordInput } from './password-input';
 
 export interface LoginFormProps {
@@ -56,7 +55,6 @@ export function LoginForm({ variant = 'panel' }: LoginFormProps) {
   const [factor, setFactor] = useState<SecondFactor>('totp');
   const [fieldErrors, setFieldErrors] = useState<{ login?: string; password?: string; totp?: string; recoveryCode?: string }>({});
   const [error, setError] = useState<string | null>(null);
-  const [showForgot, setShowForgot] = useState(false);
   const submitted = useRef(false);
   const loginRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
@@ -216,15 +214,9 @@ export function LoginForm({ variant = 'panel' }: LoginFormProps) {
       </Button>
       {variant === 'panel' ? (
         <div className="flex flex-col gap-3 text-sm">
-          <button
-            type="button"
-            className="min-h-hit self-start font-semibold text-fg underline underline-offset-4"
-            onClick={() => setShowForgot((s) => !s)}
-            aria-expanded={showForgot}
-          >
+          <Link href={FORGOT_PATH} className="inline-flex min-h-hit items-center self-start font-semibold text-fg underline underline-offset-4">
             Parolamı unuttum
-          </button>
-          {showForgot ? <ForgotPasswordHelp /> : null}
+          </Link>
           <p className="text-fg-muted">Kuryeyseniz işletmenizin gönderdiği giriş linkini kullanın.</p>
           <p className="text-fg-muted">
             Hesabınız yok mu?{' '}
@@ -241,38 +233,5 @@ export function LoginForm({ variant = 'panel' }: LoginFormProps) {
         {login.isPending ? 'Giriş yapılıyor' : ''}
       </span>
     </form>
-  );
-}
-
-/** Parola sıfırlama yolu: personel → işletme sahibi; sahip → platform destek hattı (WhatsApp) ya da iletişim formu. */
-function ForgotPasswordHelp() {
-  const wa = supportWhatsappHref('Merhaba, işletme paneli parolamı unuttum. İşletme adı: ');
-  return (
-    <Alert variant="info">
-      <span className="flex flex-col gap-2">
-        <span>Personelseniz işletme sahibinizden parolanızı sıfırlamasını isteyin.</span>
-        {wa ? (
-          <span>
-            İşletme sahibiyseniz destek hattımıza yazın; kimliğinizi doğruladıktan sonra parolanızı sıfırlarız.
-            <span className="mt-2 flex flex-wrap gap-2">
-              <a href={wa} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
-                <MessageCircle aria-hidden /> WhatsApp’tan yaz
-              </a>
-              <a href={`tel:+${SUPPORT_WHATSAPP}`} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
-                <Phone aria-hidden /> {formatPhone(SUPPORT_WHATSAPP)}
-              </a>
-            </span>
-          </span>
-        ) : (
-          <span>
-            İşletme sahibiyseniz{' '}
-            <Link href="/demo" className="font-semibold underline underline-offset-4">
-              iletişim formundan
-            </Link>{' '}
-            bize yazın; sizi arayıp kimliğinizi doğruladıktan sonra parolanızı sıfırlarız.
-          </span>
-        )}
-      </span>
-    </Alert>
   );
 }

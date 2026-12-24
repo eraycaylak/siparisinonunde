@@ -77,9 +77,9 @@ export function demoStoreSlug(value: string | undefined = process.env.NEXT_PUBLI
 }
 
 /**
- * Herkese açık lead formu (/demo: demo talebi, hesaplayıcıdan gelen talep) açık mı (NEXT_PUBLIC_LEAD_FORM; derleme
- * anında gömülür). Varsayılan açık; canlı ortamda açıktır (00 §12a madde 10). Operatör formu geçici kapatmak için 0 ile
- * derler: /demo formu göstermez (API de kayıt almaz: PUBLIC_LEADS_ENABLED=0), varsa destek hattının WhatsApp
+ * Herkese açık iletişim formu (/demo; YALNIZ yeni kayıt kapalıyken gösterilir, 00 §12a madde 12) açık mı
+ * (NEXT_PUBLIC_LEAD_FORM; derleme anında gömülür). Varsayılan açık; canlı ortamda açıktır (00 §12a madde 10). Operatör
+ * formu geçici kapatmak için 0 ile derler: /demo formu göstermez (API de kayıt almaz: PUBLIC_LEADS_ENABLED=0), varsa destek hattının WhatsApp
  * bağlantısını gösterir.
  */
 export function isLeadFormEnabled(value: string | undefined = process.env.NEXT_PUBLIC_LEAD_FORM): boolean {
@@ -265,7 +265,6 @@ export const MARKETING_NAV = [
   { href: '/fiyatlar', label: 'Fiyatlar' },
   { href: '/hesaplayici', label: 'Hesaplayıcı' },
   { href: '/sss', label: 'SSS' },
-  { href: '/demo', label: 'Demo iste' },
 ] as const;
 
 export const LEGAL_NAV = [

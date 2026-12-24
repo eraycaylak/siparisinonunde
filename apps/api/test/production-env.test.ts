@@ -173,6 +173,21 @@ describe('canlı ortam, Cloudflare container ortamı → API yapılandırması',
     expect(() => loadConfig({ ...env, PLATFORM_WA_PHONE_NUMBER_ID: TWILIO.TWILIO_ACCOUNT_SID })).not.toThrow();
   });
 
+  it('e-posta: canlıda cloudflare sağlayıcısı, gizli staging\'de mock; ESKİ imajın reddedeceği EMAIL_PROVIDER ortamda yok', () => {
+    const env = cloudflareApiEnv('domain', {});
+    expect(loadConfig(env)).toMatchObject({ EMAIL_PROVIDER: 'cloudflare', EMAIL_GATEWAY_URL: 'http://eposta.internal' });
+    expect(channelDelivers(loadConfig(env), 'email')).toBe(true);
+    // Rollout yarışında container yeni ortamla eski imajı açabilir; eski şema `cloudflare` değerini tanımaz ve açılmazdı
+    expect(env).not.toHaveProperty('EMAIL_PROVIDER');
+    const staging = loadConfig(cloudflareApiEnv('staging', {}));
+    expect(staging.EMAIL_PROVIDER).toBe('mock');
+    // E-posta simülatörü yok: staging'de mock "gitti" demez (satırlar bekler, yayın e-posta doğrulamasına kilitlenmez)
+    expect(channelDelivers(staging, 'email')).toBe(false);
+    expect(channelDelivers({ NODE_ENV: 'development', DEPLOY_ENV: 'dev', EMAIL_PROVIDER: 'mock' }, 'email')).toBe(true);
+    // Açıkça verilen sağlayıcı kazanır (VPS yolu)
+    expect(loadConfig({ ...env, EMAIL_PROVIDER: 'mock' }).EMAIL_PROVIDER).toBe('mock');
+  });
+
   it('DEV_TOOLS=1 canlı ortamda açılışı durdurur (Worker hiçbir kipte vermemeli)', () => {
     expect(() => loadConfig({ ...cloudflareApiEnv('domain', {}), DEV_TOOLS: '1' })).toThrow(/DEV_TOOLS üretimde 0 olmalı/);
   });

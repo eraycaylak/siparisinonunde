@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
+import { TRIAL_DAYS } from '@/lib/plans';
 
 /** Sayfa sonu çağrısı (05 C.3.1 "Son CTA"). */
 export function CtaBand({
@@ -17,8 +18,8 @@ export function CtaBand({
           {title}
         </h2>
         <div className="flex flex-wrap gap-3">
-          <Link href="/demo" className={buttonVariants({ variant: 'brand', size: 'lg' })}>
-            Demo iste
+          <Link href="/panel/kayit" className={buttonVariants({ variant: 'brand', size: 'lg' })}>
+            {TRIAL_DAYS} gün ücretsiz dene
           </Link>
           <Link
             href="/hesaplayici"

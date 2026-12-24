@@ -6,6 +6,7 @@ import { retentionRuns, type Database } from '@siparis/db';
 import { sql, type SQL } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { registerCron, registerJobHandler } from '../../lib/jobs';
+import { safeErrorText } from '../../lib/log';
 import {
   CUSTOMER_INACTIVE_MONTHS,
   eraseInactiveCustomer,
@@ -30,6 +31,10 @@ export const RETENTION_DAYS = {
   failedJobs: 90,
   storefrontLinkTokens: 30,
   courierLoginLinks: 7,
+  /** Tek kullanımlık hesap bağlantısı (yalnız özet; 14 §12.3): süresi dolduktan sonra */
+  accountTokens: 7,
+  /** Giden e-posta kaydı (adres ve içerik taşımaz): amaç, durum, hata kodu (14 §12.3) */
+  emailMessages: 180,
   /** Gelen konum ve medya mesajlarının koordinat/adres/medya kimliği (08 §2.8 retention.locations, retention.media) */
   locationsMedia: 30,
   /** Sipariş notu ve ürün notu: final durumdan (teslim, ret, iptal) itibaren (08 §2.8 satır 1 retention.order_notes, §2.7) */
@@ -101,8 +106,7 @@ export interface RetentionStepResult {
 
 /** Hata metni: kişisel veri taşımasın diye uzun rakam dizileri (telefon vb.) maskelenir, kısaltılır. */
 function safeError(err: unknown): string {
-  const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-  return msg.replace(/\+?\d[\d\s-]{6,}\d/g, '***').slice(0, 500);
+  return safeErrorText(err).replace(/\+?\d[\d\s-]{6,}\d/g, '***').slice(0, 500);
 }
 
 /** Veri değiştiren sorgunun (… returning) etkilediği satır sayısı; satırlar belleğe alınmaz. */
@@ -240,6 +244,14 @@ export async function runRetention(db: Database, log: FastifyBaseLogger): Promis
   await step(
     'retention.technical.courier_login_links',
     sql`delete from courier_login_links where expires_at < now() - make_interval(days => ${r.courierLoginLinks}) returning id`,
+  );
+  await step(
+    'retention.technical.account_tokens',
+    sql`delete from account_tokens where expires_at < now() - make_interval(days => ${r.accountTokens}) returning id`,
+  );
+  await step(
+    'retention.technical.email_messages',
+    sql`delete from email_messages where created_at < now() - make_interval(days => ${r.emailMessages}) returning id`,
   );
   await step('retention.technical.sessions', sql`delete from sessions where expires_at < now() returning id`);
   // Ortak numara (00 §12a madde 8): platform düzeyi mesajlar (yol gösterme vb.) 30 gün

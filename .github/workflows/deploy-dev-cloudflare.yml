@@ -525,14 +525,15 @@ jobs:
           robots=$(curl -s --max-time 60 "$SITE_URL/robots.txt" || true)
           if grep -qiE '^disallow:[[:space:]]*/[[:space:]]*$' <<< "$robots"; then fail "robots.txt tüm siteyi kapatıyor (Disallow: /)"; fi
           echo "Arama motorları: noindex yok, robots.txt açık"
-          # /demo: lead formu açık, demo vitrin bağlantısı yok
+          # /demo: kayıt açıkken form değil, kendi hesabını açma adımları (docs/00 §12a madde 12); demo vitrin bağlantısı yok
           page=$(curl -s --max-time 60 "$SITE_URL/demo" || true)
           if grep -q 'Demo menüyü aç' <<< "$page"; then fail "/demo sayfası demo vitrin bağlantısı gösteriyor (demo işletme yok)"; fi
-          grep -q 'name="businessName"' <<< "$page" || fail "/demo lead formunu göstermiyor (NEXT_PUBLIC_LEAD_FORM=1 olmalı)"
+          grep -q 'href="/panel/kayit"' <<< "$page" || fail "/demo kayıt sayfasına yönlendirmiyor"
+          if grep -q 'name="businessName"' <<< "$page"; then fail "/demo hâlâ iletişim formunu gösteriyor (form yalnız signup_open kapalıyken görünür)"; fi
           # Lead ucu açık: bal küpü dolu istek sessizce 204 alır ve hiçbir şey saklanmaz (kapalıysa 403 leads_closed dönerdi)
           code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 -X POST -H 'content-type: application/json' --data '{"name":"Duman Testi","businessName":"Duman","phone":"05000000000","city":"Yozgat","source":"demo_form","website":"duman-testi"}' "$SITE_URL/api/v1/public/leads" || true)
           [ "$code" = "204" ] || fail "POST /api/v1/public/leads (bal küpü) 204 dönmedi ($code): lead ucu kapalı mı (PUBLIC_LEADS_ENABLED)?"
-          echo "/demo: lead formu açık (API bal küpüyle 204; kayıt oluşmadı)"
+          echo "/demo: kayda yönlendiriyor; lead ucu açık (API bal küpüyle 204; kayıt oluşmadı)"
           # Yeni işletme kaydı açık: kayıt formu görünür, "çok yakında" bilgisi yok
           page=$(curl -s --max-time 60 "$SITE_URL/panel/kayit" || true)
           grep -q 'İşletme hesabını aç' <<< "$page" || fail "/panel/kayit kayıt formunu göstermiyor (signup_open kapalı mı? Yönetici /admin/bayraklar'dan kapattıysa bilinçli bir karardır)"
@@ -585,7 +586,7 @@ jobs:
             echo ""
             echo "- Adres: $SITE_URL — herkese açık, arama motorlarına açık, gerçek veri (üretim kipi). Demo verisi yok. Kişisel veri Cloudflare'de (yurt dışı): KVKK m.9 standart sözleşmesi ve Kurum bildirimi proje sahibinin yapılacaklarıdır (docs/08 §2.11)."
             echo "- Admin: $SITE_URL/admin/giris — admin@yemekgelsin.net, parola: DEV_PASSWORD. İki adımlı doğrulama zorunlu: ilk girişte /admin/guvenlik'te kurun, kurtarma kodlarını saklayın."
-            echo "- Yeni işletme kaydı ($SITE_URL/panel/kayit) ve demo talep formu ($SITE_URL/demo) açık. Yönetici kaydı /admin/bayraklar'dan kapatabilir; dağıtımlar bu karara dokunmaz."
+            echo "- Yeni işletme kaydı ($SITE_URL/panel/kayit) açık (işletme hesabını kendi açar, onay beklemez). Yönetici kaydı /admin/bayraklar'dan kapatabilir; dağıtımlar bu karara dokunmaz."
             if [ "$WA_MODE" = "d360" ]; then
               echo "- WhatsApp: gerçek numara (360dialog). Kurulum: $SITE_URL/admin/whatsapp > WhatsApp kurulumu: Bağlantıyı test et → Webhook'u 360dialog'a kaydet → Şablonları gönder (docs/15 §6.2)."
             elif [ "$WA_MODE" = "twilio" ]; then
@@ -598,6 +599,30 @@ jobs:
             echo "- SMS: mock (SMS gönderilmez; SMS yedeği kapalı). Geliştirici araçları ve simülatör kapalı (/dev/* 404)."
             echo "- Yedek: R2'ye 2 dakikada bir (değişiklik varsa) ve her kapanışta/dağıtımda; beklenmedik çökmede en çok ~2 dakika kaybolabilir (docs/15 §13)."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # E-POSTA GÖNDERİMİ (Cloudflare Email Service; docs/18 §3, docs/14 §12.7). Alan adı "Email Sending"e bir kez alınır;
+      # alınmadan da dağıtım ve kayıt çalışır (e-postalar giden kutusunda bekler, sonra kendiliğinden gider). Bu adım
+      # yalnız DENER ve durumu yazar: hiçbir koşulda dağıtımı düşürmez, geri almayı tetiklemez. Token'da izin yoksa
+      # (Account > Email Sending) elle yapılacak tek adımı uyarı olarak basar.
+      - name: E-posta gönderimi (Email Sending) alan adı durumu
+        if: ${{ env.MODE == 'domain' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          elle="Cloudflare > Compute > Email Service > Email Sending > Onboard Domain > $ZONE > Done (bir kez; docs/18 §3). Yapılana kadar e-posta gitmez, kayıt ve panel çalışmaya devam eder."
+          durum=$(timeout 60 npx wrangler email sending settings "$ZONE" 2>&1) && okundu=1 || okundu=0
+          if [ "$okundu" = "1" ] && printf '%s' "$durum" | grep -qiE 'Enabled:[[:space:]]+true'; then
+            echo "E-posta gönderimi açık: $ZONE"
+            exit 0
+          fi
+          # "No sending subdomain found": liste OKUNDU ama alan adı alınmamış (izin hatası değil) → açmayı dene
+          if [ "$okundu" = "1" ] || printf '%s' "$durum" | grep -q 'No sending subdomain found'; then
+            if timeout 60 npx wrangler email sending enable "$ZONE"; then
+              echo "::notice::$ZONE e-posta gönderimine alındı; DNS kayıtlarının yayılması 5-15 dk sürebilir. Cloudflare panelinde Email Sending > Settings > DNS records'ın tam olduğuna bakın. Alan adında DMARC kaydı yoktuysa p=reject eklenmiş olabilir: destek@$ZONE adına başka yerden (ör. Gmail) yazılan yanıtlar reddedilebilir (docs/18 §3)."
+              exit 0
+            fi
+          fi
+          echo "::warning title=E-posta gönderimi kapalı::$ZONE e-posta gönderimine alınmamış ya da token durumu okuyamıyor (Account > Email Sending izni). Elle: $elle"
 
       # Duman testi kırmızıysa GERİ ALMADAN ÖNCE container tanısı (15.10 ve 19.10: Worker yeni sürümdeydi, çalışan
       # container eski sürümü raporluyordu). Geri almadan önce, çünkü geri alma Worker'ı değiştirir ve resim kaybolur.

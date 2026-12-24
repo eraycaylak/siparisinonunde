@@ -17,6 +17,7 @@ function meAs(role: TenantRole | null, extra: Partial<Me> = {}): Me {
           orderingEnabled: true,
           brandColor: null,
           logoUrl: null,
+          webLiveAt: null,
           defaultBranchId: 'b1',
         }
       : null,

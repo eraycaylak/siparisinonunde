@@ -1,24 +1,31 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
-import { Clock, Lock, ShieldAlert } from 'lucide-react';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { Clock, KeyRound, Lock, Rocket, ShieldAlert } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { apiFetch, errorMessage } from '@/lib/api';
-import { ME_QUERY_KEY, type Me } from '@/lib/auth';
-import { formatDate, formatTime } from '@/lib/format';
+import { SIGNUP_DONE_PATH } from '@/lib/account';
+import { currentRole, ME_QUERY_KEY, type Me } from '@/lib/auth';
+import { formatTime } from '@/lib/format';
+import { accountBand, showsSetupBand } from '@/lib/panel-bands';
 import { DpaBand } from './dpa-band';
 import { ImprintBand } from './imprint-band';
 import { SupportAccessBand } from './support-access-band';
 
+const LINK = 'inline-flex min-h-hit items-center rounded-md px-2 font-semibold underline underline-offset-4';
+
 /**
  * Üst bantlar: salt-okunur destek oturumu, işletmeye destek erişimi bildirimi, veri işleme sözleşmesi (DPA; yalnız
- * owner, kapatılamaz), vitrini açık işletmede eksik künye (owner/manager, kırmızı), abonelik durumu, deneme bitişi (UI-09).
+ * owner, kapatılamaz), vitrini açık işletmede eksik künye (owner/manager, kırmızı), abonelik durumu ve deneme bitişi
+ * (lib/panel-bands), parolası olmayan hesap, henüz yayında olmayan sayfa (UI-09).
  */
 export function PanelBands({ me }: { me: Me }) {
   const router = useRouter();
+  const pathname = usePathname() ?? '/panel';
   const qc = useQueryClient();
 
   const endImpersonation = async () => {
@@ -31,10 +38,7 @@ export function PanelBands({ me }: { me: Me }) {
     }
   };
 
-  const stage = me.tenant?.lifecycleStage;
-  const trialEnds = me.tenant?.trialEndsAt ? new Date(me.tenant.trialEndsAt) : null;
-  const trialSoon =
-    stage === 'trial' && trialEnds !== null && trialEnds.getTime() - Date.now() < 3 * 24 * 3600 * 1000 && trialEnds.getTime() > Date.now();
+  const band = accountBand(me.tenant, new Date());
 
   return (
     <>
@@ -58,19 +62,44 @@ export function PanelBands({ me }: { me: Me }) {
       ) : null}
       <DpaBand me={me} />
       <ImprintBand me={me} />
-      {stage === 'read_only' ? (
-        <Banner tone="warn" icon={Lock}>
-          Ödemeniz alınamadı. Siparişleriniz alınmaya devam ediyor; ayarlar kilitli.
+      {band ? (
+        <Banner
+          tone={band.tone}
+          icon={band.tone === 'alarm' ? Lock : Clock}
+          live="polite"
+          action={
+            <a href={band.action.href} className={LINK}>
+              {band.action.label}
+            </a>
+          }
+        >
+          {band.text}
         </Banner>
       ) : null}
-      {stage === 'suspended' ? (
-        <Banner tone="alarm" icon={Lock}>
-          Online sipariş alma durdu. Ödeme yapınca dakikalar içinde açılır.
+      {me.hasPassword === false ? (
+        <Banner
+          tone="warn"
+          icon={KeyRound}
+          action={
+            <Link href={SIGNUP_DONE_PATH} className={LINK}>
+              Parola belirle
+            </Link>
+          }
+        >
+          Parolanızı henüz belirlemediniz. Çıkış yapmadan önce belirleyin.
         </Banner>
       ) : null}
-      {trialSoon && trialEnds ? (
-        <Banner tone="warn" icon={Clock}>
-          Deneme süreniz {formatDate(trialEnds)} günü bitiyor. Paket seçmezseniz online sipariş alma durur.
+      {showsSetupBand(me.tenant, currentRole(me), pathname) ? (
+        <Banner
+          tone="info"
+          icon={Rocket}
+          action={
+            <Link href="/panel/kurulum" className={LINK}>
+              Kuruluma devam et
+            </Link>
+          }
+        >
+          Sipariş sayfanız henüz yayında değil.
         </Banner>
       ) : null}
     </>

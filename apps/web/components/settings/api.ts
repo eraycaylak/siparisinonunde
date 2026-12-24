@@ -67,8 +67,8 @@ export function useStaff() {
   return useApiQuery<{ items: StaffDto[] }>(SETTINGS_KEYS.staff, '/panel/staff');
 }
 
-export function useOnboarding(enabled = true) {
-  return useApiQuery<OnboardingStatus>(SETTINGS_KEYS.onboarding, enabled ? '/panel/onboarding' : null);
+export function useOnboarding(enabled = true, options: Parameters<typeof useApiQuery<OnboardingStatus>>[2] = {}) {
+  return useApiQuery<OnboardingStatus>(SETTINGS_KEYS.onboarding, enabled ? '/panel/onboarding' : null, options);
 }
 
 /** Duraklat / yoğun hızlı aksiyonları (04 §4.10). */

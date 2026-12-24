@@ -8,7 +8,7 @@ import { LEGAL_ENTITY, SITE_NAME } from '@/lib/site';
 // adımlarla kurulduğu, sözleşmenin saklanıp saklanmadığı ve nasıl erişildiği, veri girişi hatalarının sözleşme
 // kurulmadan önce nasıl düzeltileceği. Kayıt formu (`components/auth/signup-form.tsx`) bu sayfaya bağlanır.
 // Anlatılan adımlar kayıt akışının bugünkü davranışıdır (apps/api/src/routes/auth.ts: 14 günlük deneme, kabul kaydı;
-// signup-form.tsx: üç onay kutusu). Panelde paket seçme ve iptal ekranı yoktur; ikisi de e-postayla yapılır (00 §9 madde 2).
+// signup-form.tsx: üç onay kutusu; signup-done.tsx: parola; publish-step.tsx: yayın onayı). Panelde paket seçme ve iptal ekranı yoktur; ikisi de e-postayla yapılır (00 §9 madde 2).
 
 export const metadata: Metadata = pageMetadata({
   title: 'İşlem rehberi',
@@ -38,7 +38,7 @@ export default function TransactionGuidePage() {
           body: (
             <ul>
               <li>
-                Kayıt formunda işletme adını, adınızı soyadınızı, cep telefonunuzu, ilinizi, e-posta adresinizi ve parolanızı girersiniz.
+                Kayıt formunda işletme adını, adınızı soyadınızı, cep telefonunuzu, e-posta adresinizi, ilinizi ve ilçenizi girersiniz.
               </li>
               <li>
                 Formun sonunda üç ayrı onay kutusu yer alır: biri {TERMS_LINK}, biri veri işleme sözleşmesi (DPA) içindir; üçüncüsü alkol,
@@ -48,6 +48,14 @@ export default function TransactionGuidePage() {
               <li>
                 “Hesabımı aç” düğmesine bastığınızda sözleşme elektronik ortamda kurulur ve 14 günlük deneme başlar. Deneme için kart ya da
                 ödeme bilgisi istenmez.
+              </li>
+              <li>
+                Parolanızı hesap açıldıktan sonra kendiniz belirlersiniz: açılan ekranda ya da e-postanıza gönderilen süreli bağlantıyla. Parolanız
+                e-postayla gönderilmez.
+              </li>
+              <li>
+                Sipariş sayfanız siz yayın onayı vermeden yayınlanmaz. Onayınızdan sonra zorunlu bilgiler tamamlandığında sayfa kendiliğinden
+                yayına çıkar.
               </li>
               <li>
                 Ücretli pakete geçiş ayrı bir adımdır ve bugün panelden değil, {LEGAL_ENTITY.email} adresine yazılarak yapılır: seçtiğiniz
@@ -84,7 +92,7 @@ export default function TransactionGuidePage() {
               </p>
               <p>
                 Hesap açıldıktan sonra işletme ve şube bilgilerinizi panelde Ayarlar bölümünden düzeltebilirsiniz. Panelden değiştiremediğiniz
-                bir bilgiyi (ör. hesabın e-posta adresi) düzeltmek için {LEGAL_ENTITY.email} adresine yazın.
+                bir bilgiyi (ör. doğrulanmış e-posta adresi) düzeltmek için {LEGAL_ENTITY.email} adresine yazın.
               </p>
             </>
           ),

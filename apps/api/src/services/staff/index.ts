@@ -5,9 +5,12 @@ import { normalizePhone, zonedTimeToUtc, localDateString, type TenantRole } from
 import type { CourierDto, StaffCreate, StaffDto, StaffPatch } from '@siparis/core/settings/contracts';
 import { branches, courierLoginLinks, memberships, orders, sessions, users, type Database } from '@siparis/db';
 import { and, asc, count, eq, gt, gte, inArray, isNull, ne } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 import { AppError, conflict, forbidden, notFound } from '../../lib/errors';
 import { hashPassword } from '../../lib/password';
 import { randomToken, sha256Hex } from '../../lib/tokens';
+import { enqueueEmail } from '../account-email/index';
+import { afterPasswordChange } from '../auth/account-tokens';
 import { COURIER_LINK_TTL_MS } from '../auth/sessions';
 import { isoOrNull, validationError } from '../settings/common';
 
@@ -198,7 +201,20 @@ export async function patchStaff(tx: Database, actor: StaffActor, userId: string
   if (Object.keys(uPatch).length) await tx.update(users).set(uPatch).where(eq(users.id, userId));
   // Rol değişince, devre dışı kalınca ya da parola sıfırlanınca açık oturumlar kapanır
   if (mPatch.disabledAt || mPatch.role) await dropTenantSessions(tx, actor.tenantId, userId);
-  if (uPatch.passwordHash && !isSelf) await tx.delete(sessions).where(eq(sessions.userId, userId));
+  if (uPatch.passwordHash) {
+    const now = new Date();
+    if (!isSelf) await tx.delete(sessions).where(eq(sessions.userId, userId));
+    // Bekleyen sıfırlama/belirleme bağlantıları artık parola yazamaz
+    await afterPasswordChange(tx, userId, { now });
+    // Doğrulanmamış adres üçüncü bir kişiye ait olabilir: ona "parolanız değişti" denmez
+    if (m.role === 'owner' && u.emailVerifiedAt) {
+      await enqueueEmail(
+        tx,
+        { purpose: 'password_changed', userId, dedupeKey: `pwchanged:${randomUUID()}`, data: { via: 'panel', sessionsClosed: !isSelf, changedAt: now.toISOString() } },
+        now,
+      );
+    }
+  }
 
   const { m: m2, u: u2 } = await loadMember(tx, actor.tenantId, userId);
   const shared = (await sharedAccountIds(tx, actor.tenantId, [userId])).has(userId);

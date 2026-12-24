@@ -25,7 +25,7 @@ import { Section } from '@/components/marketing/section';
 import { cn } from '@/lib/cn';
 import { FAQ, HOME_FAQ_IDS } from '@/lib/faq';
 import { formatLira } from '@/lib/format';
-import { PLANS, withVat } from '@/lib/plans';
+import { PLANS, TRIAL_DAYS, withVat } from '@/lib/plans';
 import { PILOT_AREA, SITE_DESCRIPTION, SITE_NAME, getSiteUrl } from '@/lib/site';
 
 export const metadata: Metadata = pageMetadata({
@@ -54,12 +54,19 @@ const STEPS = [
 ];
 
 const FEATURES = [
-  { title: 'Sesli uyarı ve 2 dk alarmı', text: 'Yeni sipariş sesle düşer. Onaylanmazsa 2. dakikada telefonuna WhatsApp’tan, 5. dakikada SMS’le uyarı gelir.', Icon: BellRing },
+  { title: 'Sesli uyarı ve 2 dk alarmı', text: 'Yeni sipariş sesle düşer. Onaylanmazsa 2. dakikada telefonuna WhatsApp’tan uyarı gelir.', Icon: BellRing },
   { title: 'Otomatik WhatsApp bildirimleri', text: '“Onaylandı”, “Yolda”, “Teslim edildi” mesajları ve takip linki kendiliğinden gider.', Icon: MessageCircle },
   { title: 'Fotoğraflı web menü ve QR', text: 'Porsiyon, ekstra ve çıkarılacaklarla menün; masada, pakette ve Instagram’da aynı link.', Icon: QrCode },
   { title: 'Kurye ekranı', text: 'Kuryen uygulama indirmeden siparişlerini görür, “Yola çıktım” ve “Teslim ettim”e basar.', Icon: Bike },
   { title: 'Müşteri listesi', text: 'Kim ne sipariş etti, hangi adrese; müşterin senin, verisi senin.', Icon: UsersRound },
   { title: 'Fiş yazdırma', text: 'Mutfak ve paket fişini tarayıcıdan 80 mm yazıcıya basarsın.', Icon: Printer },
+];
+
+const START_STEPS = [
+  { title: 'Hesabını aç', text: 'İşletme adını, telefonunu ve e-postanı yaz. Hesabın hemen açılır, parolanı kendin belirlersin.' },
+  { title: 'Bilgilerini gir', text: 'Künyeni, menünü, fiyatlarını, saatlerini ve teslimat bölgeni ekle. Hangi bilginin nerede yazdığını gösteririz.' },
+  { title: 'Yayın onayı ver', text: 'Menünü ve fiyatlarını son kez kontrol edip onayla. Eksik kalmadıysa sayfan kendiliğinden yayına çıkar.' },
+  { title: 'Paylaş, sipariş al', text: 'Menü bağlantın, QR’ın ve hazır karşılama metnin panelde. Sipariş gelince ekran seni sesle uyarır.' },
 ];
 
 const TRUST = [
@@ -95,18 +102,15 @@ export default function HomePage() {
             </h1>
             <p className="max-w-xl text-lg leading-8 text-fg-muted sm:text-xl">{SITE_DESCRIPTION}</p>
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-              <Link href="/hesaplayici" className={buttonVariants({ variant: 'primary', size: 'lg' })}>
-                Ne kadar tasarruf ederim?
+              <Link href="/panel/kayit" className={buttonVariants({ variant: 'primary', size: 'lg' })}>
+                {TRIAL_DAYS} gün ücretsiz dene
                 <ArrowRight aria-hidden />
               </Link>
-              <Link href="/demo" className={buttonVariants({ variant: 'secondary', size: 'lg' })}>
-                Demo iste
-              </Link>
-              <Link href="/panel/kayit" className={buttonVariants({ variant: 'ghost', size: 'lg' })}>
-                14 gün ücretsiz dene
+              <Link href="/hesaplayici" className={buttonVariants({ variant: 'secondary', size: 'lg' })}>
+                Ne kadar tasarruf ederim?
               </Link>
             </div>
-            <p className="text-sm font-semibold text-fg-muted">Sipariş başına ücret yok. Ciro yüzdesi yok. Taahhüt yok.</p>
+            <p className="text-sm font-semibold text-fg-muted">Hesabını kendin açarsın, onay beklemezsin. Sipariş başına ücret yok, ciro yüzdesi yok, taahhüt yok.</p>
           </div>
           <OrderPreview />
         </div>
@@ -187,7 +191,7 @@ export default function HomePage() {
             paneline düşer. Müşteri listen ve siparişlerin başka dükkanlarla paylaşılmaz. Telefonundaki WhatsApp’a dokunulmaz.
           </p>
           <p className="text-lg leading-8 text-fg-muted">
-            Müşteri doğrulaması SMS koduyla yapılır, sipariş durumu takip sayfasında görünür. Üst pakette kendi WhatsApp numaranı resmi
+            Müşterin siparişini WhatsApp mesajıyla doğrular, durumunu takip sayfasından izler; SMS koduyla doğrulama yakında. Üst pakette kendi WhatsApp numaranı resmi
             WhatsApp Business Platform’a bağlayabiliriz; resmi olmayan araçlar kullanmayız. Geçiş döneminde bazı dükkanlar ortak{' '}
             {SITE_NAME} numarasını kullanmaya devam eder.
           </p>
@@ -218,16 +222,21 @@ export default function HomePage() {
         </Link>
       </Section>
 
-      {/* Pilot */}
-      <Section id="pilot" eyebrow="Pilot" title={`${PILOT_AREA.city} ${PILOT_AREA.district}’de ilk 10 işletme`}>
-        <div className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-6 md:flex-row md:items-center md:justify-between">
-          <p className="max-w-2xl text-lg leading-8 text-fg">
-            Pilot işletmelere 3 ay ücretsiz kullanım ve kurulum bizden. Karşılığında haftada bir kısa geri bildirim görüşmesi istiyoruz.
-          </p>
-          <Link href="/demo" className={buttonVariants({ variant: 'primary', size: 'lg' })}>
-            Pilota başvur
-          </Link>
-        </div>
+      {/* Başvurudan yayına: her adımı işletme kendi yapar, kimseyi beklemez (00 §12a madde 12) */}
+      <Section id="basla" eyebrow="Başla" title="Başvurudan siparişe kadar kendin ilerlersin" lead="Kimsenin seni aramasını beklemezsin. Her adımda ne yapacağın ekranda yazar.">
+        <ol className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {START_STEPS.map(({ title, text }, i) => (
+            <li key={title} className="flex flex-col gap-2 rounded-xl border border-border bg-surface p-5">
+              <span className="text-sm font-bold text-fg-muted">Adım {i + 1}</span>
+              <h3 className="text-lg font-bold text-fg">{title}</h3>
+              <p className="text-base leading-7 text-fg-muted">{text}</p>
+            </li>
+          ))}
+        </ol>
+        <Link href="/panel/kayit" className={cn(buttonVariants({ variant: 'primary', size: 'lg' }), 'mt-8')}>
+          Hesabını aç
+          <ArrowRight aria-hidden />
+        </Link>
       </Section>
 
       {/* SSS */}

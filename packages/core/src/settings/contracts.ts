@@ -18,6 +18,7 @@ import {
   testKindSchema,
   LEGAL_ENTITY_KINDS,
 } from '../enums';
+import { accountStatusSchema } from '../contracts/auth';
 import {
   FOOD_REGISTRATION_PATTERN,
   HTTPS_URL_MAX,
@@ -670,7 +671,7 @@ export const ONBOARDING_STEP_LABELS: Record<OnboardingStepCode, string> = {
   zones: 'Teslimat ve ödeme',
   whatsapp: 'WhatsApp',
   test_order: 'Test siparişi',
-  go_live: 'Canlıya geç',
+  go_live: 'Yayın onayı',
 };
 
 export const onboardingStepSchema = z.object({
@@ -708,8 +709,16 @@ export const onboardingStatusSchema = z.object({
   lifecycleStage: lifecycleStageSchema,
   slug: z.string(),
   branchId: uuid.nullable(),
+  /** Yayın onayı ve kendiliğinden yayın (14 §12.5): `missing` boşsa `ready`; onay varken son eksik tamamlanınca kendiliğinden yayınlanır. */
+  publish: z.object({ approvedAt: isoNullable, ready: z.boolean(), missing: z.array(z.string()) }),
+  /** Oturumdaki kullanıcının hesap durumu; destek görünümünde null. */
+  account: accountStatusSchema.nullable(),
 });
 export type OnboardingStatus = z.infer<typeof onboardingStatusSchema>;
+
+/** POST /panel/onboarding/approve-publish: `false` yayından önce onayı geri alır. */
+export const approvePublishRequestSchema = z.object({ approve: z.boolean() });
+export type ApprovePublishRequest = z.infer<typeof approvePublishRequestSchema>;
 
 export const whatsapplessRequestSchema = z.object({ enabled: z.boolean() });
 export const goLiveResponseSchema = z.object({

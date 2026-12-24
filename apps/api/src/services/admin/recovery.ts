@@ -1,8 +1,8 @@
 // İşletme hesabı kurtarma: parola sıfırlama (denetim H29).
 //
-// Canlı ortamda parolasını unutan işletme sahibinin HİÇBİR kurtarma yolu yoktu: self-servis sıfırlama akışı yok
-// (e-posta kanalı da yok, denetim madde 23), admin panelinde aksiyon yok, container'da kabuk yok. Tek çıkış
-// yolu buydu: platform yöneticisi parolayı sıfırlar, yeni parola yalnız admin ekranında BİR KEZ görünür.
+// İlk yol self-servis "Parolamı unuttum"dur (routes/account.ts, 14 §12.5). Bu aksiyon İSTİSNA yoldur: kayıtlı e-postasına
+// da erişemeyen işletme sahibi için platform yöneticisi, kimliği başka kanaldan doğruladıktan sonra parolayı sıfırlar;
+// yeni parola yalnız admin ekranında BİR KEZ görünür.
 //
 // Güvenlik sınırları:
 //   - Parola SUNUCUDA üretilir. Admin'in yazdığı bir parola kabul edilmez (tahmin edilebilir "1234" parolaları,
@@ -11,13 +11,16 @@
 //   - Platform yönetim hesabının parolası bu yoldan sıfırlanamaz: aksi halde destek/yönetim yetkisi işletme
 //     ekranından ele geçirilebilirdi (operatör yolu 15 §5 `create-admin.ts`).
 //   - Kullanıcının TÜM oturumları kapanır (başka işletmedeki üyelikleri dahil): parola değiştiyse eski oturum
-//     ayakta kalmamalı.
+//     ayakta kalmamalı. Bekleyen sıfırlama bağlantıları iptal olur, "parolanı belirle" bağlantısı parola yazamaz hale gelir.
+//   - Hesabın sahibine "parolanız değiştirildi" e-postası gider (yeni parola YAZILMAZ).
 
 import { memberships, sessions, users, type Database } from '@siparis/db';
 import { and, eq, isNull, ne } from 'drizzle-orm';
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { conflict, notFound } from '../../lib/errors';
 import { hashPassword } from '../../lib/password';
+import { enqueueEmail } from '../account-email/index';
+import { afterPasswordChange } from '../auth/account-tokens';
 import { adminAudit, type AdminActor } from './util';
 import { supportAccessNotice } from './support-access';
 
@@ -88,6 +91,16 @@ export async function resetMemberPassword(tx: Database, actor: AdminActor, input
 
   // Parola değişti: kullanıcının her yerdeki oturumu kapanır (başka işletmedeki üyelikleri dahil)
   const dropped = await tx.delete(sessions).where(eq(sessions.userId, input.userId)).returning({ id: sessions.id });
+
+  await afterPasswordChange(tx, input.userId, { now });
+  // Kutudan e-posta yalnız işletme yetkilisine gider (14 §12.6 "Alıcı"); personelin haberini sahipler panelde görür
+  if (row.role === 'owner') {
+    await enqueueEmail(
+      tx,
+      { purpose: 'password_changed', userId: input.userId, dedupeKey: `pwchanged:${randomUUID()}`, data: { via: 'support', sessionsClosed: true, changedAt: now.toISOString() } },
+      now,
+    );
+  }
 
   const others = await tx
     .select({ tenantId: memberships.tenantId })

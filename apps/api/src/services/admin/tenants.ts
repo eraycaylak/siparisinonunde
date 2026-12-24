@@ -18,10 +18,11 @@ import {
   qrLinkUrl,
   type WaMode,
 } from '@siparis/core';
-import { adminNotes, branches, memberships, orders, sessions, subscriptions, tenants, users, waAccounts, type Database } from '@siparis/db';
-import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
+import { adminNotes, branches, emailMessages, memberships, orders, sessions, subscriptions, tenants, users, waAccounts, type Database } from '@siparis/db';
+import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { tenantImprintMissing } from '@siparis/core/settings/imprint';
+import { primaryOwner } from '../auth/account';
 import { loadDpaStatus } from '../legal/acceptances';
 import { imprintMissing } from '../settings/tenant';
 import { loadSchedules, stateOf } from './schedule';
@@ -97,6 +98,7 @@ interface ListRow {
   kep_address: string | null;
   professional_chamber: string | null;
   branch_address: string | null;
+  email_unverified: boolean;
 }
 
 /**
@@ -141,6 +143,13 @@ export async function listTenants(
                t.trial_ends_at, t.live_at, t.created_at, t.wa_mode, t.wa_code, b.city, b.district,
                t.legal_entity_kind, t.legal_name, t.tax_no, t.phone, t.email, t.address, t.mersis_no, t.kep_address,
                t.professional_chamber,
+               -- E-posta alan sahip (en eski etkin, e-postalı) doğrulamadı ama doğrulama e-postası gerçekten gitti
+               coalesce((select u.email_verified_at is null and exists (
+                           select 1 from email_messages e
+                            where e.user_id = u.id and e.status = 'sent' and e.purpose in ('account_welcome', 'email_verify'))
+                  from memberships m join users u on u.id = m.user_id
+                 where m.tenant_id = t.id and m.role = 'owner' and m.disabled_at is null and u.disabled_at is null and u.email is not null
+                 order by m.created_at, m.id limit 1), false) as email_unverified,
                (select bb.address_line from branches bb where bb.tenant_id = t.id
                  order by bb.is_default desc, bb.created_at limit 1) as branch_address,
                coalesce(ob.step, 'account_created') as onboarding_step,
@@ -196,6 +205,7 @@ export async function listTenants(
         now - Date.parse(stepAt) > STUCK_HOURS * 3600_000,
       // Son hareket: sipariş ya da panel girişi — hangisi yeniyse
       lastActivityAt: latestIso(r.last_order_at, r.last_login_at),
+      emailUnverified: r.email_unverified,
       // Künye işareti (00 §9 "İşletme künyesi"): onboarding ve panelle aynı kural
       imprintIncomplete:
         tenantImprintMissing(
@@ -353,6 +363,18 @@ export async function loadTenantDetail(
   // DPA kabul durumu (00 §9): yalnız bu işletmenin satırları; IP/tarayıcı yanıtta yok
   const dpa = await loadDpaStatus(db, tenantId);
 
+  // Hesap e-postaları: işletmenin satırları + bu işletmenin üyelerine ait işletmesiz satırlar (parola sıfırlama)
+  const memberIds = memberRows.map((m) => m.userId);
+  const emails = await db
+    .select()
+    .from(emailMessages)
+    .where(
+      or(eq(emailMessages.tenantId, tenantId), memberIds.length ? and(isNull(emailMessages.tenantId), inArray(emailMessages.userId, memberIds)) : undefined),
+    )
+    .orderBy(desc(emailMessages.createdAt), desc(emailMessages.id))
+    .limit(20);
+  const owner = await primaryOwner(db, tenantId);
+
   return {
     tenant: {
       id: t.id,
@@ -443,6 +465,16 @@ export async function loadTenantDetail(
     activeImpersonations: imps.map((i) => ({ sessionId: i.sessionId, impersonatorName: i.impersonatorName ?? null, expiresAt: iso(i.expiresAt) })),
     allowedLifecycleTransitions: allowedTransitions(viewerRole, t.lifecycleStage, t.suspensionReason ?? null),
     dpa,
+    emailVerified: owner?.emailVerifiedAt != null,
+    emails: emails.map((e) => ({
+      id: e.id,
+      purpose: e.purpose,
+      status: e.status,
+      errorCode: e.lastErrorCode ?? null,
+      attempts: e.attempts,
+      createdAt: iso(e.createdAt),
+      sentAt: isoOrNull(e.sentAt),
+    })),
   };
 }
 

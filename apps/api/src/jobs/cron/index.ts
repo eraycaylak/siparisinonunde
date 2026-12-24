@@ -12,11 +12,14 @@ import { branches, orders, type Database } from '@siparis/db';
 import { and, eq, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { alert, type AlertContext } from '../../lib/alert';
 import { enqueueJob, generationKey, registerCron, registerJobHandler } from '../../lib/jobs';
-import { enforceTrialEnds } from '../../services/admin/trial';
+import { EMAIL_OUTBOX_MINUTES, runEmailOutbox } from '../../services/account-email/index';
+import { runAccountEmails } from '../../services/account-email/schedule';
+import { enforceTrialEnds, TRIAL_WATCH_AT } from '../../services/admin/trial';
 import { testConnection } from '../../services/admin/wa-setup';
 import { CANARY_RUN_JOB, CANARY_VERIFY_JOB, createCanaryOrder, runCanaryTick, verifyCanaryOrder } from '../../services/canary/index';
 import { detectWabaQuotaPressure, parseMessagingLimit } from '../../services/messaging/waba-quota';
 import { alarmDedupeKey, normalizeAlarmPolicy, planAlarmSteps } from '../../services/orders/alarm-policy';
+import { runOnboardingPublish } from '../../services/onboarding/index';
 import { detectOfflinePanels } from '../../services/push/presence';
 import { emitBranchState } from '../../services/settings/branch';
 
@@ -297,6 +300,27 @@ export async function countFailedJobs(db: Database, now: Date = new Date()): Pro
 }
 
 export function registerCronJobs(): void {
+  // Giden e-posta kutusu (14 §12.6): bekleyenleri yeniden dener; kanal hazır değilken tek satırla yoklar
+  registerJobHandler('cron.email_outbox', async (_payload, { db, config, log }) => {
+    const r = await runEmailOutbox({ db, config, log });
+    if (r.queued || r.gaveUp) log.info(r, 'giden e-posta kutusu tarandı');
+  });
+  registerCron({ name: 'email_outbox', type: 'cron.email_outbox', schedule: { everyMinutes: EMAIL_OUTBOX_MINUTES } });
+
+  // Kurulum hatırlatması ve deneme süresi e-postaları (14 §12.6, §12.8): saatte bir, yalnız 10:00–19:59 İstanbul
+  registerJobHandler('cron.account_emails', async (_payload, { db, config, log }) => {
+    const r = await runAccountEmails({ db, config, log });
+    if (r.setupReminder || r.trialEnding || r.trialEnded) log.info(r, 'hesap e-postaları kutuya yazıldı');
+  });
+  registerCron({ name: 'account_emails', type: 'cron.account_emails', schedule: { everyMinutes: 60 } });
+
+  // Kendiliğinden yayın (14 §12.6; 00 §12a madde 12): sahibi onay vermiş işletme son eksik tamamlanınca yayına çıkar
+  registerJobHandler('cron.onboarding_publish', async (_payload, { db, config, log }) => {
+    const published = await runOnboardingPublish(db, { log, config });
+    if (published.length) log.info({ tenants: published }, 'onaylı işletmeler kendiliğinden yayına alındı');
+  });
+  registerCron({ name: 'onboarding_publish', type: 'cron.onboarding_publish', schedule: { everyMinutes: 1 } });
+
   registerJobHandler('cron.branch_pause_end', async (_payload, { db, log }) => {
     const n = await publishExpiredPauses(db);
     if (n) log.info({ branches: n }, 'süresi dolan duraklatmalar yayınlandı');
@@ -409,7 +433,7 @@ export function registerCronJobs(): void {
       },
     );
   });
-  registerCron({ name: 'trial_watch', type: 'cron.trial_watch', schedule: { dailyAt: '04:00' } });
+  registerCron({ name: 'trial_watch', type: 'cron.trial_watch', schedule: { dailyAt: TRIAL_WATCH_AT } });
 
   // -------------------------------------------------------------------------
   // Sentetik canary (06 §7.10; denetim H4 / iş 3.6). Tur dakikada bir koşar ama şube başına dilim 15 dk'dır

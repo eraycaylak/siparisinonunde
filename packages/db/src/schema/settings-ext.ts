@@ -17,6 +17,9 @@ export const tenantOnboarding = pgTable('tenant_onboarding', {
   whatsapplessAt: tstz('whatsappless_at'),
   testOrderId: uuid('test_order_id'),
   completedAt: tstz('completed_at'),
+  /** İşletme sahibinin tek seferlik yayın onayı (00 §12a madde 12; 14 §12.5) — 0910. Platform onayı DEĞİLDİR. */
+  publishApprovedAt: tstz('publish_approved_at'),
+  publishApprovedByUserId: uuid('publish_approved_by_user_id'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

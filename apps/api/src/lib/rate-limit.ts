@@ -105,6 +105,16 @@ export function rateLimitIp(request: FastifyRequest): string {
 export const RATE_LIMITS = {
   login: { limit: 10, windowMs: 60_000 },
   signup: { limit: 5, windowMs: 60_000 },
+  /** "Parolamı unuttum" (14 §12.5): IP aşımı 429; adres aşımında yanıt değişmez, yalnız e-posta gitmez */
+  passwordForgotPerIp: { limit: 5, windowMs: 60 * 60_000 },
+  passwordForgotPerAddress: { limit: 3, windowMs: 60 * 60_000 },
+  /** PATCH /auth/email, BAŞARISIZ denemeler dahil (409 `email_taken` adres yoklamaya yaramasın) */
+  accountEmailChangePerUser: { limit: 5, windowMs: 60 * 60_000 },
+  accountEmailChangePerIp: { limit: 10, windowMs: 60 * 60_000 },
+  /** Personel ekranından parola yazma, işlemi yapan kullanıcı başına (scrypt + e-posta bildirimi üretir) */
+  staffPasswordPerUser: { limit: 20, windowMs: 60 * 60_000 },
+  /** Bağlantı belirteci sorma/kullanma (inspect, complete, verify ortak) */
+  accountTokenPerIp: { limit: 20, windowMs: 60_000 },
   storeOrderPerIp: { limit: 5, windowMs: 60_000 },
   storeOrderPerPhone: { limit: 3, windowMs: 10 * 60_000 },
   otpPerPhone: { limit: 3, windowMs: 10 * 60_000 },

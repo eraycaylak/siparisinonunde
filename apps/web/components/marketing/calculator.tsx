@@ -445,10 +445,7 @@ export function Calculator() {
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap" data-print-hide>
-          <Link href={`/demo?kaynak=hesaplayici&${shareQuery}`} className={buttonVariants({ variant: 'primary', size: 'lg' })}>
-            Bu hesapla demo iste
-          </Link>
-          <Link href="/panel/kayit" className={buttonVariants({ variant: 'secondary', size: 'lg' })}>
+          <Link href="/panel/kayit" className={buttonVariants({ variant: 'primary', size: 'lg' })}>
             Ücretsiz dene
           </Link>
           <Button variant="ghost" size="lg" onClick={copyLink}>

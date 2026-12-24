@@ -32,6 +32,8 @@ export default async function Page({ params }: { params: Params }) {
   if (!isStoreLegalDoc(doc)) notFound();
   const result = await getStorefront(slug);
   if (result.kind === 'not_found') notFound();
+  // Yayına çıkmamış işletmenin sözleşmesi yoktur; taslak yalnız kendi önizlemesinde görünür
+  if (result.kind === 'ok' && result.store.live === false && !result.store.preview) notFound();
   if (result.kind === 'error') {
     return (
       <Alert variant="danger" title="İşletme bilgileri yüklenemedi" className="mt-6">

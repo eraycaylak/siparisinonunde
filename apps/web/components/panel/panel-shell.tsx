@@ -22,7 +22,7 @@ import { OrderingQuickActions } from '@/components/settings/ordering-quick-actio
 import { NewOrderAlarmProvider, NewOrderBands, SoundIndicator } from '@/components/live/new-order-alarm';
 
 /** Oturum gerektirmeyen panel yolları. */
-export const PANEL_PUBLIC_PATHS = ['/panel/giris', '/panel/kayit'] as const;
+export const PANEL_PUBLIC_PATHS = ['/panel/giris', '/panel/kayit', '/panel/parola', '/panel/parolami-unuttum'] as const;
 
 function isPublic(pathname: string) {
   return (PANEL_PUBLIC_PATHS as readonly string[]).some((p) => pathname === p || pathname.startsWith(`${p}/`));
@@ -31,7 +31,7 @@ function isPublic(pathname: string) {
 /**
  * Panel kabuğu: oturum koruması (useMe → 401 ise /panel/giris?next=…), rol bazlı menü,
  * tek SSE bağlantısı, yeni sipariş alarmı (her ekranda ses + kırmızı bant), üst bar ve bantlar.
- * /panel/giris ve /panel/kayit korumasızdır.
+ * PANEL_PUBLIC_PATHS (giriş, kayıt, parola) korumasızdır.
  */
 export function PanelShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? '/panel';

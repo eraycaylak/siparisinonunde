@@ -71,6 +71,10 @@ export default function PrivacyPage() {
                 dahil) Cloudflare ağından geçer.
               </p>
               <p>
+                İşletme yetkilisine gönderdiğimiz hizmet e-postaları (hesap, parola, kurulum, yayın ve deneme süresi bildirimleri) de Cloudflare
+                üzerinden iletilir. Bu e-postalarda işletmenin müşterilerine ait veri bulunmaz; reklam ve izleme amacıyla kullanılmaz.
+              </p>
+              <p>
                 Yurt dışına aktarım, 6698 sayılı KVKK’nın 9. maddesi uyarınca Kişisel Verileri Koruma Kurulu’nun ilan ettiği standart sözleşmeye
                 dayanır; Kurum’a bildirimi {SITE_NAME} imzadan itibaren 5 iş günü içinde yapar. Standart sözleşmenin imzası ve bildirim
                 hazırlanıyor, henüz tamamlanmadı; tamamlandığında tarihleri{' '}

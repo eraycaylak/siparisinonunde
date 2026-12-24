@@ -71,6 +71,12 @@
   // Canlı veritabanı ve görsel yedekleri (bölge ENAM, Kuzey Amerika doğusu; kişisel veri yurt dışında, KVKK m.9 — 08 §2.11).
   // Container her açılışta son yedeği buradan geri yükler; entrypoint.sh 2 dakikada bir (değişiklik varsa) ve kapanışta yazar.
   "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "siparisinonunde-dev-yedek" }],
+  // E-posta gönderimi (Cloudflare Email Service; src/eposta.ts, docs/18 §3): container'ın http://eposta.internal ucu bu
+  // bağlamayla gönderir; API anahtarı yoktur. Bağlama, alan adı "Email Sending"e alınmadan da dağıtılır (belge: deploy
+  // gönderen alan adını denetlemez, ek token izni istemez); o zamana kadar gönderim E_SENDER_DOMAIN_* ile döner ve
+  // e-postalar giden kutusunda bekler. Alıcı kısıtı (destination_address…) EKLENMEZ: kayıt olan herkese yazılır.
+  // allowed_sender_addresses, vars.EMAIL_FROM_ADDRESS ile aynı olmalı. Gizli staging'de config-modes.mjs siler.
+  "send_email": [{ "name": "EPOSTA", "allowed_sender_addresses": ["bilgi@yemekgelsin.net"] }],
   "vars": {
     "APP_BASE_URL": "https://yemekgelsin.net",
     // domain: canlı ortam (yemekgelsin.net; container DEPLOY_ENV=production, 2FA zorunlu, geliştirici araçları kapalı,
@@ -91,6 +97,12 @@
     // yazar. İlk yayında kırılan bir şey var mı diye "1" ile başlanabilir; birkaç gün konsol temiz kaldıktan sonra
     // "0" yapılır (src/security-headers.ts). "0": kural uygulanır.
     "CSP_REPORT_ONLY": "0",
+
+    // --- E-posta (yalnız Worker okur, container'a geçmez; src/eposta.ts) ---------------------------------
+    "EMAIL_FROM_ADDRESS": "bilgi@yemekgelsin.net",
+    "EMAIL_FROM_NAME": "Yemek Gelsin",
+    // Email Routing catch-all Gmail'e yönlü: yanıtlar oraya düşer
+    "EMAIL_REPLY_TO": "destek@yemekgelsin.net",
 
     // --- Künye: 6563 m.3 (08 §4.7; 15 §4) — GİZLİ DEĞİL, kanunen kamuya açıktır → secret değil vars -------
     // Değerler ŞİRKET BELGELERİNDEN birebir (Ticaret Sicil Tasdiknamesi + İmza Sirküleri, 05/08.10.2026; KEP ve telefon

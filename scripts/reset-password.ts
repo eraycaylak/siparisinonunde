@@ -1,6 +1,7 @@
-// İşletme kullanıcısının (sahip, yönetici, kasiyer, mutfak) parolasını operatör olarak sıfırlar. Panelde parola
-// sıfırlama akışı yoktur: personelin parolasını işletme sahibi Ayarlar › Personel'den değiştirir; sahibin parolasını
-// destek hattı, kimliğini BAŞKA bir kanaldan doğruladıktan sonra (kayıtlı telefondan geri arama) bu betikle sıfırlar.
+// İşletme kullanıcısının (sahip, yönetici, kasiyer, mutfak) parolasını operatör olarak sıfırlar. İSTİSNA yoldur: kullanıcı
+// önce giriş ekranındaki "Parolamı unuttum"u kullanır (14 §12.5), personelin parolasını işletme sahibi Ayarlar ›
+// Personel'den değiştirir. E-postasına da erişemeyen sahibin parolasını destek hattı, kimliğini BAŞKA bir kanaldan
+// doğruladıktan sonra (kayıtlı telefondan geri arama) bu betikle sıfırlar.
 // Yeni parola bir kez gösterilir, kullanıcının tüm oturumları kapanır, audit_log'a 'user.password_reset_cli' yazılır.
 // Platform yöneticileri için create-admin.ts --reset-password kullanılır.
 //
@@ -84,6 +85,8 @@ async function main() {
     let revoked = 0;
     await sql.begin(async (tx) => {
       await tx`update users set password_hash = ${hash}, updated_at = now() where id = ${user.id}`;
+      // Bekleyen sıfırlama/belirleme bağlantıları (14 §12.4) bu paroladan sonra kullanılamasın
+      await tx`update account_tokens set revoked_at = now() where user_id = ${user.id} and used_at is null and revoked_at is null`;
       const deleted = await tx`delete from sessions where user_id = ${user.id} returning id`;
       revoked = deleted.length;
       for (const m of memberships) {

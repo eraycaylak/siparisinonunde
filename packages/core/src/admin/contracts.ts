@@ -5,6 +5,10 @@ import { z } from 'zod';
 import {
   CANCEL_REASONS,
   CANCELLED_BY,
+  EMAIL_CHANNEL_STATES,
+  EMAIL_MESSAGE_STATUSES,
+  EMAIL_PROVIDERS,
+  EMAIL_PURPOSES,
   FEATURE_FLAG_KINDS,
   FULFILLMENT_TYPES,
   JOB_STATUSES,
@@ -78,6 +82,15 @@ export const adminOverviewSchema = z.object({
     error: z.string().nullable(),
     stale: z.boolean(),
     alert: z.boolean(),
+  }),
+  /** E-posta kanalı (14 §12.6): `state` son denemenin sonucudur, yapılandırma değil. Adres ve içerik taşımaz */
+  email: z.object({
+    provider: z.enum(EMAIL_PROVIDERS),
+    state: z.enum(EMAIL_CHANNEL_STATES),
+    pending: int,
+    sent24h: int,
+    failed24h: int,
+    lastErrorCode: z.string().nullable(),
   }),
   alerts: z.object({
     missedOrders: z.array(
@@ -166,6 +179,8 @@ export const adminTenantListItemSchema = z.object({
    * işletmede sipariş kesilmez; admin listesinde işaret, panelde kırmızı uyarı gösterilir.
    */
   imprintIncomplete: z.boolean(),
+  /** Doğrulama e-postası gitti ama sahip adresini hâlâ doğrulamadı (00 §12a madde 12): adres yanlış ya da kayıt sahte olabilir. */
+  emailUnverified: z.boolean(),
 });
 export type AdminTenantListItem = z.infer<typeof adminTenantListItemSchema>;
 
@@ -544,6 +559,20 @@ export const adminTenantDetailSchema = z.object({
   allowedLifecycleTransitions: z.array(z.enum(LIFECYCLE_STAGES)),
   /** Veri işleme sözleşmesi (DPA) kabul durumu (00 §9 "DPA kabul kaydı"). IP ve tarayıcı bilgisi gösterilmez. */
   dpa: dpaStatusSchema,
+  /** İşletmenin e-posta alan sahibi adresini doğruladı mı (14 §12.5). */
+  emailVerified: z.boolean(),
+  /** Son 20 hesap e-postası: amaç, durum, hata kodu, zaman. Adres ve içerik YOKTUR. */
+  emails: z.array(
+    z.object({
+      id,
+      purpose: z.enum(EMAIL_PURPOSES),
+      status: z.enum(EMAIL_MESSAGE_STATUSES),
+      errorCode: z.string().nullable(),
+      attempts: int,
+      createdAt: iso,
+      sentAt: isoOrNull,
+    }),
+  ),
 });
 export type AdminTenantDetail = z.infer<typeof adminTenantDetailSchema>;
 

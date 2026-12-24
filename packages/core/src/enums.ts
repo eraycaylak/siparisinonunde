@@ -456,7 +456,7 @@ export type TenantContractDocument = (typeof TENANT_CONTRACT_DOCUMENTS)[number];
  * imza/bildirim durumu; kullanım koşullarına B2B maddeleri; işlem rehberi; 5651 trafik kaydı ve işletmenin kendi
  * WhatsApp kanalı. Eski anahtarların içerik özetleri silinmez (geçmiş kabul kayıtları onlara bağlıdır).
  */
-export const LEGAL_DOCUMENT_VERSION = '2026-12-14';
+export const LEGAL_DOCUMENT_VERSION = '2026-12-24';
 /** Sürümü "yayınlanmamış" yapan işaretler: biri geçiyorsa metin hukuki inceleme bekliyor demektir. */
 export const LEGAL_DRAFT_MARKERS = ['taslak', 'draft'] as const;
 /**
@@ -602,6 +602,50 @@ export type SmsPurpose = (typeof SMS_PURPOSES)[number];
 
 export const SMS_STATUSES = ['queued', 'sent', 'delivered', 'failed'] as const;
 export type SmsStatus = (typeof SMS_STATUSES)[number];
+
+// E-posta (14 §12; 18 §3)
+export const EMAIL_PROVIDERS = ['mock', 'cloudflare', 'resend'] as const;
+export type EmailProviderName = (typeof EMAIL_PROVIDERS)[number];
+
+/** E-postanın hangi akış için gönderildiği (`email_messages.purpose`; 14 §12.8 tablosu). */
+export const EMAIL_PURPOSES = [
+  /** Karşılama: giriş adresi, parola bağlantısı, kurulum adımları */
+  'account_welcome',
+  'email_verify',
+  'password_reset',
+  'password_changed',
+  'setup_reminder',
+  'store_published',
+  'trial_ending',
+  'trial_ended',
+  'trial_paused',
+  /** Pazarlama sitesindeki demo/lead formu bize haber verir (08 §2.8 satır 15) — akış bağlı değil */
+  'lead_notice',
+  /** KVKK m.11 başvurusunun alındığı ve 30 günlük süre (08 §2.10) — akış bağlı değil */
+  'kvkk_request',
+  /** Abonelik faturası / ödeme bildirimi (08 §6) — akış bağlı değil */
+  'invoice',
+  /** Kurulum doğrulaması: kanalın çalıştığını görmek için elle gönderilen tek mesaj */
+  'ops_test',
+] as const;
+export type EmailPurpose = (typeof EMAIL_PURPOSES)[number];
+
+export const EMAIL_MESSAGE_STATUSES = ['pending', 'sent', 'failed', 'skipped'] as const;
+export type EmailMessageStatus = (typeof EMAIL_MESSAGE_STATUSES)[number];
+
+/**
+ * Gönderim hatasının sınıfı (14 §12.6): `not_ready` kanal henüz açılmadı (beklenir), `transient` geçici,
+ * `recipient` bu alıcıya gidemiyor, `permanent` kod/yapılandırma hatası.
+ */
+export const EMAIL_ERROR_CLASSES = ['not_ready', 'transient', 'recipient', 'permanent'] as const;
+export type EmailErrorClass = (typeof EMAIL_ERROR_CLASSES)[number];
+
+export const EMAIL_CHANNEL_STATES = ['ready', 'not_ready', 'unknown'] as const;
+export type EmailChannelState = (typeof EMAIL_CHANNEL_STATES)[number];
+
+/** Tek kullanımlık hesap bağlantısının amacı (`account_tokens.purpose`; 14 §12.4). */
+export const ACCOUNT_TOKEN_PURPOSES = ['set_password', 'reset_password', 'verify_email'] as const;
+export type AccountTokenPurpose = (typeof ACCOUNT_TOKEN_PURPOSES)[number];
 
 export const NOTIFICATION_CHANNELS = ['platform_wa', 'sms', 'email', 'log'] as const;
 export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];

@@ -6,6 +6,7 @@ import {
   Bike,
   Building2,
   ChartColumn,
+  CircleHelp,
   Clock,
   CreditCard,
   ListOrdered,
@@ -55,6 +56,8 @@ export const PANEL_NAV: readonly PanelNavItem[] = [
   { href: '/panel/raporlar', label: 'Raporlar', icon: ChartColumn, roles: OM },
   { href: '/panel/kuryeler', label: 'Kuryeler', icon: Bike, roles: OMC },
   { href: '/panel/ayarlar', label: 'Ayarlar', icon: Settings, roles: OM },
+  // P-39: adım adım yardım; her rol kendi yapabildiği konuları görür (lib/help.ts)
+  { href: '/panel/yardim', label: 'Yardım', icon: CircleHelp, roles: PERSONAL },
 ];
 
 export const SETTINGS_NAV: readonly PanelNavItem[] = [

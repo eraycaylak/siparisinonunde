@@ -9,6 +9,7 @@ import {
   Building2,
   Clock,
   Inbox,
+  Mail,
   MessageCircleWarning,
   RefreshCw,
   ShoppingBag,
@@ -26,6 +27,12 @@ import { formatMoney, formatNumber, formatRelative, formatTime } from '@/lib/for
 import { LIFECYCLE_STAGE_LABELS } from '@/lib/labels';
 import { LEAD_SOURCE_LABELS } from './admin-labels';
 import { QueryError, StatCard } from './common';
+
+const EMAIL_STATE_LABELS: Record<AdminOverview['email']['state'], string> = {
+  ready: 'Çalışıyor',
+  not_ready: 'Hazır değil',
+  unknown: 'Henüz denenmedi',
+};
 
 /** A-02 kontrol paneli: "şu an ne bozuk" + "iş nasıl gidiyor". 30 sn'de bir yenilenir. */
 export function AdminOverviewScreen() {
@@ -100,6 +107,17 @@ export function AdminOverviewScreen() {
                   : o.retention.lastRunAt
                     ? `Son koşu ${formatRelative(o.retention.lastRunAt)}${o.retention.stale ? ' · 48 saati aştı' : ''}`
                     : 'Henüz koşmadı'
+              }
+            />
+            <StatCard
+              icon={Mail}
+              label="E-posta gönderimi"
+              value={EMAIL_STATE_LABELS[o.email.state]}
+              tone={o.email.state === 'not_ready' || o.email.failed24h > 0 ? 'warning' : o.email.state === 'ready' ? 'ok' : 'neutral'}
+              hint={
+                o.email.state === 'not_ready'
+                  ? `${o.email.pending} e-posta bekliyor${o.email.lastErrorCode ? ` · ${o.email.lastErrorCode}` : ''}`
+                  : `24 saatte ${o.email.sent24h} gitti · ${o.email.failed24h} gidemedi · ${o.email.pending} bekliyor`
               }
             />
             <StatCard icon={Building2} label="İşletme" value={formatNumber(o.tenantsTotal)} href="/admin/isletmeler" />

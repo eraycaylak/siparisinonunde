@@ -59,7 +59,7 @@ export default function KvkkPage() {
           body: (
             <p>
               Barındırma hizmet sağlayıcısı Cloudflare, Inc. (yurt dışı; internet sitesi, işletme paneli, veritabanı ve yedeklerin
-              barındırılması), yurt içi SMS hizmet sağlayıcısı, WhatsApp mesaj iletimi için Meta Platforms ve WhatsApp iş çözümü
+              barındırılması; işletme yetkilisine hizmet e-postalarının iletilmesi), yurt içi SMS hizmet sağlayıcısı, WhatsApp mesaj iletimi için Meta Platforms ve WhatsApp iş çözümü
               sağlayıcıları Twilio Inc. (ABD) ile 360dialog GmbH (Almanya) (yurt dışı), muhasebe ve e-fatura hizmet sağlayıcısı ile yetkili kamu kurumları. Aktarımlar yalnız belirtilen amaçlarla sınırlıdır.
             </p>
           ),

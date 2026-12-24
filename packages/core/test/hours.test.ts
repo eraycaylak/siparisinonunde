@@ -6,6 +6,7 @@ import {
   formatNextOpenTR,
   isOpenAt,
   localDateString,
+  weeklyHoursSummaryTR,
   zonedTimeToUtc,
   type OpeningHourRow,
 } from '../src/hours';
@@ -107,5 +108,18 @@ describe('hours', () => {
     expect(formatNextOpenTR(ist('2026-09-24T23:50:00'), now)).toBe('Bugün 23.50');
     expect(formatNextOpenTR(ist('2026-09-28T10:00:00'), now)).toBe('Pazartesi 10.00');
     expect(endOfLocalDay(ist('2026-09-24T12:00:00')).toISOString()).toBe(ist('2026-09-25T00:00:00').toISOString());
+  });
+});
+
+describe('haftalık saat özeti', () => {
+  it('her gün aynıysa tek ifade; farklı günler Pazartesi başlangıçlı gruplanır; kapalı gün söylenir', () => {
+    expect(weeklyHoursSummaryTR(everyDay('10:00:00', '22:00:00'))).toBe('Her gün 10.00–22.00');
+    const week = [
+      ...[1, 2, 3, 4, 5].map((weekday) => ({ weekday, opensAt: '10:00', closesAt: '22:00' })),
+      { weekday: 6, opensAt: '18:00', closesAt: '02:00' },
+      { weekday: 6, opensAt: '11:00', closesAt: '15:00' },
+    ];
+    expect(weeklyHoursSummaryTR(week)).toBe('Pzt–Cum 10.00–22.00 · Cmt 11.00–15.00, 18.00–02.00 · Paz kapalı');
+    expect(weeklyHoursSummaryTR([])).toBe('');
   });
 });

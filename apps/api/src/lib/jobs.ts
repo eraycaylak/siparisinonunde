@@ -7,6 +7,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Config } from '../config';
 import { alert, type AlertContext } from './alert';
+import { safeErrorText } from './log';
 
 export type JobPayload = Record<string, unknown>;
 
@@ -241,7 +242,7 @@ export async function processDueJobs(opts: ProcessOptions): Promise<number> {
         update jobs set status = 'done', finished_at = now(), locked_at = null, locked_by = null, last_error = null
          where id = ${job.id}`);
     } catch (err) {
-      const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      const message = safeErrorText(err);
       const permanent = err instanceof PermanentJobError;
       if (permanent || job.attempts >= job.maxAttempts) {
         jobLog.error({ err }, 'iş başarısız (kalıcı)');
@@ -402,18 +403,20 @@ export interface WorkerLane {
 
 const WHATSAPP_JOBS = sql`(queue in ('wa-outbound', 'wa-media') or type = 'platform.alert')`;
 const SMS_JOBS = sql`(type = 'sms.send')`;
+const EMAIL_JOBS = sql`(type = 'email.send')`;
 
 /**
- * Varsayılan şeritler: dış sağlayıcıya giden işler (WhatsApp, SMS) ayrı döngülerde ve küçük partilerle çalışır.
+ * Varsayılan şeritler: dış sağlayıcıya giden işler (WhatsApp, SMS, e-posta) ayrı döngülerde ve küçük partilerle çalışır.
  * Sağlayıcı yavaşlayınca (istek başına 15 sn zaman aşımı) alarm zinciri, sipariş zaman aşımları, bildirim kararları
  * ve cron işleri onların arkasında beklemez; WhatsApp kesintisi SMS yedeğini de bekletmez.
  * Web Push (`push.send`, t=0 alarmı) ana şerittedir: alarm zinciriyle aynı anda çıkmalıdır; istek başına 10 sn üst süre
  * ve abonelikler paralel gönderildiği için ana şeridi en çok birkaç saniye bekletir.
  */
 export const DEFAULT_WORKER_LANES: readonly WorkerLane[] = [
-  { name: 'main', where: sql`not ${WHATSAPP_JOBS} and not ${SMS_JOBS}`, batchSize: 10, housekeeping: true },
+  { name: 'main', where: sql`not ${WHATSAPP_JOBS} and not ${SMS_JOBS} and not ${EMAIL_JOBS}`, batchSize: 10, housekeeping: true },
   { name: 'whatsapp', where: WHATSAPP_JOBS, batchSize: 5 },
   { name: 'sms', where: SMS_JOBS, batchSize: 5 },
+  { name: 'email', where: EMAIL_JOBS, batchSize: 5 },
 ];
 
 export interface RunWorkerOptions {
@@ -570,7 +573,7 @@ async function runLane(opts: RunWorkerOptions, lane: WorkerLane, workerId: strin
         outage.lastLog = now;
         outage.warned = true;
         opts.log.warn(
-          { workerId, code: transientCode(err), message: err instanceof Error ? err.message : String(err), errors: outage.errors },
+          { workerId, code: transientCode(err), message: safeErrorText(err), errors: outage.errors },
           'worker: veritabanı geçici olarak erişilemiyor (şema sıfırlanıyor ya da bağlantı yok); bekleniyor',
         );
       }

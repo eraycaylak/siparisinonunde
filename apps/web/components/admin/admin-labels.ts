@@ -1,5 +1,7 @@
 // Admin arayüzü etiketleri: kanonik değerler @siparis/core/enums'tan; burada yalnız admin'e özgü metinler.
 
+import type { EmailMessageStatus, EmailPurpose } from '@siparis/core/enums';
+
 export {
   JOB_STATUS_LABELS,
   KILL_SWITCH_LABELS,
@@ -14,6 +16,30 @@ export {
   WA_ACCOUNT_STATUS_LABELS,
   WA_PROVIDER_LABELS,
 } from '@siparis/core/enums';
+
+/** Hesap e-postalarının admin adları (14 §12.8). */
+export const EMAIL_PURPOSE_LABELS: Record<EmailPurpose, string> = {
+  account_welcome: 'Karşılama ve parola bağlantısı',
+  email_verify: 'E-posta doğrulama',
+  password_reset: 'Parola sıfırlama',
+  password_changed: 'Parola değişti',
+  setup_reminder: 'Kurulum hatırlatması',
+  store_published: 'Sayfa yayında',
+  trial_ending: 'Deneme bitiyor',
+  trial_ended: 'Deneme bitti',
+  trial_paused: 'Sipariş alma durdu',
+  lead_notice: 'İletişim formu',
+  kvkk_request: 'KVKK başvurusu',
+  invoice: 'Fatura',
+  ops_test: 'Test',
+};
+
+export const EMAIL_STATUS_LABELS: Record<EmailMessageStatus, string> = {
+  pending: 'Bekliyor',
+  sent: 'Gitti',
+  failed: 'Gidemedi',
+  skipped: 'Atlandı',
+};
 
 export const LEAD_SOURCE_LABELS: Record<string, string> = {
   demo_form: 'Demo formu',

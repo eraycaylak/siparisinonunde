@@ -44,7 +44,11 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      // E-postadaki tek kullanımlık bağlantı (?t=…): adres hiçbir isteğin Referer'ına yazılmaz (14 §12.4)
+      { source: '/panel/parola', headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }] },
+    ];
   },
 };
 

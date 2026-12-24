@@ -20,7 +20,7 @@ import {
   uniqueName,
   uniquePhone,
 } from './support/api';
-import { setOwnNumberNotConnected, setWaAccountStatus } from './support/db';
+import { accountEmailToken, setOwnNumberNotConnected, setWaAccountStatus } from './support/db';
 import { DEMO } from './support/env';
 import { goToCheckout, labelRe } from './support/ui';
 
@@ -41,6 +41,7 @@ test('WhatsApp bağlı olmayan işletme: SMS koduyla doğrulama ve onayın SMS i
       city: 'Yozgat',
       acceptTerms: true,
       acceptDpa: true,
+      acceptProductPolicy: true,
     },
   });
   expect(signup.ok(), await signup.text()).toBeTruthy();
@@ -88,6 +89,9 @@ test('WhatsApp bağlı olmayan işletme: SMS koduyla doğrulama ve onayın SMS i
     data: { name: 'Yakın', kind: 'radius', radiusM: 3000, feeKurus: 0, minOrderKurus: 0, etaMinutes: 30 },
   });
   expect(zone.ok(), await zone.text()).toBeTruthy();
+  // Karşılama e-postası gittiyse yayın ölçütü e-posta doğrulamasını ister (14 §12.5): e-postadaki bağlantıyla doğrulanır
+  const verified = await owner.post('/api/v1/auth/email/verify', { data: { token: await accountEmailToken(`sms-${stamp}@e2e.local`) } });
+  expect(verified.ok(), await verified.text()).toBeTruthy();
   const goLive = await owner.post('/api/v1/panel/onboarding/go-live');
   expect(goLive.ok(), await goLive.text()).toBeTruthy();
   // WhatsApp'sız mod: yalnız web siparişi açılır (Kapı 2 WhatsApp bağlantısı ister)

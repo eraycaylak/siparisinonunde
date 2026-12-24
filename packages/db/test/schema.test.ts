@@ -25,6 +25,11 @@ const PLATFORM_TABLES = new Set([
   'shared_wa_messages',
   // Twilio içerik kaynakları (16 §2.3): platformun Twilio hesabına aittir, işletmeye değil; kişisel veri içermez
   'wa_content_templates',
+  // Giden e-posta kutusu (14 §12.3): parola sıfırlama gibi e-postalar işletmeye değil KULLANICIYA aittir (kullanıcı birden
+  // çok işletmeye üye olabilir), tenant_id o satırlarda boştur. Adres, konu, gövde ve belirteç yazılmaz
+  'email_messages',
+  // Tek kullanımlık hesap bağlantıları (14 §12.4): KULLANICIYA aittir (birden çok işletmeye üye olabilir); yalnız özet saklanır
+  'account_tokens',
 ]);
 
 describe('şema', () => {

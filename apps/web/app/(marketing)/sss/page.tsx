@@ -7,6 +7,8 @@ import { CtaBand } from '@/components/marketing/cta-band';
 import { FaqList } from '@/components/marketing/faq-list';
 import { Section } from '@/components/marketing/section';
 import { FAQ } from '@/lib/faq';
+import { TRIAL_DAYS } from '@/lib/plans';
+import { SUPPORT_EMAIL } from '@/lib/site';
 
 export const metadata: Metadata = pageMetadata({
   title: 'Sık sorulan sorular',
@@ -28,11 +30,11 @@ export default function FaqPage() {
           })),
         }}
       />
-      <Section as="h1" id="sss" eyebrow="SSS" title="Sık sorulan sorular" lead="Aradığını bulamazsan demo formundan yaz; seni arayalım.">
+      <Section as="h1" id="sss" eyebrow="SSS" title="Sık sorulan sorular" lead={`Aradığını bulamazsan ${SUPPORT_EMAIL} adresine yaz.`}>
         <FaqList items={FAQ} headingLevel="h2" />
         <div className="mt-8 flex flex-wrap gap-3">
-          <Link href="/demo" className={buttonVariants({ variant: 'primary', size: 'lg' })}>
-            Demo iste
+          <Link href="/panel/kayit" className={buttonVariants({ variant: 'primary', size: 'lg' })}>
+            {TRIAL_DAYS} gün ücretsiz dene
           </Link>
           <Link href="/fiyatlar" className={buttonVariants({ variant: 'secondary', size: 'lg' })}>
             Fiyatlar

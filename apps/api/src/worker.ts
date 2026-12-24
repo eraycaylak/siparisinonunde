@@ -6,6 +6,7 @@ import pino from 'pino';
 import { loadConfig, productionConfigWarnings, webPushConfigWarnings } from './config';
 import { registerAllJobs } from './jobs/index';
 import { runWorker } from './lib/jobs';
+import { logSerializers } from './lib/log';
 import { syncSharedWaAccounts } from './services/messaging/shared';
 import { configureTwilioRuntime } from './wa/twilio-runtime';
 
@@ -16,6 +17,8 @@ async function main() {
   const config = loadConfig();
   const log = pino({
     level: config.LOG_LEVEL,
+    // Veritabanı hatasındaki sorgu değerleri (telefon, e-posta) günlüğe düşmesin
+    serializers: { err: logSerializers.err },
     ...(config.NODE_ENV === 'development' ? { transport: { target: 'pino-pretty', options: { translateTime: 'SYS:HH:MM:ss' } } } : {}),
   });
   for (const w of [...productionConfigWarnings(config), ...webPushConfigWarnings(config)]) log.warn(w);

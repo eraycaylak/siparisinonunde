@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { devToolsAllowed, loadConfig, platformDisplayPhone, productionConfigWarnings } from '../src/config';
 import { createEncryptor } from '../src/lib/encryption';
-import { redactUrlForLog } from '../src/lib/log';
+import { logSerializers, redactUrlForLog, safeErrorText } from '../src/lib/log';
 import { hashPassword, verifyPassword } from '../src/lib/password';
 import { createRateLimiter, rateLimitIpKey } from '../src/lib/rate-limit';
 import { ORDER_CODE_ALPHABET, generateNumericCode, generateOrderCode, randomToken, sha256Hex } from '../src/lib/tokens';
@@ -253,5 +253,36 @@ describe('log URL maskeleme', () => {
       expect('/api/v1/store/track/abc.def/cancel'.replace(re, repl)).toBe('/api/v1/store/track/***/cancel');
       expect('/kurye/giris?t=gizli&x=1'.replace(re, repl)).toBe('/kurye/giris?t=***&x=1');
     }
+  });
+});
+
+describe('hata günlüğü kişisel veri taşımaz (CLAUDE.md kural 7)', () => {
+  it('veritabanı hatasında sorgu değerleri, satır ayrıntısı ve ileti yazılmaz; kod, kısıt ve çağrı satırları kalır', () => {
+    const pg = Object.assign(new Error('duplicate key value violates unique constraint'), {
+      name: 'PostgresError',
+      severity: 'ERROR',
+      code: '23505',
+      constraint_name: 'users_email_uk',
+      table_name: 'users',
+      detail: 'Key (email)=(ayse@ornek.test) already exists.',
+    });
+    const err = Object.assign(new Error('Failed query: update users set email = $1\nparams: ayse@ornek.test,+905321234567', { cause: pg }), {
+      query: 'update users set email = $1',
+      params: ['ayse@ornek.test', '+905321234567'],
+    });
+    const wrapped = new Error('dış hata ayse@ornek.test', { cause: err });
+    for (const e of [err, pg, wrapped]) {
+      const out = `${JSON.stringify(logSerializers.err(e))} ${safeErrorText(e)}`;
+      expect(out).not.toContain('ayse@ornek.test');
+      expect(out).not.toContain('5321234567');
+      expect(out).toContain('23505');
+      expect(out).toContain('users_email_uk');
+    }
+    expect(logSerializers.err(err)).toMatchObject({ code: '23505', table: 'users', query: 'update users set email = $1', stack: expect.stringContaining('at ') });
+  });
+
+  it('başka hatalar olduğu gibi kalır', () => {
+    expect(safeErrorText(new TypeError('x tanımsız'))).toBe('TypeError: x tanımsız');
+    expect(logSerializers.err(new TypeError('x tanımsız'))).toMatchObject({ type: 'TypeError', message: 'x tanımsız' });
   });
 });

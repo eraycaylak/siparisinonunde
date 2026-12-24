@@ -421,7 +421,7 @@ describe('bayraklar /admin/flags', () => {
       method: 'POST',
       url: '/api/v1/auth/signup',
       headers: { 'x-forwarded-for': '10.9.9.9' },
-      body: { businessName: 'Yeni Kafe', ownerName: 'Ali Veli', phone: '05321230000', email: 'yeni@kafe.test', password: 'parola1234', acceptTerms: true, acceptDpa: true },
+      body: { businessName: 'Yeni Kafe', ownerName: 'Ali Veli', phone: '05321230000', email: 'yeni@kafe.test', password: 'parola1234', acceptTerms: true, acceptDpa: true, acceptProductPolicy: true },
     });
     expectError(signup, 403, 'signup_closed');
 

@@ -694,6 +694,8 @@ Aylık/yıllık anahtarı. Büyük rakam KDV hariç, hemen altında KDV dahil ([
 15. **Bot müşterilerimle kendi kafasına göre konuşur mu?** Hayır. Bot selam verir, menü linkini ve sipariş bilgisini yollar. Müşteri "Yetkiliyle görüş" dediğinde sen devralırsın; istersen botu tamamen kapatırsın. Alkol, tütün ve ilaç ise WhatsApp'tan satılamaz.
 
 ### C.3.5 Demo `/demo`
+
+> **23.12.2026 (00 §12a madde 12):** işletme hesabını kendi açar; sitedeki birincil düğme her yerde "14 gün ücretsiz dene" → `/panel/kayit`'tır, "Demo iste" düğmeleri ve "1 iş günü içinde arıyoruz" sözü kalktı. Aşağıdaki form yalnız `signup_open` kapalıyken gösterilir (14 §12.12).
 Başlık: **"15 dakikada kendi telefonunda gör."** · Alt metin: "Kendi telefonundan demo işletmemize sipariş ver, tablette 'ding' sesini duy, 'Onaylandı' mesajı telefonuna gelsin. Sonra kendi rakamlarınla ne kadar tasarruf edeceğini birlikte hesaplayalım." · Form (§C.5.1) · "Ne olacak?" 3 madde: "1 iş günü içinde arıyoruz" · "Yüz yüze ya da görüntülü 15 dakikalık demo" · "Kendi rakamlarınla hesap" · Yan kutu: [Demo menüye göz at] → `demo.yemekgelsin.net` (demo tenant; üst bant "Bu bir demo işletmedir, sipariş teslim edilmez").
 
 ### C.3.6 Kayıt `/kayit`

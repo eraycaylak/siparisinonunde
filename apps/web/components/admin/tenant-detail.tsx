@@ -22,7 +22,7 @@ import { CANCEL_REASON_LABELS, PLAN_CODE_LABELS, REJECTION_REASON_LABELS, TENANT
 import { dpaAdminBadge } from '@/lib/dpa-band';
 import { imprintAdminBadge } from '@/lib/imprint-panel';
 import { storefrontHref } from '@/lib/storefront-url';
-import { SUBSCRIPTION_STATUS_LABELS, SUSPENSION_REASON_LABELS } from './admin-labels';
+import { EMAIL_PURPOSE_LABELS, EMAIL_STATUS_LABELS, SUBSCRIPTION_STATUS_LABELS, SUSPENSION_REASON_LABELS } from './admin-labels';
 import { InfoRow, LoadMore, QueryError, StageBadge, StatCard, useAdminAccess, useCursorList } from './common';
 import { ImpersonateButton } from './impersonate-dialog';
 import { PasswordResetButton, PasswordResetDialog, type PasswordResetTarget } from './password-reset-dialog';
@@ -203,6 +203,8 @@ function GeneralTab({ d }: { d: AdminTenantDetail }) {
 
       <DpaCard d={d} />
 
+      <EmailsCard d={d} />
+
       <Card>
         <CardHeader>
           <CardTitle>Şubeler</CardTitle>
@@ -308,6 +310,43 @@ function DpaCard({ d }: { d: AdminTenantDetail }) {
           <InfoRow label="Kabul eden">{dpa.acceptedByName}</InfoRow>
           <InfoRow label="İçerik özeti">{dpa.textDigest ? <code className="text-sm">{dpa.textDigest.slice(0, 16)}…</code> : null}</InfoRow>
         </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Hesap e-postaları (14 §12.5): işletme "e-posta gelmedi" derse buradan görülür. Adres ve içerik gösterilmez. */
+function EmailsCard({ d }: { d: AdminTenantDetail }) {
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle>Hesap e-postaları</CardTitle>
+          <Badge variant={d.emailVerified ? 'success' : 'neutral'}>{d.emailVerified ? 'E-posta doğrulandı' : 'E-posta doğrulanmadı'}</Badge>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {d.emails.length ? (
+          <ul className="flex flex-col divide-y divide-border">
+            {d.emails.map((m) => (
+              <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <div className="flex min-w-0 flex-col">
+                  <span className="text-base font-semibold text-fg">{EMAIL_PURPOSE_LABELS[m.purpose]}</span>
+                  <span className="text-sm text-fg-muted">
+                    {m.sentAt ? `Gitti: ${formatDateTime(m.sentAt)}` : `Oluştu: ${formatDateTime(m.createdAt)}`}
+                    {m.attempts > 1 ? ` · ${m.attempts} deneme` : ''}
+                    {m.errorCode ? ` · ${m.errorCode}` : ''}
+                  </span>
+                </div>
+                <Badge variant={m.status === 'sent' ? 'success' : m.status === 'failed' ? 'danger' : m.status === 'pending' ? 'warning' : 'neutral'}>
+                  {EMAIL_STATUS_LABELS[m.status]}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-fg-muted">Bu işletmeye gönderilmiş e-posta yok.</p>
+        )}
       </CardContent>
     </Card>
   );

@@ -2,7 +2,7 @@
 
 import type { MembershipDto, MeResponse, TenantDto, UserDto } from '@siparis/core';
 import { branches, memberships, tenants, users, type Database } from '@siparis/db';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Config } from '../../config';
 import type { AuthContext } from '../../types';
 import { isTotpEnabled, isTotpRequired } from './totp';
@@ -32,6 +32,7 @@ export function toTenantDto(t: TenantRow, defaultBranchId: string | null): Tenan
     orderingEnabled: t.orderingEnabled,
     brandColor: t.brandColor ?? null,
     logoUrl: t.logoUrl ?? null,
+    webLiveAt: t.webLiveAt ? t.webLiveAt.toISOString() : null,
     defaultBranchId,
   };
 }
@@ -68,7 +69,11 @@ export async function loadTenantDto(db: Database, tenantId: string): Promise<Ten
 export async function buildMe(db: Database, auth: AuthContext, config: Pick<Config, 'ADMIN_TOTP_REQUIRED'>): Promise<MeResponse> {
   const tenant = auth.tenantId ? await loadTenantDto(db, auth.tenantId) : null;
   const [totp] = await db
-    .select({ totpEnabledAt: users.totpEnabledAt, totpSecretEnc: users.totpSecretEnc })
+    .select({
+      totpEnabledAt: users.totpEnabledAt,
+      totpSecretEnc: users.totpSecretEnc,
+      hasPassword: sql<boolean>`${users.passwordHash} is not null`,
+    })
     .from(users)
     .where(eq(users.id, auth.user.id));
   return {
@@ -80,6 +85,7 @@ export async function buildMe(db: Database, auth: AuthContext, config: Pick<Conf
     memberships: (await listMemberships(db, auth.user.id)).filter((m) => auth.session.kind !== 'courier' || m.tenantId === auth.session.tenantId),
     isPlatformAdmin: auth.isPlatformAdmin,
     totpEnabled: totp ? isTotpEnabled(totp) : false,
+    ...(auth.session.kind === 'user' && totp ? { hasPassword: totp.hasPassword } : {}),
     ...(auth.isPlatformAdmin ? { totpRequired: isTotpRequired(auth.user, config) } : {}),
     readOnly: auth.readOnly,
     impersonating:

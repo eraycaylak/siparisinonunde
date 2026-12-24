@@ -9,7 +9,8 @@
 //             varsa destek hattı (SUPPORT_WHATSAPP → NEXT_PUBLIC_SUPPORT_WHATSAPP) gösterilir.
 //   staging — yalnız isteğe bağlı Türkiye VPS'i canlıdayken (VPS_HOST secret'ı): yalnız workers.dev (routes yok), gizli
 //             (tüm site parolalı), kendi veri dönemi vars.STAGING_DATA_EPOCH, SEED_MODE=demo, uyarı açık, WhatsApp her
-//             zaman simülatör (NEXT_PUBLIC_DEV_TOOLS=1), lead formu açık (yalnız ekip dener), destek hattı gösterilmez.
+//             zaman simülatör (NEXT_PUBLIC_DEV_TOOLS=1), lead formu açık (yalnız ekip dener), destek hattı gösterilmez,
+//             e-posta gönderilmez (send_email bağlaması silinir).
 
 export const MODES = ['domain', 'staging'];
 const EPOCH = /^[0-9]{1,6}$/;
@@ -45,6 +46,8 @@ export function buildConfig(base, { url, mode = 'domain', supportWhatsapp = '' }
     config.workers_dev = true;
     // Gizli staging uyuyabilir: uyanık tutma tetikleyicisi yalnız canlı ortamda (src/index.ts scheduled da kipi denetler)
     delete config.triggers;
+    // Gizli staging gerçek e-posta GÖNDERMEZ: bağlama hiç dağıtılmaz (src/mode.ts iç uç adresini de vermez → mock)
+    delete config.send_email;
   } else {
     const patterns = (config.routes ?? []).filter((r) => r.custom_domain).map((r) => r.pattern);
     if (!patterns.includes(host)) throw new Error(`alan adı kipinde wrangler.jsonc routes "${host}" Custom Domain'ini içermeli`);

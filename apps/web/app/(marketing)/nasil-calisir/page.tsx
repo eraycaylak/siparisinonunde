@@ -45,10 +45,10 @@ const STEPS = [
 ];
 
 const SETUP = [
-  { title: 'Hesabını aç', text: 'İşletme adın, telefonun ve e-postanla birkaç dakikada.', Icon: Store },
+  { title: 'Hesabını aç', text: 'İşletme adın, telefonun ve e-postanla. Hesabın hemen açılır, onay beklemezsin; parolanı kendin belirlersin.', Icon: Store },
   {
-    title: 'Menünü ekle ya da taslağını biz hazırlayalım',
-    text: 'Kategoriler, ürünler, porsiyon ve ekstralar. İstersen menünün taslağını biz hazırlarız; sen panelde kontrol edip onaylarsın.',
+    title: 'Künyeni ve menünü ekle',
+    text: 'Vergi levhandaki bilgiler, kategoriler, ürünler ve fiyatlar. Hangi bilginin nerede yazdığını panel gösterir; menünü dosyadan da yükleyebilirsin.',
     Icon: UtensilsCrossed,
   },
   {
@@ -56,14 +56,15 @@ const SETUP = [
     text: 'Sipariş sayfan, müşteri bağlantın ve QR’ın hazır; numara bağlaman gerekmez. Bağlantını WhatsApp Business karşılama mesajına koyarsın. Üst pakette kendi numaranı resmi API’ye de bağlarız.',
     Icon: QrCode,
   },
-  { title: 'Deneme siparişi ver', text: 'Kendi telefonundan sipariş ver, panelde sesi duy, onayla. Hazırsın.', Icon: PackageCheck },
+  { title: 'Dene, onayla, yayına çık', text: 'Panelden test siparişi oluştur, sesi duy, onayla. Yayın onayını verince eksik yoksa sayfan yayına çıkar.', Icon: PackageCheck },
 ];
 
 const ALARM = [
   { at: 'Hemen', text: 'Panelde sesli uyarı ve bildirim.' },
   { at: '1. dakika', text: 'Ses daha yüksek tekrar eder.' },
   { at: '2. dakika', text: 'Telefonuna WhatsApp’tan uyarı gelir.' },
-  { at: '5. dakika', text: 'Telefonuna SMS gelir.' },
+  // Netgsm canlıda açılınca "Telefonuna SMS gelir." olur (18 §2)
+  { at: '5. dakika', text: 'Yakında: telefonuna SMS gelir.' },
   { at: '10. dakika', text: 'Müşterine “işletme henüz onaylamadı” bilgisi gider.' },
   { at: '15. dakika', text: 'Sipariş iptal edilir; müşterine özür ve telefon numaran iletilir. Süreyi 10–30 dakika arasında ayarlarsın.' },
 ];
@@ -99,7 +100,7 @@ export default function HowItWorksPage() {
         </ol>
       </Section>
 
-      <Section id="kurulum" tone="muted" eyebrow="Kurulum" title="Kurulum 4 adım" lead="İstersen hepsini biz yaparız: menün, QR stand ve paket kartı tasarımın.">
+      <Section id="kurulum" tone="muted" eyebrow="Kurulum" title="Kurulum 4 adım" lead="Hepsini panelden kendin yaparsın; her adımda ne yapacağın ve nasıl yapacağın yazar.">
         <ol className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {SETUP.map(({ title, text, Icon }, i) => (
             <li key={title} className="flex flex-col gap-2 rounded-xl border border-border bg-surface-raised p-5">

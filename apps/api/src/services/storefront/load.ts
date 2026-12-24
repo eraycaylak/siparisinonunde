@@ -124,17 +124,83 @@ function branchAddress(b: BranchRow): string | null {
   return parts.length ? parts.join(', ') : null;
 }
 
-/** Vitrin için tam veri; slug bulunamazsa null. */
+/**
+ * Yayından önce herkese açık yanıt: ad, slug ve renk dışında hiçbir şey. Kayıt insan onayı beklemez ve künye beyandır;
+ * onaylanmamış menü, başkasının unvanı ya da vergi numarası bizim alan adımızda yayımlanmasın (00 §12a madde 12).
+ */
+function comingSoonView(tenant: TenantRow, branch: BranchRow): StorefrontView {
+  return {
+    tenant: {
+      name: tenant.name,
+      slug: tenant.slug,
+      brandColor: tenant.brandColor,
+      logoUrl: null,
+      coverUrl: null,
+      phone: null,
+      whatsappPhone: null,
+      whatsappLink: null,
+      whatsappMode: null,
+      whatsappCode: null,
+      whatsappPrefillText: null,
+    },
+    branch: {
+      id: branch.id,
+      name: branch.name,
+      address: null,
+      lat: null,
+      lng: null,
+      orderingState: 'paused',
+      nextOpenAt: null,
+      closesAt: null,
+      pausedUntil: null,
+      acceptsDelivery: false,
+      acceptsPickup: false,
+      paymentMethods: [],
+      mealCardBrands: [],
+      prepMinutes: branch.defaultPrepMinutes,
+      busyExtraMinutes: 0,
+      phone: null,
+      pickupMinOrderKurus: 0,
+    },
+    orderingEnabled: false,
+    live: false,
+    preview: false,
+    zones: [],
+    categories: [],
+    legal: {
+      legalName: null,
+      taxNo: null,
+      taxOffice: null,
+      address: null,
+      phone: null,
+      email: null,
+      legalEntityKind: null,
+      mersisNo: null,
+      kepAddress: null,
+      professionalChamber: null,
+      codeOfConductUrl: null,
+      etbisVerificationId: null,
+      foodRegistrationNo: null,
+    },
+  };
+}
+
+/**
+ * Vitrin verisi; slug bulunamazsa null. `memberOfTenantId`: istekte bu işletmenin üyesinin oturumu var; yalnız o, yayından
+ * önce tam önizlemeyi görür.
+ */
 export async function loadStorefront(
   db: Database,
   rawSlug: string,
   now: Date = new Date(),
-  opts: { platformBlocked?: boolean } = {},
+  opts: { platformBlocked?: boolean; memberOfTenantId?: string | null } = {},
 ): Promise<StorefrontView | null> {
   const tenant = await findTenantBySlug(db, rawSlug);
   if (!tenant) return null;
   const branch = await storefrontBranch(db, tenant.id);
   if (!branch) return null;
+  const preview = tenant.webLiveAt == null && opts.memberOfTenantId === tenant.id;
+  if (tenant.webLiveAt == null && !preview) return comingSoonView(tenant, branch);
 
   const [ordering, zoneRows, catRows, prodRows, waRows] = await Promise.all([
     branchOrderingInfo(db, tenant, branch, now, opts),
@@ -276,6 +342,7 @@ export async function loadStorefront(
     },
     orderingEnabled: ordering.orderingEnabled,
     live,
+    ...(preview ? { preview: true } : {}),
     zones: zoneRows.map((z) => ({
       id: z.id,
       name: z.name,

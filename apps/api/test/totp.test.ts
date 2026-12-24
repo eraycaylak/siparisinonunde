@@ -59,7 +59,9 @@ async function enroll(cookie: string): Promise<{ secret: string; recoveryCodes: 
 
 /** İşletmeye yönetici olarak eklenmiş, kişisel oturumu olan yeni kullanıcı. */
 async function newMember(): Promise<{ user: TestUser; cookie: string }> {
-  return ctx.createStaff(t.tenantId, 'manager');
+  const m = await ctx.createStaff(t.tenantId, 'manager');
+  await ctx.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, m.user.id));
+  return m;
 }
 
 async function userRow(id: string) {
@@ -87,6 +89,15 @@ afterEach(() => {
 });
 
 describe('kurulum ve etkinleştirme', () => {
+  it('adresi doğrulanmamış hesapta açılamaz (adresin gerçek sahibi kilitlenmesin); e-postası olmayan personel açabilir', async () => {
+    const m = await ctx.createStaff(t.tenantId, 'manager');
+    expectError(await post('/totp/setup', m.cookie), 409, 'email_unverified');
+    expectError(await post('/totp/enable', m.cookie, { code: '123456' }), 409, 'email_unverified');
+    expect((await userRow(m.user.id)).totpPendingSecretEnc).toBeNull();
+    await ctx.db.update(users).set({ email: null, phone: '+905330009911' }).where(eq(users.id, m.user.id));
+    expect((await post('/totp/setup', m.cookie)).statusCode).toBe(200);
+  });
+
   it('setup: sır + otpauth adresi + QR SVG; sır şifreli bekler, etkinleşene kadar giriş kodsuz', async () => {
     const m = await newMember();
     const res = await post('/totp/setup', m.cookie);

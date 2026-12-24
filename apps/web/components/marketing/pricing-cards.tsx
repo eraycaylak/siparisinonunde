@@ -19,6 +19,7 @@ import {
   yearlyTotal,
   type Plan,
 } from '@/lib/plans';
+import { SUPPORT_EMAIL } from '@/lib/site';
 
 type Billing = 'monthly' | 'yearly';
 
@@ -74,7 +75,7 @@ function PlanCard({ plan, billing }: { plan: Plan; billing: Billing }) {
         ))}
         <li className="flex items-start gap-2">
           <MessageSquareText aria-hidden className="mt-1 size-4 shrink-0 text-fg-muted" />
-          <span>{plan.smsQuota} (doğrulama ve kritik durum SMS’leri)</span>
+          <span>Yakında: {plan.smsQuota.toLocaleLowerCase('tr-TR').replace('sms', 'SMS')} (doğrulama ve kritik durum SMS’leri)</span>
         </li>
       </ul>
       <div className="mt-auto pt-2">
@@ -86,9 +87,9 @@ function PlanCard({ plan, billing }: { plan: Plan; billing: Billing }) {
             {TRIAL_DAYS} gün ücretsiz dene
           </Link>
         ) : (
-          <Link href="/demo" className={buttonVariants({ variant: 'secondary', size: 'lg', block: true })}>
-            Bize ulaş
-          </Link>
+          <a href={`mailto:${SUPPORT_EMAIL}`} className={buttonVariants({ variant: 'secondary', size: 'lg', block: true })}>
+            Bize yaz
+          </a>
         )}
       </div>
     </article>

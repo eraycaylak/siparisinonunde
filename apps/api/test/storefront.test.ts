@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { branchOrderingInfo, findTenantBySlug, storefrontBranch } from '../src/services/storefront/load';
 import { createTestContext, expectError, type TestContext, type TestTenant } from './helpers';
 import { seedMenu, type SeededMenu } from './menu-helpers';
+import { createProduct } from './settings-helpers';
 
 let ctx: TestContext;
 let a: TestTenant;
@@ -42,6 +43,36 @@ async function getStore(slug: string) {
   const res = await ctx.request({ method: 'GET', url: `/api/v1/store/${slug}` });
   return { res, body: res.json() as StorefrontView };
 }
+
+describe('GET /store/:slug — yayından önce (web_live_at boş)', () => {
+  it('herkese yalnız ad ve "yakında"; menü, fiyat, adres ve künye yalnız o işletmenin panel üyesine önizleme olarak döner', async () => {
+    const [draft, other] = [await ctx.createTenantWithOwner({ name: 'Taslak Kebap' }), await ctx.createTenantWithOwner({ name: 'Komşu Kebap' })];
+    await ctx.db
+      .update(tenants)
+      .set({ webLiveAt: null, legalName: 'Baskasinin Unvani', taxNo: '9876543210', address: 'Gizli Sokak 5', email: 'gizli@ornek.test', logoUrl: '/api/v1/uploads/x.png' })
+      .where(eq(tenants.id, draft.tenantId));
+    await createProduct(ctx.db, draft.tenantId, { name: 'Onaylanmamış Ürün', priceKurus: 12345 });
+    const get = (cookie?: string) => ctx.request({ method: 'GET', url: `/api/v1/store/${draft.slug}`, ...(cookie ? { cookie } : {}) });
+    const secrets = ['Baskasinin', '9876543210', 'Gizli Sokak', 'gizli@ornek.test', 'Onaylanmamış', '12345', 'x.png'];
+
+    const courier = await ctx.createStaff(draft.tenantId, 'courier');
+    // Oturumsuz, BAŞKA işletmenin sahibi ve kurye: maskeli
+    for (const cookie of [undefined, other.ownerCookie, courier.cookie]) {
+      const res = await get(cookie);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ live: false, preview: false, orderingEnabled: false, tenant: { name: 'Taslak Kebap' }, categories: [], zones: [], legal: { legalName: null } });
+      for (const s of secrets) expect(res.body, s).not.toContain(s);
+      expect(res.headers['cache-control']).toBe('private, no-store');
+    }
+    const cashier = await ctx.createStaff(draft.tenantId, 'cashier');
+    for (const cookie of [draft.ownerCookie, cashier.cookie]) {
+      const own = await get(cookie);
+      expect(own.json()).toMatchObject({ live: false, preview: true, orderingEnabled: false, legal: { legalName: 'Baskasinin Unvani' } });
+      expect(own.body).toContain('Onaylanmamış Ürün');
+      expect(own.headers['cache-control']).toBe('private, no-store');
+    }
+  });
+});
 
 describe('GET /store/:slug — menü', () => {
   it('çekirdek storefront şemasıyla döner, kısa önbellek başlığı taşır', async () => {

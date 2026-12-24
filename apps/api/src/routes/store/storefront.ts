@@ -45,9 +45,14 @@ const storefrontRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { params: slugParams, response: { 200: storefrontResponseSchema } } },
     async (request, reply) => {
       // Yasal kapı (taslak sözleşme / eksik künye) kapalıysa vitrin de sipariş almıyor görünsün (sipariş ucu 503 veriyor)
-      const view = await loadStorefront(app.db, request.params.slug, new Date(), { platformBlocked: legalOrderingGate(app.config).blocked });
+      const auth = request.auth;
+      const view = await loadStorefront(app.db, request.params.slug, new Date(), {
+        platformBlocked: legalOrderingGate(app.config).blocked,
+        memberOfTenantId: auth && auth.role !== 'courier' ? auth.tenantId : null,
+      });
       if (!view) throw storeNotFound();
-      reply.header('cache-control', STOREFRONT_CACHE_CONTROL);
+      // Yayından önce yanıt oturuma göre değişir (önizleme / "yakında"): ortak önbelleğe girmez
+      reply.header('cache-control', view.live === false ? 'private, no-store' : STOREFRONT_CACHE_CONTROL);
       return view;
     },
   );

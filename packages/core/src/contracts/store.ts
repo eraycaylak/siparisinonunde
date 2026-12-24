@@ -75,6 +75,11 @@ export const storeLegalSchema = z.object({
 export type StoreLegal = z.infer<typeof storeLegalSchema>;
 
 export const storefrontResponseSchema = z.object({
+  /**
+   * true: yayına çıkmamış işletmenin KENDİ üyesi görüyor (tam önizleme). Yayından önce başka herkese menü, fiyat, adres ve
+   * künye verilmez; yalnız ad, renk ve "yakında" döner (14 §6.2).
+   */
+  preview: z.boolean().optional(),
   tenant: z.object({
     name: z.string(),
     slug: z.string(),

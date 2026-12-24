@@ -53,6 +53,8 @@ export const LEGAL_TEXT_DIGESTS: Readonly<Record<string, string>> = {
   '2026-12-11-taslak': '9fd6f9df7dc0d0c13b01cd2e6bb5c7453d5c1bea66a98190ef8a7ec868ce541d',
   // Yayın sürümü (14.12.2026): proje sahibi avukat incelemesini beklemeden yayımlamayı seçti, risk ona ait (docs/00 §12a m.11 notu).
   '2026-12-14': '9fd6f9df7dc0d0c13b01cd2e6bb5c7453d5c1bea66a98190ef8a7ec868ce541d',
+  // Otonom işletme kabulü (docs/00 §12a m.12): Cloudflare hizmet e-postası iletimi, kayıt formunda parola yok, yayın onayı.
+  '2026-12-24': '082cf4c634883559082c7a668194914c7199a6a215c746585d3912f0d4111dee',
 };
 
 /** Yürürlükteki sürümün içerik özeti; sabitlenmemişse null (kabul kaydı neyin kabul edildiğini kanıtlayamaz). */

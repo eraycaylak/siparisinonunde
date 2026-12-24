@@ -71,28 +71,7 @@ export function BusinessForm({ embedded = false, onSaved }: { embedded?: boolean
   const labels = imprintFieldLabels(form.legalEntityKind);
   const imprintAlert = imprintAlertModel(q.data);
   const slugChanged = form.slug.trim().toLowerCase() !== q.data.slug;
-  return (
-    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-      {imprintAlert ? (
-        <Alert variant={imprintAlert.variant} title={imprintAlert.title}>
-          {imprintAlert.message}
-        </Alert>
-      ) : null}
-
-      <Section title="Genel bilgiler" description="Müşterinin mağazada ve mesajlarda göreceği bilgiler.">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Görünen ad" required error={errors.name}>
-            <Input value={form.name} onChange={(e) => set('name', e.target.value)} maxLength={80} autoComplete="organization" />
-          </Field>
-          <Field label="Müşteriye gösterilecek telefon" hint="Sabit hat ya da cep" error={errors.phone}>
-            <Input value={form.phone} onChange={(e) => set('phone', e.target.value)} inputMode="tel" autoComplete="tel" placeholder="0354 212 00 00" />
-          </Field>
-          <Field label="E-posta" required hint="Künyede gösterilir; yasal olarak zorunludur." error={errors.email} className="sm:col-span-2">
-            <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} autoComplete="email" />
-          </Field>
-        </div>
-      </Section>
-
+  const brandSection = (
       <Section title="Marka görünümü" description="Ana renk, logo ve kapak görseli mağazanızda ve baskılarda kullanılır.">
         <BrandColorPicker value={form.brandColor} onChange={(v) => set('brandColor', v)} businessName={form.name} logoUrl={form.logoUrl} error={errors.brandColor} />
         <div className="grid gap-4 md:grid-cols-2">
@@ -127,6 +106,30 @@ export function BusinessForm({ embedded = false, onSaved }: { embedded?: boolean
           />
         </div>
       </Section>
+  );
+  return (
+    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+      {imprintAlert ? (
+        <Alert variant={imprintAlert.variant} title={imprintAlert.title}>
+          {imprintAlert.message}
+        </Alert>
+      ) : null}
+
+      <Section title="Genel bilgiler" description="Müşterinin mağazada ve mesajlarda göreceği bilgiler.">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Görünen ad" required error={errors.name}>
+            <Input value={form.name} onChange={(e) => set('name', e.target.value)} maxLength={80} autoComplete="organization" />
+          </Field>
+          <Field label="Müşteriye gösterilecek telefon" hint="Sabit hat ya da cep" error={errors.phone}>
+            <Input value={form.phone} onChange={(e) => set('phone', e.target.value)} inputMode="tel" autoComplete="tel" placeholder="0354 212 00 00" />
+          </Field>
+          <Field label="E-posta" required hint="Künyede gösterilir; yasal olarak zorunludur." error={errors.email} className="sm:col-span-2">
+            <Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} autoComplete="email" />
+          </Field>
+        </div>
+      </Section>
+
+      {embedded ? null : brandSection}
 
       <Section
         title="Künye (İletişim)"
@@ -181,6 +184,17 @@ export function BusinessForm({ embedded = false, onSaved }: { embedded?: boolean
         </p>
       </Section>
 
+      {/* Sihirbazda yalnız yayın için gereken bölümler: gerisi Ayarlar › İşletme bilgileri'nde */}
+      {embedded ? (
+        <>
+          {brandSection}
+          <p className="text-sm text-fg-muted">
+            Marka görünümü isteğe bağlıdır. Mağaza adresi kısaltması ve tasarruf raporu oranı yayından sonra da Ayarlar › İşletme bilgileri sayfasında
+            değiştirilir.
+          </p>
+        </>
+      ) : (
+        <>
       <Section title="Mağaza adresi" description="Müşterilerin sipariş verdiği bağlantı.">
         <Field
           label="Adres kısaltması"
@@ -246,6 +260,8 @@ export function BusinessForm({ embedded = false, onSaved }: { embedded?: boolean
           </Field>
         </div>
       </Section>
+        </>
+      )}
 
       <SaveBar dirty={dirty} saving={update.isPending} onReset={embedded ? undefined : () => setForm(fromTenant(q.data))} />
     </form>

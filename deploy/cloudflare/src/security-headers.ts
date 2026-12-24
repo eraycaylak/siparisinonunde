@@ -75,7 +75,14 @@ export function securityHeaders(opts: SecurityHeaderOptions): Record<string, str
   return out;
 }
 
-/** Başlıkları yanıta yazar (Next.js'in yazdığı aynı adlı başlıkların üzerine; çift başlık olmaz). */
+/**
+ * Başlıkları yanıta yazar (Next.js'in yazdığı aynı adlı başlıkların üzerine; çift başlık olmaz). Tek istisna: uygulama daha
+ * SIKI bir yönlendiren kuralı seçtiyse (`/panel/parola`: adresinde tek kullanımlık belirteç var) o korunur.
+ */
 export function applySecurityHeaders(headers: Headers, opts: SecurityHeaderOptions): void {
-  for (const [name, value] of Object.entries(securityHeaders(opts))) headers.set(name, value);
+  const keepNoReferrer = headers.get('referrer-policy') === 'no-referrer';
+  for (const [name, value] of Object.entries(securityHeaders(opts))) {
+    if (name === 'referrer-policy' && keepNoReferrer) continue;
+    headers.set(name, value);
+  }
 }

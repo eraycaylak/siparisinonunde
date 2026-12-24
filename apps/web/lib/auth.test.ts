@@ -13,6 +13,7 @@ const me: Me = {
     orderingEnabled: true,
     brandColor: null,
     logoUrl: null,
+    webLiveAt: null,
     defaultBranchId: 'b0',
   },
   role: null,

@@ -70,6 +70,15 @@ test('başlıklar yanıtta Next.js\'in yazdıklarının üzerine yazılır (çif
   assert.equal((headers.get('x-content-type-options') ?? '').includes(','), false);
 });
 
+test('uygulamanın seçtiği no-referrer gevşetilmez (parola bağlantısı sayfası); başka değerler ezilir', () => {
+  const parola = new Headers({ 'referrer-policy': 'no-referrer' });
+  applySecurityHeaders(parola, CANLI);
+  assert.equal(parola.get('referrer-policy'), 'no-referrer');
+  const gevsek = new Headers({ 'referrer-policy': 'unsafe-url' });
+  applySecurityHeaders(gevsek, CANLI);
+  assert.equal(gevsek.get('referrer-policy'), 'strict-origin-when-cross-origin');
+});
+
 test('wrangler.jsonc: CSP rapor kipi anahtarı tanımlı ve varsayılan olarak kural uygulanıyor', () => {
   const config = JSON.parse(stripJsonc(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8')));
   assert.equal(config.vars.CSP_REPORT_ONLY, '0');

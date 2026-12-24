@@ -27,7 +27,7 @@ const signupBody = (over: Record<string, unknown> = {}) => ({
   password: 'guclu-parola-1',
   city: 'Yozgat',
   acceptTerms: true,
-  acceptDpa: true,
+  acceptDpa: true, acceptProductPolicy: true,
   ...over,
 });
 

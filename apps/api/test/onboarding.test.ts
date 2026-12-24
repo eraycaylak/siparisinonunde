@@ -29,7 +29,7 @@ beforeAll(async () => {
     method: 'POST',
     url: '/api/v1/auth/signup',
     headers: { 'x-forwarded-for': '10.44.0.1' },
-    body: { businessName: 'Kurulum Pide', ownerName: 'Eray Çaylak', phone: '0532 765 43 21', email: 'eray@kurulum.test', password: 'kurulum123', acceptTerms: true, acceptDpa: true },
+    body: { businessName: 'Kurulum Pide', ownerName: 'Eray Çaylak', phone: '0532 765 43 21', email: 'eray@kurulum.test', password: 'kurulum123', acceptTerms: true, acceptDpa: true, acceptProductPolicy: true },
   });
   expect(signup.statusCode, signup.body).toBe(201);
   owner = cookieFrom(signup);

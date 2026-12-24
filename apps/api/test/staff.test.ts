@@ -1,7 +1,7 @@
 // Dilim 4 — personel ve kuryeler: ekleme (mevcut kullanıcıya üyelik), rol, parola sıfırlama, devre dışı,
 // kaldırma (son sahip korunur), kurye giriş bağlantısı + /auth/courier/exchange uyumu; yetki ve yalıtım.
 
-import { auditLog, courierLoginLinks, memberships, sessions, tenants } from '@siparis/db';
+import { auditLog, courierLoginLinks, emailMessages, memberships, sessions, tenants, users } from '@siparis/db';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cookieFrom, createTestContext, expectError, type TestContext, type TestTenant } from './helpers';
@@ -109,6 +109,26 @@ describe('personel', () => {
     const [m] = await ctx.db.select().from(memberships).where(and(eq(memberships.tenantId, a.tenantId), eq(memberships.userId, second.user.id)));
     expect(m).toBeUndefined();
     expect((await ctx.request({ method: 'GET', url: '/api/v1/panel/staff', cookie: secondCookie })).statusCode).toBe(401);
+  });
+
+  it('sahibin parola bildirimi: yalnız doğrulanmış adrese gider ve günde 3 ile sınırlıdır', async () => {
+    const own = await ctx.createTenantWithOwner();
+    const co = await ctx.createStaff(own.tenantId, 'owner');
+    const change = (i: number) => req('PATCH', `/staff/${co.user.id}`, own.ownerCookie, { password: `yeni-parola-${i}` });
+    const mails = () => ctx.db.select().from(emailMessages).where(eq(emailMessages.userId, co.user.id));
+    expect((await change(0)).statusCode).toBe(200);
+    expect(await mails()).toHaveLength(0);
+    await ctx.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, co.user.id));
+    for (let i = 1; i <= 5; i++) expect((await change(i)).statusCode).toBe(200);
+    expect((await mails()).filter((m) => m.status === 'pending')).toHaveLength(3);
+  });
+
+  it('parola yazma işlemi yapan kullanıcı başına sınırlıdır (saatte 20)', async () => {
+    const own = await ctx.createTenantWithOwner();
+    // Şema hatası handler'a ulaşmaz; var olmayan personel sınırı tüketir ama scrypt çalıştırmaz
+    const ghost = '00000000-0000-4000-8000-000000000001';
+    for (let i = 0; i < 20; i++) expect((await req('PATCH', `/staff/${ghost}`, own.ownerCookie, { password: 'bir-parola-1' })).statusCode).toBe(404);
+    expectError(await req('PATCH', `/staff/${ghost}`, own.ownerCookie, { password: 'bir-parola-1' }), 429, 'rate_limited');
   });
 
   it('yalıtım: başka tenant\'ın personeli 404', async () => {

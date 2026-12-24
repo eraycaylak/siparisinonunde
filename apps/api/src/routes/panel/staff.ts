@@ -16,6 +16,7 @@ import {
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { audit, auditActor } from '../../lib/audit';
+import { RATE_LIMITS, createRateLimiter, enforceRateLimit } from '../../lib/rate-limit';
 import { requireTenantRole, tenantAuth } from '../../plugins/auth';
 import { createCourierLoginLink, createStaff, listCouriers, listStaff, logoutCourier, patchStaff, removeStaff } from '../../services/staff/index';
 import { tenantWritable } from './menu-guards';
@@ -25,6 +26,8 @@ const OMC: readonly TenantRole[] = ['owner', 'manager', 'cashier'];
 const userParams = z.object({ userId: z.uuid() });
 
 const staffRoutes: FastifyPluginAsyncZod = async (app) => {
+  const passwordLimiter = createRateLimiter(RATE_LIMITS.staffPasswordPerUser);
+
   /** Personel YAZMA: owner/manager + yazılabilir oturum (impersonation) + yazılabilir abonelik. */
   const edit = {
     preValidation: requireTenantRole(OM),
@@ -62,6 +65,7 @@ const staffRoutes: FastifyPluginAsyncZod = async (app) => {
     { ...edit, schema: { params: userParams, body: staffPatchSchema, response: { 200: staffDtoSchema } } },
     async (request) => {
       const auth = tenantAuth(request);
+      if (request.body.password !== undefined) enforceRateLimit(passwordLimiter, `staff_pw:${auth.userId}`);
       return app.db.transaction(async (tx) => {
         const { staff, changes } = await patchStaff(tx, auth, request.params.userId, request.body);
         if (changes.length) {

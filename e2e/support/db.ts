@@ -3,9 +3,10 @@
 // bağımlılık eklememek için oradan yüklenir.
 
 import { execFileSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { E2E_DATABASE_URL, ROOT_DIR } from './env';
+import { E2E_DATABASE_URL, E2E_SECRETS, ROOT_DIR } from './env';
 
 interface Sql {
   <T = Record<string, unknown>>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T[]>;
@@ -113,4 +114,23 @@ export async function ageSharedRoute(phoneE164: string, hours: number): Promise<
        returning id`;
     if (!rows.length) throw new Error(`Yönlendirme kaydı yok: ${phoneE164}`);
   });
+}
+
+/**
+ * Hesap e-postasındaki tek kullanımlık bağlantının belirteci: e-posta GİDENE kadar bekler. Ham belirteç hiçbir yere
+ * yazılmaz; sunucu gibi satır kimliğinden hesaplanır (14 §12.4, §12.11). `purposes`: hangi e-postadaki bağlantı.
+ */
+export async function accountEmailToken(email: string, purposes: string[] = ['account_welcome', 'email_verify'], timeoutMs = 20_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const [row] = await withSql(
+      (sql) => sql<{ token_id: string }>`
+        select m.token_id from email_messages m join users u on u.id = m.user_id
+         where u.email = ${email.toLowerCase()} and m.purpose = any(${purposes}) and m.status = 'sent' and m.token_id is not null
+         order by m.sent_at desc limit 1`,
+    );
+    if (row) return createHmac('sha256', E2E_SECRETS.SESSION_SECRET).update(`account_token:v1:${row.token_id}`).digest('base64url');
+    if (Date.now() > deadline) throw new Error('Hesap e-postası gönderilmedi (email_messages)');
+    await new Promise((r) => setTimeout(r, 250));
+  }
 }

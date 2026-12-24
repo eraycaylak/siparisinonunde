@@ -153,6 +153,11 @@ export function TenantsListScreen() {
                         Künye eksik
                       </Badge>
                     ) : null}
+                    {t.emailUnverified ? (
+                      <Badge variant="warning" size="sm">
+                        E-posta doğrulanmadı
+                      </Badge>
+                    ) : null}
                   </div>
                 </TD>
                 <TD>{PLAN_CODE_LABELS[t.planCode]}</TD>

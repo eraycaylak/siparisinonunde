@@ -14,6 +14,7 @@ test('canlı ortam (alan adı kipi): üretim kipi, 2FA zorunlu, geliştirici ara
     noindex: false,
     blockDevTools: true,
     erisimKaydi: true,
+    emailProvider: 'cloudflare',
   });
 });
 
@@ -26,6 +27,7 @@ test('gizli staging: dev kipi (simülatör), 2FA isteğe bağlı, noindex, geli�
     noindex: true,
     blockDevTools: false,
     erisimKaydi: false,
+    emailProvider: 'mock',
   });
 });
 
@@ -89,6 +91,17 @@ test('containerEnv gizli staging: DEPLOY_ENV=dev, simülatör açık, 2FA isteğ
   assert.equal(env.DEV_TOOLS, '1');
   assert.equal(env.ADMIN_TOTP_REQUIRED, 'false');
   assert.equal(env.SEED_MODE, 'demo');
+});
+
+test('containerEnv e-posta: canlıda Worker\'ın iç ucu, staging\'de hiçbiri; vars\'tan EZİLEMEZ, gönderen adresi container\'a verilmez', () => {
+  const elle = { ...INPUTS, EMAIL_PROVIDER: 'mock', EMAIL_FROM_ADDRESS: 'bilgi@yemekgelsin.net', EMAIL_REPLY_TO: 'destek@yemekgelsin.net' };
+  const canli = containerEnv('domain', elle, { PLATFORM_WA_PROVIDER: 'mock' });
+  assert.equal(canli.EMAIL_GATEWAY_URL, 'http://eposta.internal');
+  assert.equal('EMAIL_GATEWAY_URL' in containerEnv('staging', { ...INPUTS, EMAIL_GATEWAY_URL: 'http://eposta.internal' }, {}), false);
+  // EMAIL_PROVIDER yazılırsa rollout yarışında (yeni ortam + eski imaj) eski API açılmaz: site iner
+  for (const ad of ['EMAIL_PROVIDER', 'EMAIL_FROM_ADDRESS', 'EMAIL_FROM_NAME', 'EMAIL_REPLY_TO', 'EMAIL_FROM', 'RESEND_API_KEY']) {
+    assert.equal(ad in canli, false, `${ad} container'a geçmemeli`);
+  }
 });
 
 test('Worker ortamı containerEnv ile kurar; eski sabit değerler (DEPLOY_ENV dev, 2FA kapalı) kalmadı', () => {
@@ -240,16 +253,11 @@ const SCOPE_OUT = new Map([
   ['NETGSM_USERCODE', 'SMS_PROVIDER canlı ortamda mock: Netgsm hesabı bağlanmadı (18 §2)'],
   ['NETGSM_PASSWORD', 'SMS_PROVIDER canlı ortamda mock'],
   ['NETGSM_HEADER', 'SMS_PROVIDER canlı ortamda mock'],
-  // E-posta kanalı (18 §3): sağlayıcı hesabı HENÜZ AÇILMADI, bu yüzden container'da EMAIL_PROVIDER şema
-  // varsayılanıyla (mock) kalır. Bu KAPALI bir varsayılandır ve sessiz değildir: canlı açılışta
-  // productionConfigWarnings "hiçbir e-posta gönderilmez" satırını yazar, her sendEmail çağrısı `skipped`
-  // döner ve uyarı kanalına `email_not_configured` gider (apps/api/src/services/messaging/email-send.ts).
-  // AÇMAK İÇİN: Worker secret'ları + src/mode.ts ContainerInputs & PASSTHROUGH_KEYS'e dört adı ekle +
-  // bu dört satırı SİL (adımlar: docs/18 §3 "Eray'ın yapacağı adımlar").
-  ['EMAIL_PROVIDER', 'e-posta sağlayıcısı bağlanmadı: şema varsayılanı mock (kapalı varsayılan, 18 §3)'],
-  ['EMAIL_FROM', 'e-posta kanalı kapalı (18 §3)'],
-  ['EMAIL_REPLY_TO', 'e-posta kanalı kapalı (18 §3)'],
-  ['RESEND_API_KEY', 'e-posta kanalı kapalı (18 §3)'],
+  // E-posta (18 §3): canlıda yalnız EMAIL_GATEWAY_URL geçer; API sağlayıcıyı ondan seçer. Aşağıdakiler geçmez:
+  ['EMAIL_PROVIDER', 'EMAIL_GATEWAY_URL\'den türetilir; yazılsaydı yeni ortamla açılan ESKİ imaj `cloudflare` değerini reddedip açılmazdı'],
+  ['EMAIL_FROM', 'yalnız EMAIL_PROVIDER=resend; canlıda gönderen adresini Worker belirler (vars EMAIL_FROM_ADDRESS)'],
+  ['EMAIL_REPLY_TO', 'canlıda yanıt adresini Worker belirler (aynı adlı Worker var\'ı; container\'a geçmez)'],
+  ['RESEND_API_KEY', 'yalnız EMAIL_PROVIDER=resend; canlıda Resend kullanılmıyor (18 §3)'],
   ['ANTHROPIC_API_KEY', 'Faz 2 (AI); canlı ortamda kapalı'],
   ['BACKUP_STATE_FILE', 'entrypoint.sh varsayılanı /tmp/yedek-durum.json (15 §13)'],
   ['BACKUP_STATUS_FILE', 'yalnız geriye dönük ad; kod BACKUP_STATE_FILE\'ı önce okur'],
@@ -361,7 +369,7 @@ test('beyaz liste: wrangler.jsonc\'ye TIRNAKSIZ girilmiş sayı container\'ı d�
 test('beyaz liste kip ayarlarını EZEMEZ: DEV_TOOLS, 2FA, DEPLOY_ENV ve seed yalnız kipten gelir', () => {
   const src = readFileSync(new URL('../src/mode.ts', import.meta.url), 'utf8');
   const blok = src.slice(src.indexOf('const PASSTHROUGH_KEYS'), src.indexOf('];', src.indexOf('const PASSTHROUGH_KEYS')));
-  for (const korunan of ['DEV_TOOLS', 'DEPLOY_ENV', 'ADMIN_TOTP_REQUIRED', 'SEED_MODE', 'PUBLIC_LEADS_ENABLED', 'NODE_ENV']) {
+  for (const korunan of ['DEV_TOOLS', 'DEPLOY_ENV', 'ADMIN_TOTP_REQUIRED', 'EMAIL_PROVIDER', 'EMAIL_GATEWAY_URL', 'SEED_MODE', 'PUBLIC_LEADS_ENABLED', 'NODE_ENV']) {
     assert.equal(blok.includes(`'${korunan}'`), false, `${korunan} beyaz listeye girmemeli: kip ayarı olmaktan çıkar`);
   }
   // Gövdede de beyaz liste kip ayarlarından ÖNCE yazılır (sıra bozulursa elle verilen değer kipi ezer)

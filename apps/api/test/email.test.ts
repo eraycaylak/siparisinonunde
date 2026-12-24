@@ -1,7 +1,6 @@
 // E-posta kanalı (denetim 2026-10-04 madde 4.5): `sendEmail` sözleşmesi + sağlayıcı seçimi.
 //
-// Bu dosya aynı zamanda iskeletin GERÇEKTEN ÇAĞRILABİLİR olduğunun kanıtıdır: hiçbir akış henüz e-postaya
-// bağlanmadığı için üründe çağıran yok; test doğrudan çağırır.
+// Hesap e-postalarının giden kutusu (yeniden deneme, bekleyen karşılama, kanal durumu) account-email.test.ts'tedir.
 //
 // Kanıtlanan değişmezler:
 //   1. Yapılandırılmamış kanal SESSİZCE YUTMAZ: `skipped` + `provider_not_deliverable`, `log.error`, kayıt `failed`.
@@ -10,8 +9,9 @@
 
 import { notifications } from '@siparis/db';
 import { and, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { getEmailProvider } from '../src/email/index';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { cleanSubject, escapeHtml, getEmailProvider } from '../src/email/index';
+import { setHttpFetch } from '../src/wa/http';
 import { isEmailAddress, maskEmail } from '../src/email/types';
 import { sendEmail } from '../src/services/messaging/email-send';
 import { createTestContext, type TestContext, type TestTenant } from './helpers';
@@ -77,6 +77,65 @@ describe('maskEmail / isEmailAddress', () => {
     expect(isEmailAddress('eray yemekgelsin.net')).toBe(false);
     expect(isEmailAddress('iki@adres,bir@alan.com')).toBe(false);
     expect(isEmailAddress('')).toBe(false);
+  });
+});
+
+describe('escapeHtml / cleanSubject', () => {
+  it('kullanıcı girdisi HTML\'e kaçırılarak girer', () => {
+    expect(escapeHtml(`<script>alert("x")</script> & O'nun`)).toBe('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; O&#39;nun');
+    expect(escapeHtml(null)).toBe('');
+  });
+  it('konu satırında satır sonu ve denetim karakteri kalmaz (başlık enjeksiyonu), uzunluk sınırlıdır', () => {
+    expect(cleanSubject('Hesabınız açıldı\r\nBcc: kurban@ornek.com\u2028x\u0000y')).toBe('Hesabınız açıldı Bcc: kurban@ornek.com x y');
+    expect(cleanSubject('a'.repeat(500))).toHaveLength(150);
+    expect(cleanSubject(' \r\n ')).toBe('');
+  });
+});
+
+describe('cloudflare sağlayıcısı (Worker iç ucu, 14 §12.7)', () => {
+  const cf = (over = {}) => getEmailProvider({ ...ctx.config, EMAIL_PROVIDER: 'cloudflare', ...over });
+  const answer = (status: number, body: unknown) => async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+  const message = { to: 'sahip@ornek.com', subject: 'Konu', text: 'Metin' };
+  afterEach(() => setHttpFetch(null));
+
+  it('anahtar gerektirmez; varsayılan adres eposta.internal, gönderen adresi İSTEKTE YOK', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    setHttpFetch(async (url, init) => {
+      calls.push({ url, init: init! });
+      return new Response(JSON.stringify({ ok: true, messageId: 'cf-1', tekrar: false }));
+    });
+    const p = cf({ EMAIL_FROM: undefined });
+    expect(p.name).toBe('cloudflare');
+    expect(await p.send({ ...message, purpose: 'ops_test', idempotencyKey: 'anahtar', html: '<p>x</p>' })).toEqual({ id: 'cf-1' });
+    expect(calls[0]!.url).toBe('http://eposta.internal/v1/gonder');
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({
+      idempotencyKey: 'anahtar',
+      purpose: 'ops_test',
+      ...message,
+      html: '<p>x</p>',
+    });
+  });
+
+  it('hata sınıfı Worker\'dan gelir; sözleşme dışı yanıt ve ağ hatası geçicidir, kimliksiz başarı gönderildi sayılmaz', async () => {
+    const cases: [number, unknown, string, string, boolean][] = [
+      [503, { ok: false, code: 'E_SENDER_DOMAIN_NOT_AVAILABLE', sinif: 'not_ready' }, 'E_SENDER_DOMAIN_NOT_AVAILABLE', 'not_ready', true],
+      [502, { ok: false, code: 'zaman_asimi', sinif: 'transient' }, 'zaman_asimi', 'transient', true],
+      [422, { ok: false, code: 'E_RECIPIENT_SUPPRESSED', sinif: 'recipient' }, 'E_RECIPIENT_SUPPRESSED', 'recipient', false],
+      [400, { ok: false, code: 'gecersiz_istek', sinif: 'permanent' }, 'gecersiz_istek', 'permanent', false],
+      [404, 'bulunamadı', 'http_404', 'transient', true],
+      [502, { ok: false, code: 'sahip@ornek.com reddedildi', sinif: 'x' }, 'http_502', 'transient', true],
+      [200, { ok: true }, 'no_id', 'transient', true],
+    ];
+    for (const [status, body, code, errorClass, retryable] of cases) {
+      setHttpFetch(answer(status, body));
+      const err = await cf().send(message).catch((e: unknown) => e);
+      expect(err).toMatchObject({ name: 'EmailSendError', code, errorClass, retryable });
+      expect(String((err as Error).message)).not.toContain('ornek.com');
+    }
+    setHttpFetch(async () => {
+      throw new TypeError('fetch failed');
+    });
+    await expect(cf().send(message)).rejects.toMatchObject({ code: 'network', errorClass: 'transient' });
   });
 });
 

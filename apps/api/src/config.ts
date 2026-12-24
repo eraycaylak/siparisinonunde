@@ -1,6 +1,6 @@
 // Ortam değişkenleri (14 §3), Zod ile doğrulanır.
 
-import { MOCK_SHARED_WA_DISPLAY_PHONE } from '@siparis/core';
+import { EMAIL_PROVIDERS, type EmailProviderName, MOCK_SHARED_WA_DISPLAY_PHONE } from '@siparis/core';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 
@@ -65,12 +65,21 @@ export const configSchema = z.object({
   NETGSM_PASSWORD: optionalString,
   NETGSM_HEADER: optionalString,
   /**
-   * E-posta kanalı (18 §3): `mock` hiçbir e-posta göndermez (geliştirme/test; canlıda uyarı üretir), `resend` HTTP
-   * API'siyle gönderir. Kanal "sessizce yutmaz": yapılandırılmamışken çağrı `skipped` döner, `log.error` yazar ve
-   * uyarı kanalına (`email_not_configured`) düşer. Bağlanacak akışlar: lead bildirimi, KVKK başvurusu, parola
-   * sıfırlama, fatura (docs/18 §3 "Hangi akışlar").
+   * E-posta kanalı (18 §3): `mock` hiçbir e-posta göndermez (geliştirme/test; canlıda uyarı üretir), `cloudflare`
+   * Worker'ın iç ucundan Cloudflare Email Service ile (canlı ortam; anahtar yok), `resend` HTTP API'siyle gönderir.
+   * `cloudflare` için üretimde HİÇBİR açılış koşulu yoktur (productionConfigErrors): alan adı gönderime alınmamış
+   * olsa da süreç açılır, e-postalar giden kutusunda bekler (14 §12.6). Verilmezse loadConfig seçer:
+   * EMAIL_GATEWAY_URL doluysa `cloudflare`, değilse `mock`.
    */
-  EMAIL_PROVIDER: z.enum(['mock', 'resend']).default('mock'),
+  EMAIL_PROVIDER: z.enum(EMAIL_PROVIDERS).optional(),
+  /**
+   * cloudflare: Worker'ın iç ucu. Canlıda container'a EMAIL_PROVIDER yerine BU verilir (deploy/cloudflare/src/mode.ts):
+   * dağıtımda container yeni ortamla ama ESKİ imajla açılabilir ve `cloudflare` değerini tanımayan eski imaj
+   * yapılandırma hatasıyla hiç açılmazdı; tanımadığı değişkeni ise yok sayar.
+   */
+  EMAIL_GATEWAY_URL: optionalString.refine((v) => v === undefined || /^https?:\/\/[^\s]+$/.test(v), {
+    message: 'EMAIL_GATEWAY_URL http:// ya da https:// ile başlamalı',
+  }),
   /** Gönderici adresi (`Ad <adres@alan>` ya da yalın adres). `resend` için zorunlu; alan adının doğrulanmış olması gerekir. */
   EMAIL_FROM: optionalString.refine((v) => v === undefined || /^[^<>@\s]+@[^<>@\s.]+\.[^<>@\s]+$|^[^<>]{1,64}<[^<>@\s]+@[^<>@\s.]+\.[^<>@\s]+>$/.test(v), {
     message: 'EMAIL_FROM geçerli bir e-posta adresi ya da "Ad <adres@alan.tld>" biçiminde olmalı',
@@ -127,7 +136,9 @@ export const configSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 
-export type Config = Omit<z.infer<typeof configSchema>, 'ADMIN_TOTP_REQUIRED'> & {
+export type Config = Omit<z.infer<typeof configSchema>, 'ADMIN_TOTP_REQUIRED' | 'EMAIL_PROVIDER'> & {
+  /** Çözülmüş değer (verilmediyse EMAIL_GATEWAY_URL'e göre) */
+  EMAIL_PROVIDER: EmailProviderName;
   /** Çözülmüş değer (varsayılan NODE_ENV'e göre) */
   ADMIN_TOTP_REQUIRED: boolean;
   /** Web Push açık mı (VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY + VAPID_SUBJECT dolu) */
@@ -233,7 +244,7 @@ export function productionConfigWarnings(
   if (c.WA_DEFAULT_PROVIDER === 'mock') out.push('WA_DEFAULT_PROVIDER=mock: yeni WhatsApp hesapları taklit sağlayıcıyla açılır');
   if (c.EMAIL_PROVIDER === 'mock') {
     out.push(
-      'EMAIL_PROVIDER=mock: hiçbir e-posta gönderilmez (lead bildirimi, KVKK başvurusu, parola sıfırlama, fatura). Çağrılar `skipped` döner ve uyarı kanalına düşer; sessizce yutulmaz (18 §3)',
+      'EMAIL_PROVIDER=mock: hiçbir e-posta gönderilmez (karşılama, parola sıfırlama, kurulum hatırlatması). Giden kutusunda bekler ve uyarı kanalına düşer; sessizce yutulmaz (18 §3)',
     );
   }
   return out;
@@ -272,6 +283,8 @@ export function channelDelivers(
   // `undefined !== 'mock'` doğru çıkıp kanal "teslim ediyor" sanılırdı (fail-open). Eksik yapılandırma yalan
   // değil sessizlik üretir: teslim etmiyor sayılır.
   if (!provider) return false;
+  // E-posta simülatörü yoktur: dev dağıtımında da mock e-posta hiçbir yere gitmez, "gönderdik" denemez
+  if (channel === 'email' && provider === 'mock') return c.NODE_ENV !== 'production';
   return provider !== 'mock' || mockDelivers(c);
 }
 
@@ -313,6 +326,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   return {
     ...c,
     ADMIN_TOTP_REQUIRED: c.ADMIN_TOTP_REQUIRED ?? c.NODE_ENV === 'production',
+    EMAIL_PROVIDER: c.EMAIL_PROVIDER ?? (c.EMAIL_GATEWAY_URL ? 'cloudflare' : 'mock'),
     pushEnabled: isPushConfigured(c),
     cookieSecure: c.NODE_ENV === 'production' || c.APP_BASE_URL.startsWith('https://'),
     uploadDirAbs: resolve(process.cwd(), c.UPLOAD_DIR),

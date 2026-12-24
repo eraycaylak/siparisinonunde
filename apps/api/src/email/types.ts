@@ -1,27 +1,10 @@
-// E-posta sağlayıcı arayüzü: mock | resend (docs/18 §3). SMS katmanıyla (`apps/api/src/sms/`) aynı şekle sahiptir:
-// tek bir `send` sözleşmesi, sağlayıcı seçimi ortam değişkeninden (`EMAIL_PROVIDER`).
+// E-posta sağlayıcı arayüzü: mock | cloudflare | resend (docs/18 §3). SMS katmanıyla (`apps/api/src/sms/`) aynı şekle
+// sahiptir: tek bir `send` sözleşmesi, sağlayıcı seçimi ortam değişkeninden (`EMAIL_PROVIDER`).
+// Amaç listesi (`EMAIL_PURPOSES`) ve hata sınıfları `packages/core/src/enums.ts`'tedir.
 
-/**
- * E-postanın hangi akış için gönderildiği. Teşhis (log, `notifications.payload.purpose`) ve docs/18 §3'teki
- * "hangi akışlar e-postaya bağlı" tablosunun kod tarafındaki karşılığıdır.
- *
- * Akışların kendisi HENÜZ BAĞLANMADI (bu tur yalnız kanal iskeleti). Akışlar bağlandığında bu liste
- * `packages/core/src/enums.ts`'e (`SMS_PURPOSES` gibi) taşınır; şimdilik burada durur ki `packages/core`
- * kullanılmayan bir enum taşımasın.
- */
-export const EMAIL_PURPOSES = [
-  /** Pazarlama sitesindeki demo/lead formu bize haber verir (08 §2.8 satır 15). */
-  'lead_notice',
-  /** KVKK m.11 başvurusunun alındığı ve 30 günlük süre (08 §2.10). */
-  'kvkk_request',
-  /** Panel kullanıcısının parola sıfırlama bağlantısı. */
-  'password_reset',
-  /** Abonelik faturası / ödeme bildirimi (08 §6). */
-  'invoice',
-  /** Kurulum doğrulaması: kanalın çalıştığını görmek için elle gönderilen tek mesaj (docs/18 §3 "Nasıl doğrulanır"). */
-  'ops_test',
-] as const;
-export type EmailPurpose = (typeof EMAIL_PURPOSES)[number];
+import { EMAIL_PURPOSES, type EmailErrorClass, type EmailProviderName, type EmailPurpose } from '@siparis/core';
+
+export { EMAIL_PURPOSES, type EmailErrorClass, type EmailPurpose };
 
 /** Tek alıcılı e-posta. Toplu gönderim (çok alıcı) bilerek yoktur: alıcılar birbirinin adresini görmemeli. */
 export interface EmailMessage {
@@ -34,23 +17,36 @@ export interface EmailMessage {
   html?: string | undefined;
   /** Yanıtların gideceği adres; boşsa `EMAIL_REPLY_TO`, o da boşsa gönderici adresi. */
   replyTo?: string | undefined;
+  /** Hangi akış; cloudflare sağlayıcısı Worker günlüğüne yalnız bunu yazar. */
+  purpose?: EmailPurpose | undefined;
+  /**
+   * Aynı e-postanın yeniden denemelerinde DEĞİŞMEYEN anahtar (`<email_messages.id>` ya da `<id>_<belirteç satırı id>`).
+   * cloudflare: Worker aynı anahtarı ikinci kez göndermez (14 §12.7). Verilmezse sağlayıcı kendisi üretir.
+   */
+  idempotencyKey?: string | undefined;
 }
 
 export interface EmailProvider {
-  readonly name: 'mock' | 'resend';
+  readonly name: EmailProviderName;
   /** Dönen id sağlayıcı mesaj kimliğidir (teslim takibi ve destek yazışması için). */
   send(message: EmailMessage): Promise<{ id: string }>;
 }
 
-/** SMS tarafındaki `SmsSendError` ile aynı sözleşme: `retryable` kuyruk yeniden denemesini belirler. */
+/**
+ * SMS tarafındaki `SmsSendError` ile aynı sözleşme: `retryable` kuyruk yeniden denemesini belirler. `errorClass` giden
+ * kutusunun kararıdır (14 §12.6); verilmezse `retryable`'dan türetilir. İleti adres TAŞIMAZ.
+ */
 export class EmailSendError extends Error {
+  readonly errorClass: EmailErrorClass;
   constructor(
     readonly code: string,
     message: string,
     readonly retryable: boolean,
+    errorClass?: EmailErrorClass,
   ) {
     super(message);
     this.name = 'EmailSendError';
+    this.errorClass = errorClass ?? (retryable ? 'transient' : 'permanent');
   }
 }
 

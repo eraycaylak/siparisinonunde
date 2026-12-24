@@ -10,8 +10,7 @@ import { PlanMatrix } from '@/components/marketing/plan-matrix';
 import { PricingCards } from '@/components/marketing/pricing-cards';
 import { Section } from '@/components/marketing/section';
 import { FAQ } from '@/lib/faq';
-import { formatLira } from '@/lib/format';
-import { FOUNDER_DISCOUNT, FOUNDER_MONTHS, FOUNDER_SLOTS, PLANS, SETUP_FEE_TL, TRIAL_DAYS, VAT_RATE, withVat } from '@/lib/plans';
+import { FOUNDER_DISCOUNT, FOUNDER_MONTHS, FOUNDER_SLOTS, PLANS, TRIAL_DAYS, VAT_RATE } from '@/lib/plans';
 import { SITE_NAME, getSiteUrl } from '@/lib/site';
 
 export const metadata: Metadata = pageMetadata({
@@ -76,12 +75,12 @@ export default function PricingPage() {
             indirim. İndirim oranı sabittir; liste fiyatı yıllık TÜFE güncellemesine tabidir.
           </p>
           <p>
-            <strong>Biz kuralım:</strong> menünün taslağı (sen kontrol edip onaylarsın), QR stand ve paket kartı tasarımın bizden. {formatLira(SETUP_FEE_TL)} + KDV (
-            {formatLira(withVat(SETUP_FEE_TL))}) tek sefer; ilk {FOUNDER_SLOTS} işletmeye ücretsiz.
+            <strong>Kurulum:</strong> hesabını kendin açar, menünü kendin girersin; ayrıca kurulum ücreti yok. Her adımın nasıl yapılacağı panelde
+            yazar.
           </p>
           <p>
-            <strong>SMS:</strong> Müşteri doğrulama (SMS kodu) ve kritik durum SMS’leri aboneliğe dahildir: Esnaf’ta ayda 100, Pro’da 300,
-            Zincir’de şube başına 300 SMS’e kadar (adil kullanım). Aşımda seni uyarırız.
+            <strong>SMS (yakında):</strong> SMS gönderimi henüz açık değil. Açıldığında müşteri doğrulama ve kritik durum SMS’leri aboneliğe dahil
+            olacak: Esnaf’ta ayda 100, Pro’da 300, Zincir’de şube başına 300 SMS’e kadar (adil kullanım).
           </p>
           <p>
             {TRIAL_DAYS} gün ücretsiz dene, bize kart verme. Denemede WhatsApp için de kart gerekmez; kendi numaranı resmi API’ye bağlarsan
@@ -98,11 +97,11 @@ export default function PricingPage() {
       <Section id="fiyat-sss" eyebrow="SSS" title="Fiyatla ilgili sorular">
         <FaqList items={faq} />
         <div className="mt-8 flex flex-wrap gap-3">
-          <Link href="/hesaplayici" className={buttonVariants({ variant: 'primary', size: 'lg' })}>
-            Ne kadar tasarruf ederim?
+          <Link href="/panel/kayit" className={buttonVariants({ variant: 'primary', size: 'lg' })}>
+            {TRIAL_DAYS} gün ücretsiz dene
           </Link>
-          <Link href="/demo" className={buttonVariants({ variant: 'secondary', size: 'lg' })}>
-            Demo iste
+          <Link href="/hesaplayici" className={buttonVariants({ variant: 'secondary', size: 'lg' })}>
+            Ne kadar tasarruf ederim?
           </Link>
         </div>
       </Section>

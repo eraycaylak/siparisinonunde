@@ -248,6 +248,23 @@ test('duman testi kırmızıysa GERİ ALMADAN ÖNCE container tanısı yazılır
   assert.ok(/containers info[\s\S]*jq 'try \{id, name/.test(adim), '`containers info` çıktısı jq beyaz listesinden geçmeli');
 });
 
+test('E-posta alan adı adımı dağıtımı HİÇBİR koşulda düşürmez ve duman testinden sonra koşar', () => {
+  const text = src(CF);
+  const bas = text.indexOf('- name: E-posta gönderimi (Email Sending) alan adı durumu');
+  const duman = text.indexOf('- name: Duman testi\n');
+  const tani = text.indexOf('- name: Duman testi kırmızı → container tanısı');
+  assert.ok(bas > 0, 'e-posta alan adı adımı yok');
+  // Duman testinden SONRA: alan adı hazır değilken sürüm doğrulaması gecikmez, geri alma koşullarına karışmaz
+  assert.ok(duman < bas && bas < tani, 'e-posta adımı duman testi ile tanı adımı arasında olmalı');
+  const adim = text.slice(bas, text.indexOf('# Duman testi kırmızıysa GERİ ALMADAN ÖNCE', bas));
+  assert.ok(has(adim, 'continue-on-error: true'), 'e-posta adımı iş akışının sonucunu değiştirmemeli');
+  assert.ok(has(adim, "if: ${{ env.MODE == 'domain' }}"), 'gizli staging alan adına dokunmamalı');
+  assert.ok(/timeout-minutes:\s*[1-5]\n/.test(adim), 'adım süreyle sınırlı olmalı');
+  for (const satir of adim.split('\n').filter((l) => l.includes('npx wrangler'))) assert.match(satir, /timeout \d+ npx wrangler/, `süre sınırı yok → ${satir.trim()}`);
+  assert.ok(!has(adim, 'exit 1') && !has(adim, '::error'), 'alan adı hazır değilken hata değil uyarı yazılmalı');
+  assert.ok(has(adim, '::warning'), 'elle yapılacak adım uyarı olarak yazılmalı');
+});
+
 test('Cloudflare duman testi İMAJA gömülü commit\'i de arar (ortam etiketi tek başına eski kodu gizleyebilir)', () => {
   // APP_VERSION container'a başlarken Worker'dan gelir: imaj eski kalsa bile yeni SHA görünür. imageVersion
   // (Dockerfile ARG/ENV IMAGE_VERSION ← prepare-config image_vars) imajın kendisini kanıtlar.

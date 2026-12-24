@@ -234,8 +234,10 @@ export const users = pgTable(
     email: text('email'),
     /** E.164 */
     phone: text('phone'),
+    /** E-postadaki bağlantıyla doğrulandığı an; adres değişince boşalır — 0909 (14 §12.3) */
+    emailVerifiedAt: tstz('email_verified_at'),
     name: text('name').notNull(),
-    /** scrypt (apps/api/src/lib/password.ts biçimi); kurye magic link kullanıyorsa boş olabilir */
+    /** scrypt (apps/api/src/lib/password.ts biçimi); kurye magic link kullanıyorsa ya da yeni sahip parolasını henüz belirlemediyse boştur */
     passwordHash: text('password_hash'),
     isPlatformAdmin: boolean('is_platform_admin').notNull().default(false),
     platformRole: text('platform_role').$type<PlatformRole>(),

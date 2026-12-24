@@ -60,6 +60,17 @@ test('gizli staging: routes yok (yalnız workers.dev), SEED_MODE=demo, kendi ver
   assert.equal(s2.containers[0].image_vars.NEXT_PUBLIC_SUPPORT_WHATSAPP, '');
 });
 
+test('e-posta bağlaması: canlıda yalnız bizim gönderen adresimiz, alıcı kısıtı yok; gizli staging\'de HİÇ dağıtılmaz', () => {
+  const canli = buildConfig(base(), { url: 'https://yemekgelsin.net' });
+  assert.deepEqual(canli.send_email, [{ name: 'EPOSTA', allowed_sender_addresses: ['bilgi@yemekgelsin.net'] }]);
+  // Bağlamanın izin verdiği adres ile Worker'ın kullandığı adres ayrışırsa HER gönderim E_SENDER_NOT_VERIFIED ile düşer
+  assert.equal(canli.send_email[0].allowed_sender_addresses[0], canli.vars.EMAIL_FROM_ADDRESS);
+  assert.equal(canli.vars.EMAIL_FROM_NAME, 'Yemek Gelsin');
+  assert.equal(canli.vars.EMAIL_REPLY_TO, 'destek@yemekgelsin.net');
+  const staging = buildConfig(base(), { url: STAGING_URL, mode: 'staging' });
+  assert.equal('send_email' in staging, false);
+});
+
 test('hatalı girdiler reddedilir', () => {
   assert.throws(() => buildConfig(base(), { url: 'http://yemekgelsin.net' }), /Geçersiz adres/);
   assert.throws(() => buildConfig(base(), { url: 'https://yemekgelsin.net', mode: 'staging' }), /yalnız workers\.dev/);

@@ -8,6 +8,7 @@ import { waAccounts, waWebhookEvents, type Database } from '@siparis/db';
 import { eq } from 'drizzle-orm';
 import { alert } from '../../lib/alert';
 import { enqueueJob } from '../../lib/jobs';
+import { safeErrorText } from '../../lib/log';
 import { getWaProvider, providerForAccount, type WaAccountRow } from '../../wa/registry';
 import { processWaEvents, type EngineDeps, type ProcessEventsSummary } from './engine';
 import { processSharedEvents } from './shared-router';
@@ -54,7 +55,7 @@ export async function processWebhookEvent(deps: EngineDeps, webhookEventId: stri
     } catch (err) {
       await deps.db
         .update(waWebhookEvents)
-        .set({ error: (err instanceof Error ? err.message : String(err)).slice(0, 500) })
+        .set({ error: safeErrorText(err).slice(0, 500) })
         .where(eq(waWebhookEvents.id, row.id));
       throw err;
     }
@@ -108,7 +109,7 @@ export async function processWebhookEvent(deps: EngineDeps, webhookEventId: stri
   } catch (err) {
     await deps.db
       .update(waWebhookEvents)
-      .set({ error: (err instanceof Error ? err.message : String(err)).slice(0, 500) })
+      .set({ error: safeErrorText(err).slice(0, 500) })
       .where(eq(waWebhookEvents.id, row.id));
     throw err;
   }

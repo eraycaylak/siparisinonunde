@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { SETTINGS_NAV, isActive, isPathAllowed, navForRole, settingsForRole } from './nav-config';
 
 describe('panel rol görünürlüğü', () => {
-  it('mutfak yalnız canlı ve menü', () => {
-    expect(navForRole('kitchen').map((i) => i.href)).toEqual(['/panel', '/panel/menu']);
+  it('mutfak yalnız canlı, menü ve yardım', () => {
+    expect(navForRole('kitchen').map((i) => i.href)).toEqual(['/panel', '/panel/menu', '/panel/yardim']);
   });
   it('kasiyer ayar ve rapor görmez', () => {
     expect(isPathAllowed('/panel/siparisler', 'cashier')).toBe(true);
@@ -32,7 +32,7 @@ describe('panel rol görünürlüğü', () => {
     // Kasiyer ve mutfak diğer ayarları görmez (yalnız kendi hesabı ve bu cihaz), ana menüleri değişmez
     expect(settingsForRole('kitchen').map((i) => i.href)).toEqual(['/panel/ayarlar/bildirimler/cihaz', '/panel/ayarlar/guvenlik']);
     expect(isPathAllowed('/panel/ayarlar', 'cashier')).toBe(false);
-    expect(navForRole('kitchen').map((i) => i.href)).toEqual(['/panel', '/panel/menu']);
+    expect(navForRole('kitchen').map((i) => i.href)).toEqual(['/panel', '/panel/menu', '/panel/yardim']);
   });
   it('Ayarlar › Bu cihazda bildirimler (Web Push): kurye hariç tüm roller; müşteri bildirimleri ayarı yine yalnız sahip/yönetici', () => {
     const DEVICE = '/panel/ayarlar/bildirimler/cihaz';

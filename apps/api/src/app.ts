@@ -16,6 +16,7 @@ import { authPlugin } from './plugins/auth';
 import { registerErrorHandler } from './plugins/error-handler';
 import { impersonationAuditPlugin } from './plugins/impersonation-audit';
 import adminRoutes from './routes/admin/index';
+import accountRoutes from './routes/account';
 import authRoutes from './routes/auth';
 import courierRoutes from './routes/courier/index';
 import devRoutes from './routes/dev/index';
@@ -105,6 +106,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
 
   await app.register(healthRoutes, { prefix: API_PREFIX });
   await app.register(authRoutes, { prefix: `${API_PREFIX}/auth` });
+  await app.register(accountRoutes, { prefix: `${API_PREFIX}/auth` });
 
   // Storefront (herkese açık)
   await app.register(storefrontRoutes, { prefix: `${API_PREFIX}/store` });

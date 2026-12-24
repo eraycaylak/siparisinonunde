@@ -269,12 +269,13 @@ describe('jobs', () => {
 });
 
 describe('worker şeritleri, kapanış ve sağlık ucu', () => {
-  it('varsayılan şeritler: WhatsApp ve SMS işleri ana şeritten ayrı', async () => {
+  it('varsayılan şeritler: WhatsApp, SMS ve e-posta işleri ana şeritten ayrı', async () => {
     await ctx.db.delete(jobs);
     const samples: [string, string][] = [
       ['wa-outbound', 'wa.send'],
       ['notify', 'platform.alert'],
       ['notify', 'sms.send'],
+      ['notify', 'email.send'],
       ['notify', 'order.alarm_step'],
       ['notify', 'order.notify_customer'],
       ['cron', 'cron.retention'],
@@ -290,6 +291,7 @@ describe('worker şeritleri, kapanış ve sağlık ucu', () => {
       main: ['cron.retention', 'order.alarm_step', 'order.notify_customer', 'wa.inbound'],
       whatsapp: ['platform.alert', 'wa.send'],
       sms: ['sms.send'],
+      email: ['email.send'],
     });
     await ctx.db.delete(jobs);
   });

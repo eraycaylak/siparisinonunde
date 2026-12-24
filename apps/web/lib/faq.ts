@@ -1,7 +1,7 @@
 // SSS (05 C.3.4; kısa cevaplar). Hitap "sen" (05 C.3). "Aynı numarada başka dükkanlar" sorusu O2 ile kaldırıldı
 // (00 §12a madde 11: tek numarada çok dükkan izlenimi dizin/pazaryeri görünümüdür). 12.12.2026: "meta-ucreti",
 // "kart-ekleme" ve "kurulum-suresi" cevapları link modelini varsayılan, ortak numarayı geçiş dönemi olarak anlatır; menüyü
-// ekip girmez, taslağını hazırlar (00 §9 "Platform künyesi…" madde 8). Fiyat/SMS kotası kararından (00 §13 madde 17)
+// işletme girer (00 §9 "Platform künyesi…" madde 8, §12a madde 12). Fiyat/SMS kotası kararından (00 §13 madde 17)
 // sonra O7'de bütünüyle yeniden yazılır.
 
 export interface FaqItem {
@@ -44,7 +44,8 @@ export const FAQ: readonly FaqItem[] = [
   {
     id: 'whatsappsiz',
     q: 'Müşterimin WhatsApp’ı yoksa?',
-    a: 'Web menüden sipariş verir, telefonuna gelen SMS koduyla siparişini doğrular. Siparişin durumunu takip linkinden izler; “onaylandı” ve “iptal” gibi önemli durumlar ona SMS ile de gider. WhatsApp’ta bir arıza olursa aynı yol kendiliğinden devreye girer, yani siparişin durmaz. Bu SMS’ler aboneliğine dahildir (Esnaf’ta ayda 100, Pro’da 300, Zincir’de şube başına 300 SMS’e kadar).',
+    // SMS canlıda henüz açık değil (18 §2): açılınca "telefonuna gelen SMS koduyla doğrular" cevabı geri gelir
+    a: 'Şimdilik seni arar; siparişini panele sen girersin. Web menüden verilen sipariş WhatsApp mesajıyla doğrulanıyor. SMS koduyla doğrulama yakında açılacak: müşterin WhatsApp’sız da sipariş verebilecek, bu SMS’ler aboneliğine dahil olacak (Esnaf’ta ayda 100, Pro’da 300, Zincir’de şube başına 300 SMS’e kadar).',
   },
   {
     id: 'pazaryeri',
@@ -54,7 +55,7 @@ export const FAQ: readonly FaqItem[] = [
   {
     id: 'kacirirsam',
     q: 'Siparişi kaçırırsam ne olur?',
-    a: 'Yeni sipariş panelde sesli uyarıyla düşer. 2 dakikada onaylanmazsa telefonuna WhatsApp’tan, 5. dakikada SMS’le uyarı gelir. 10. dakikada müşterine “işletme henüz onaylamadı” bilgisi gider; 15 dakikada yanıt verilmezse sipariş iptal edilir ve müşterine özürle birlikte telefon numaran iletilir. İptal süresini 10–30 dakika arasında ayarlayabilirsin; müşteriye bilgi her zaman iptalden en az 5 dakika önce gider.',
+    a: 'Yeni sipariş panelde sesli uyarıyla düşer. 2 dakikada onaylanmazsa telefonuna WhatsApp’tan uyarı gelir. 10. dakikada müşterine “işletme henüz onaylamadı” bilgisi gider; 15 dakikada yanıt verilmezse sipariş iptal edilir ve müşterine özürle birlikte telefon numaran iletilir. İptal süresini 10–30 dakika arasında ayarlayabilirsin; müşteriye bilgi her zaman iptalden en az 5 dakika önce gider.',
   },
   {
     id: 'odeme',
@@ -69,7 +70,7 @@ export const FAQ: readonly FaqItem[] = [
   {
     id: 'kurulum-suresi',
     q: 'Kurulum ne kadar sürer?',
-    a: 'Sipariş sayfan ve QR’ın hesabı açınca hazırdır, WhatsApp tarafında beklemen gerekmez; asıl süreyi menünün büyüklüğü belirler. İstersen menünün taslağını biz hazırlarız; sen panelde kontrol edip onaylarsın.',
+    a: 'Sipariş sayfan ve QR’ın hesabı açınca hazırdır, WhatsApp tarafında beklemen gerekmez; asıl süreyi menünün büyüklüğü ve künye için gereken belgeler (vergi levhası, KEP adresi, oda kaydı) belirler. Her adımın nasıl yapılacağı panelde yazar. Zorunlu adımlar tamamsa yayın onayını verdiğinde sayfan yayına çıkar; bizim onayımızı beklemezsin.',
   },
   {
     id: 'taahhut',

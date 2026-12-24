@@ -532,6 +532,7 @@ describe('saklama: imha tutanağı retention_runs ve admin sağlık göstergesi 
       'retention.technical.notifications',
       'retention.technical.storefront_link_tokens',
       'retention.technical.courier_login_links',
+      'retention.technical.account_tokens',
       'retention.technical.sessions',
       'retention.locations',
       'retention.media',
@@ -559,11 +560,11 @@ describe('saklama: imha tutanağı retention_runs ve admin sağlık göstergesi 
     expect(await ctx.db.select().from(retentionRuns).where(eq(retentionRuns.id, ancient!.id))).toHaveLength(1);
 
     // Admin özeti: taze ve hatasız koşu → alarm yok
-    const ok = await loadOverview(ctx.db);
+    const ok = await loadOverview(ctx.db, ctx.config);
     expect(ok.retention).toMatchObject({ error: null, stale: false, alert: false });
     expect(ok.retention.lastRunAt).not.toBeNull();
     // 48 saat sonra hâlâ yeni koşu yoksa → alarm
-    const late = await loadOverview(ctx.db, new Date(Date.now() + 49 * 3600_000));
+    const late = await loadOverview(ctx.db, ctx.config, new Date(Date.now() + 49 * 3600_000));
     expect(late.retention).toMatchObject({ stale: true, alert: true });
     // Son koşu hatalıysa → alarm (hata metni görünür)
     const now = new Date(Date.now() + 1_000);
@@ -575,7 +576,7 @@ describe('saklama: imha tutanağı retention_runs ve admin sağlık göstergesi 
       durationMs: 0,
       error: '1 adım başarısız: retention.leads',
     });
-    const failed = await loadOverview(ctx.db, new Date(Date.now() + 2_000));
+    const failed = await loadOverview(ctx.db, ctx.config, new Date(Date.now() + 2_000));
     expect(failed.retention).toMatchObject({ error: '1 adım başarısız: retention.leads', stale: false, alert: true });
     await ctx.db.delete(retentionRuns).where(and(eq(retentionRuns.jobName, RETENTION_RUN_SUMMARY), eq(retentionRuns.startedAt, now), isNull(retentionRuns.tenantId)));
   });

@@ -1,9 +1,11 @@
-// Bildirim işleri (order.received_debounced, order.notify_customer, platform.alert, sms.send, push.send) ve sipariş
+// Bildirim işleri (order.received_debounced, order.notify_customer, platform.alert, sms.send, email.send, push.send) ve sipariş
 // olayı abonelikleri (registerMessagingHooks) — dilim 3; push.send: 00 §10 alarm t=0 Web Push.
 // Bu fonksiyon hem API hem worker sürecinde çağrılır (jobs/index.ts → registerAllJobs; app.ts ve worker.ts);
 // kayıtlar ada göre tekildir (tekrar çağrı güvenli).
 
 import { registerJobHandler } from '../../lib/jobs';
+import { EMAIL_SEND_JOB, sendOutboxEmail } from '../../services/account-email/index';
+import { registerAccountEmailRenderers } from '../../services/account-email/renderers';
 import {
   handleNotifyCustomer,
   handleReceivedDebounced,
@@ -37,6 +39,13 @@ export function registerNotifyJobs(): void {
   registerJobHandler<SmsSendPayload>('sms.send', async (payload, { db, config, log, job }) => {
     if (!payload.to || !payload.body) return;
     await handleSmsSend({ db, config, log, lastAttempt: job.attempts >= job.maxAttempts }, payload);
+  });
+
+  registerAccountEmailRenderers();
+  // Hesap e-postası (giden kutusu, 14 §12.6; ayrı şerit). Kanal/sağlayıcı hatası iş hatası DEĞİLDİR: satır bekler
+  registerJobHandler<{ emailId: string }>(EMAIL_SEND_JOB, async (payload, { db, config, log }) => {
+    if (!payload.emailId) return;
+    await sendOutboxEmail({ db, config, log }, payload.emailId);
   });
 
   // Yeni sipariş Web Push (t=0): şubeye erişen panel kullanıcılarının cihazları (ana şerit; istek başına 10 sn üst süre)

@@ -1,28 +1,29 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  ArrowRight,
   BellRing,
   Check,
   ChevronLeft,
   ChevronRight,
-  Circle,
+  CircleHelp,
   Clock,
   ClipboardList,
   ExternalLink,
   MessageCircle,
   MessageCircleOff,
-  PartyPopper,
   QrCode,
   Rocket,
   ShoppingBag,
   UtensilsCrossed,
 } from 'lucide-react';
-import type { OnboardingStatus, OnboardingStepCode } from '@siparis/core/settings/contracts';
-import { AlertTriangleIcon } from './icons';
+import { ONBOARDING_STEPS, type OnboardingStatus, type OnboardingStepCode } from '@siparis/core/settings/contracts';
+import { AccountEmailCard } from '@/components/auth/account-email-card';
 import { BusinessForm } from '@/components/settings/business-form';
 import { HoursEditor } from '@/components/settings/hours-editor';
 import { PaymentForm } from '@/components/settings/branch-options';
@@ -30,17 +31,21 @@ import { ZonesManager } from '@/components/settings/zones-manager';
 import { SETTINGS_KEYS, useBranchId, useBranchSettings, useOnboarding, useUpdateBranch } from '@/components/settings/api';
 import { LocationPicker, type LatLng } from '@/components/settings/map/location-picker';
 import { Section, SettingsError, SettingsLoading } from '@/components/settings/settings-shell';
-import { publicStorefrontUrl } from '@/components/settings/urls';
 import { QrDownloadLinks, qrDownloadHref } from '@/components/whatsapp/shop-qr';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { StatusBadge } from '@/components/ui/status-badge';
+import { SIGNUP_DONE_PATH, mustSetPassword } from '@/lib/account';
 import { apiFetch, errorMessage } from '@/lib/api';
 import { currentRole, ME_QUERY_KEY, useMe } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { formatPhone } from '@/lib/format';
+import { nextStep, publishState } from '@/lib/setup-progress';
+import { PublishStep } from './publish-step';
+import { Published } from './published';
+import { StepGuide } from './step-guide';
 
 const STEP_ICONS: Record<OnboardingStepCode, typeof Check> = {
   business_info: ClipboardList,
@@ -52,32 +57,97 @@ const STEP_ICONS: Record<OnboardingStepCode, typeof Check> = {
   go_live: Rocket,
 };
 
-/** Onboarding sihirbazı (04 §3, P-38): ilerleme çubuğu, adım formları gömülü, WhatsApp'sız başla, test siparişi, canlıya geç. */
+/** Adrese yazılan adım (?adim=menu): yardım sayfası ve geri dönüşler doğru adımı açar. */
+function stepFromUrl(): OnboardingStepCode | null {
+  const v = new URLSearchParams(window.location.search).get('adim');
+  return (ONBOARDING_STEPS as readonly string[]).includes(v ?? '') ? (v as OnboardingStepCode) : null;
+}
+
+/**
+ * Kurulum sihirbazı (04 §3, P-38; 14 §12.1 satır 4–7): her adımda "bu ne / neden / nasıl / nereden", sıradaki TEK adım,
+ * sonda sahibin yayın onayı ve "yayındasınız" ekranı. Hiçbir adım platform ekibini beklemez.
+ */
 export function OnboardingWizard() {
-  const q = useOnboarding();
+  const router = useRouter();
+  const me = useMe();
+  // Bekleyen iş varken (e-posta gidecek ya da onaylı sayfa yayına çıkacak) durum kendiliğinden yenilenir
+  const q = useOnboarding(true, {
+    // Menü gibi ayrı sayfada tamamlanan adım dönüşte hemen görünsün (önbellek eski olabilir)
+    refetchOnMount: 'always',
+    refetchInterval: (query) => {
+      const d = query.state.data;
+      return d && (d.account?.welcomeEmail === 'pending' || publishState(d) === 'waiting') ? 10_000 : false;
+    },
+  });
   const qc = useQueryClient();
   const [current, setCurrent] = useState<OnboardingStepCode | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const wasLive = useRef<boolean | null>(null);
   const [celebrate, setCelebrate] = useState(false);
 
-  // İlk açılışta kalınan adım: ilk tamamlanmamış adım
+  const needsPassword = mustSetPassword(q.data?.account);
+  const live = q.data ? q.data.webLiveAt !== null : null;
+
+  // Parola ne ekranda ne e-postayla belirlenebildiyse önce o (14 §12.1 satır 3): kimse parolasız kalıp kilitlenmesin
   useEffect(() => {
-    if (q.data && !current) {
-      const first = q.data.steps.find((s) => !s.done)?.code ?? 'go_live';
-      setCurrent(first);
+    if (needsPassword) router.replace(SIGNUP_DONE_PATH);
+  }, [needsPassword, router]);
+
+  // İlk açılış: adreste adım varsa o, yoksa sıradaki tek adım
+  useEffect(() => {
+    if (q.data && q.isFetchedAfterMount && !current) setCurrent(stepFromUrl() ?? nextStep(q.data)?.step ?? 'go_live');
+  }, [q.data, q.isFetchedAfterMount, current]);
+
+  // Sayfa bu ekran açıkken yayına çıktıysa (onayla ya da kendiliğinden) "yayındasınız" ekranı
+  useEffect(() => {
+    if (live === null) return;
+    if (wasLive.current === false && live) {
+      setCelebrate(true);
+      setCurrent('go_live');
+      window.scrollTo({ top: 0 });
+      void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
     }
-  }, [q.data, current]);
+    wasLive.current = live;
+  }, [live, qc]);
+
+  // Dar ekranda adım şeridi kaydırılır: etkin adım görünür kalsın
+  useEffect(() => {
+    const nav = navRef.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="step"]');
+    if (nav && active) nav.scrollTo({ left: active.offsetLeft - 16 });
+  }, [current]);
 
   const refresh = () => void qc.invalidateQueries({ queryKey: SETTINGS_KEYS.onboarding });
 
-  if (q.isPending) return <SettingsLoading rows={3} />;
-  if (q.isError) return <SettingsError error={q.error} onRetry={() => void q.refetch()} />;
+  if (q.isError && !q.data) return <SettingsError error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data || needsPassword || !current) return <SettingsLoading rows={3} />;
   const status = q.data;
   const idx = Math.max(0, status.steps.findIndex((s) => s.code === current));
   const step = status.steps[idx]!;
+  const next = nextStep(status);
   const pct = Math.round((status.doneCount / status.totalCount) * 100);
-  const go = (delta: number) => setCurrent(status.steps[Math.min(status.steps.length - 1, Math.max(0, idx + delta))]!.code);
 
-  if (celebrate) return <Congrats status={status} />;
+  const goTo = (code: OnboardingStepCode) => {
+    setCelebrate(false);
+    setCurrent(code);
+    // Adım değişince okuma yeri başa döner; ekran okuyucu yeni başlığı duyar
+    window.requestAnimationFrame(() => {
+      headingRef.current?.scrollIntoView({ block: 'start' });
+      headingRef.current?.focus({ preventScroll: true });
+    });
+  };
+
+  if (celebrate) {
+    return (
+      <div className="mx-auto w-full max-w-3xl">
+        <Published status={status} as="h1" onTestOrder={() => goTo('test_order')} />
+      </div>
+    );
+  }
+
+  const emailCard = status.account ? <AccountEmailCard account={status.account} email={me.data?.user.email ?? null} /> : null;
+  const emailFailed = status.account?.welcomeEmail === 'failed' && !status.account.emailVerified;
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
@@ -85,15 +155,21 @@ export function OnboardingWizard() {
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h1 className="text-2xl font-bold text-fg sm:text-3xl">İşletmenizi hazırlayalım</h1>
-            <p className="text-base text-fg-muted">Adımları istediğiniz sırayla tamamlayabilirsiniz; her değişiklik kaydedilir.</p>
+            <p className="text-base text-fg-muted">Adımları istediğiniz sırayla yapabilirsiniz. Kaydettikleriniz durur, kaldığınız yerden devam edersiniz.</p>
           </div>
-          <Link href="/panel" className={buttonVariants({ variant: 'ghost' })}>
-            Sonra devam et
-          </Link>
+          <div className="-ms-4 flex flex-wrap gap-1 sm:ms-0">
+            <Link href="/panel/yardim" className={buttonVariants({ variant: 'ghost' })}>
+              <CircleHelp aria-hidden />
+              Yardım
+            </Link>
+            <Link href="/panel" className={buttonVariants({ variant: 'ghost' })}>
+              Sonra devam et
+            </Link>
+          </div>
         </div>
         <div className="flex items-center gap-3">
           <div
-            className="h-3 flex-1 overflow-hidden rounded-full bg-surface"
+            className="h-3 flex-1 overflow-hidden rounded-full border border-border bg-surface-raised"
             role="progressbar"
             aria-label="Kurulum ilerlemesi"
             aria-valuemin={0}
@@ -108,8 +184,15 @@ export function OnboardingWizard() {
         </div>
       </div>
 
+      <NextStepBar status={status} current={step.code} onGo={goTo} />
+      {emailFailed ? emailCard : null}
+
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
-        <nav aria-label="Kurulum adımları" className="relative flex min-w-0 gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
+        <nav
+          ref={navRef}
+          aria-label="Kurulum adımları"
+          className="relative flex min-w-0 gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible"
+        >
           {status.steps.map((s, i) => {
             const Icon = STEP_ICONS[s.code];
             const active = s.code === step.code;
@@ -117,7 +200,7 @@ export function OnboardingWizard() {
               <button
                 key={s.code}
                 type="button"
-                onClick={() => setCurrent(s.code)}
+                onClick={() => goTo(s.code)}
                 aria-current={active ? 'step' : undefined}
                 className={cn(
                   'flex min-h-hit shrink-0 items-center gap-3 rounded-md border px-3 text-start text-sm font-semibold transition-colors lg:w-full',
@@ -142,62 +225,135 @@ export function OnboardingWizard() {
 
         <div className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-bold text-fg">
+            <h2 ref={headingRef} tabIndex={-1} className="scroll-mt-48 text-xl font-bold text-fg outline-none">
               {idx + 1}. {step.label}
             </h2>
-            {step.done ? <Badge variant="success">Tamam</Badge> : step.requiredForWeb ? <Badge variant="warning">Gerekli</Badge> : <Badge variant="neutral">Önerilir</Badge>}
+            {step.done ? <Badge variant="success">Tamam</Badge> : step.requiredForWeb || step.code === 'go_live' ? <Badge variant="warning">Gerekli</Badge> : <Badge variant="neutral">Önerilir</Badge>}
             {step.detail ? <span className="text-sm text-fg-muted">{step.detail}</span> : null}
           </div>
 
-          <StepBody code={step.code} status={status} onChanged={refresh} onLive={() => setCelebrate(true)} />
+          <StepBody code={step.code} status={status} onChanged={refresh} onGo={goTo} />
 
           <div className="flex flex-wrap justify-between gap-2 border-t border-border pt-4">
-            <Button variant="secondary" onClick={() => go(-1)} disabled={idx === 0}>
+            <Button variant="secondary" onClick={() => goTo(status.steps[idx - 1]!.code)} disabled={idx === 0}>
               <ChevronLeft aria-hidden />
               Geri
             </Button>
-            {idx < status.steps.length - 1 ? (
-              <Button onClick={() => go(1)}>
-                {step.done ? 'Sonraki adım' : 'Bu adımı atla'}
+            {step.done && next && next.step !== step.code ? (
+              <Button onClick={() => goTo(next.step)}>
+                Sıradaki: {status.steps.find((s) => s.code === next.step)?.label}
+                <ChevronRight aria-hidden />
+              </Button>
+            ) : idx < status.steps.length - 1 ? (
+              <Button variant={step.done ? 'primary' : 'secondary'} onClick={() => goTo(status.steps[idx + 1]!.code)}>
+                {step.done ? 'Sonraki adım' : 'Şimdilik geç'}
                 <ChevronRight aria-hidden />
               </Button>
             ) : null}
           </div>
+          {/* Yayın adımında kart zaten içeriktedir */}
+          {!emailFailed && step.code !== 'go_live' ? emailCard : null}
         </div>
       </div>
     </div>
   );
 }
 
-function StepBody({ code, status, onChanged, onLive }: { code: OnboardingStepCode; status: OnboardingStatus; onChanged: () => void; onLive: () => void }) {
+/** "Şu an yapılacak tek iş" (14 §12.8): başka adımdaysanız oraya götürür, doğru adımdaysanız onu söyler. */
+function NextStepBar({ status, current, onGo }: { status: OnboardingStatus; current: OnboardingStepCode; onGo: (code: OnboardingStepCode) => void }) {
+  const next = nextStep(status);
+  const state = publishState(status);
+  const here = next?.step === current;
+  const title = next
+    ? `Sıradaki adım: ${next.title}`
+    : state === 'live'
+      ? 'Sayfanız yayında, kurulum tamam'
+      : state === 'blocked'
+        ? 'Hesabınız şu an sipariş alamıyor'
+        : 'Onayınız tamam, sayfanız birazdan yayına çıkar';
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border-2 border-primary bg-surface-raised p-4">
+      <div className="flex min-w-0 flex-1 basis-64 flex-col gap-0.5">
+        <p className="text-base font-bold text-fg sm:text-lg">{title}</p>
+        {next && !here ? <p className="text-sm text-fg-muted">{next.text}</p> : null}
+        {next && here ? <p className="text-sm text-fg-muted">Bu adımdasınız. Nasıl yapılacağı aşağıda yazıyor.</p> : null}
+      </div>
+      {next && !here ? (
+        <Button onClick={() => onGo(next.step)}>
+          Bu adıma git
+          <ArrowRight aria-hidden />
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function StepBody({
+  code,
+  status,
+  onChanged,
+  onGo,
+}: {
+  code: OnboardingStepCode;
+  status: OnboardingStatus;
+  onChanged: () => void;
+  onGo: (code: OnboardingStepCode) => void;
+}) {
+  const step = status.steps.find((s) => s.code === code)!;
+  const guide = code === 'go_live' ? null : <StepGuide code={code} done={step.done} missing={step.missing} />;
   switch (code) {
     case 'business_info':
       return (
-        <div className="flex flex-col gap-4">
+        <>
+          {guide}
           <BranchAddressMini onSaved={onChanged} />
           <BusinessForm embedded onSaved={onChanged} />
-        </div>
+        </>
       );
     case 'menu':
-      return <MenuStep status={status} onRefresh={onChanged} />;
+      return (
+        <>
+          {guide}
+          <MenuStep status={status} onRefresh={onChanged} />
+        </>
+      );
     case 'hours':
-      return <HoursEditor onSaved={onChanged} />;
+      return (
+        <>
+          {guide}
+          <HoursEditor onSaved={onChanged} />
+        </>
+      );
     case 'zones':
       return (
-        <div className="flex flex-col gap-4">
+        <>
+          {guide}
           <ZonesManager />
           <PaymentForm onSaved={onChanged} />
-          <Button variant="secondary" onClick={onChanged} className="self-start">
-            Durumu yenile
-          </Button>
-        </div>
+        </>
       );
     case 'whatsapp':
-      return <WhatsappStep status={status} onChanged={onChanged} />;
+      return (
+        <>
+          {status.whatsapp.mode === 'shared' ? guide : null}
+          <WhatsappStep status={status} onChanged={onChanged} />
+        </>
+      );
     case 'test_order':
-      return <TestOrderStep status={status} onChanged={onChanged} />;
+      return (
+        <>
+          {guide}
+          <TestOrderStep status={status} onChanged={onChanged} />
+        </>
+      );
     case 'go_live':
-      return <GoLiveStep status={status} onLive={onLive} onChanged={onChanged} />;
+      if (publishState(status) === 'live') return <Published status={status} onTestOrder={() => onGo('test_order')} />;
+      return (
+        <>
+          {publishState(status) === 'blocked' ? null : <StepGuide code="approval" done={status.publish.approvedAt !== null} />}
+          <PublishStep status={status} onGo={onGo} />
+        </>
+      );
   }
 }
 
@@ -253,21 +409,17 @@ function BranchAddressMini({ onSaved }: { onSaved: () => void }) {
 function MenuStep({ status, onRefresh }: { status: OnboardingStatus; onRefresh: () => void }) {
   const step = status.steps.find((s) => s.code === 'menu')!;
   return (
-    <Section title="Menünüzü ekleyin" description="Kategori ve ürünleri fiyatlarıyla girin. 15 ürünlük bir menü birkaç dakikada girilir.">
-      <p className="text-base text-fg">{step.done ? `${step.detail}. İstediğiniz zaman menü sayfasından değiştirebilirsiniz.` : 'Henüz aktif ürün yok.'}</p>
+    <Section title="Menünüz" description="Menü ayrı sayfada düzenlenir; bitince üstteki “Kuruluma devam et” ile buraya dönersiniz.">
+      <p className="text-base text-fg">{step.done ? `${step.detail}. İstediğiniz zaman değiştirebilirsiniz.` : 'Henüz aktif ürün yok.'}</p>
       <div className="flex flex-wrap gap-2">
         <Link href="/panel/menu" className={buttonVariants({ variant: step.done ? 'secondary' : 'primary', size: 'lg' })}>
           <UtensilsCrossed aria-hidden />
-          Menüyü düzenle
+          {step.done ? 'Menüyü düzenle' : 'Menüye ürün ekle'}
         </Link>
         <Button variant="ghost" size="lg" onClick={onRefresh}>
           Kontrol et
         </Button>
       </div>
-      <p className="text-sm text-fg-muted">
-        Menünüz kalabalıksa fotoğrafını ekibimize gönderin; taslağını dosya olarak hazırlayalım. Dosyayı Menü sayfasındaki “İçe aktar” ile yükler,
-        ürünleri ve fiyatları kontrol edip siz onaylarsınız.
-      </p>
     </Section>
   );
 }
@@ -426,8 +578,8 @@ function TestOrderStep({ status, onChanged }: { status: OnboardingStatus; onChan
       <ol className="grid gap-3 sm:grid-cols-3">
         {[
           { n: 1, t: 'Test siparişi oluştur', d: 'Menünüzdeki ilk üründen bir sipariş.' },
-          { n: 2, t: 'Sesi duy', d: 'Canlı ekranda “Vardiyayı başlat”a basın; kart kırmızı yanıp söner.' },
-          { n: 3, t: 'Onayla’ya bas', d: 'Onaylayınca müşteri tarafı “Onaylandı” bilgisini alır.' },
+          { n: 2, t: 'Sesi duy', d: 'Canlı ekranda “Siparişleri almaya başla”ya dokunun.' },
+          { n: 3, t: '“Onayla”ya bas', d: 'Kartta süre yazar (ör. “Onayla · 30 dk”).' },
         ].map((s) => (
           <li key={s.n} className="flex flex-col gap-1 rounded-md bg-surface p-3">
             <span className="flex size-8 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-fg">{s.n}</span>
@@ -458,96 +610,5 @@ function TestOrderStep({ status, onChanged }: { status: OnboardingStatus; onChan
         ) : null}
       </div>
     </Section>
-  );
-}
-
-function GoLiveStep({ status, onLive, onChanged }: { status: OnboardingStatus; onLive: () => void; onChanged: () => void }) {
-  const me = useMe();
-  const qc = useQueryClient();
-  const isOwner = currentRole(me.data) === 'owner';
-  const [busy, setBusy] = useState(false);
-  const checklist = useMemo(
-    () => status.steps.filter((s) => s.code !== 'go_live').map((s) => ({ label: s.label, done: s.done, required: s.requiredForWeb, missing: s.missing })),
-    [status.steps],
-  );
-  async function goLive() {
-    setBusy(true);
-    try {
-      await apiFetch('/panel/onboarding/go-live', { method: 'POST' });
-      await qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
-      onChanged();
-      onLive();
-    } catch (err) {
-      toast.error(errorMessage(err, 'Canlıya geçilemedi.'));
-    } finally {
-      setBusy(false);
-    }
-  }
-  const live = status.liveAt != null;
-  const webLive = status.webLiveAt != null;
-  return (
-    <Section title="Canlıya geç" description="Zorunlu adımlar tamamsa mağazanız web siparişine açılır; WhatsApp bağlı ve test siparişi verilmişse tam canlıya geçersiniz.">
-      <ul className="flex flex-col gap-2">
-        {checklist.map((c) => (
-          <li key={c.label} className="flex items-start gap-3">
-            <span
-              className={cn(
-                'mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border',
-                c.done ? 'border-success bg-success text-success-fg' : c.required ? 'border-destructive text-destructive' : 'border-border-strong text-fg-muted',
-              )}
-            >
-              {c.done ? <Check aria-hidden className="size-4" /> : c.required ? <AlertTriangleIcon /> : <Circle aria-hidden className="size-3" />}
-            </span>
-            <span className="flex flex-col">
-              <span className="font-semibold text-fg">
-                {c.label}
-                {!c.done ? <span className="ms-2 text-sm font-normal text-fg-muted">{c.required ? 'Zorunlu' : 'Önerilir'}</span> : null}
-              </span>
-              {!c.done && c.missing.length ? <span className="text-sm text-fg-muted">{c.missing.join(', ')}</span> : null}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {live ? (
-        <p className="font-semibold text-success">İşletmeniz canlıda.</p>
-      ) : webLive ? (
-        <p className="text-sm text-fg">Web siparişine açıksınız. {status.missingForFull.length ? `Tam canlı için: ${status.missingForFull.join('; ')}` : ''}</p>
-      ) : null}
-      {isOwner ? (
-        <Button size="xl" onClick={() => void goLive()} loading={busy} disabled={!status.canGoLiveWeb || live}>
-          <Rocket aria-hidden />
-          {live ? 'Canlıdasınız' : webLive && status.canGoLiveFull ? 'Tam canlıya geç' : 'Canlıya geç'}
-        </Button>
-      ) : (
-        <p className="text-sm font-semibold text-fg">Canlıya geçişi işletme sahibi yapar.</p>
-      )}
-      {!status.canGoLiveWeb ? <p className="text-sm text-fg-muted">Önce zorunlu adımları tamamlayın.</p> : null}
-    </Section>
-  );
-}
-
-function Congrats({ status }: { status: OnboardingStatus }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => setUrl(publicStorefrontUrl(status.slug)), [status.slug]);
-  return (
-    <div className="mx-auto flex max-w-xl flex-col items-center gap-4 py-10 text-center">
-      <span className="flex size-16 items-center justify-center rounded-full bg-success text-success-fg">
-        <PartyPopper aria-hidden className="size-8" />
-      </span>
-      <h1 className="text-3xl font-bold text-fg">Tebrikler, yayındasınız!</h1>
-      <p className="text-base text-fg-muted">
-        Mağazanız sipariş almaya hazır. Şimdi müşterilerinize duyurun: kapıya afiş, paketlere kart, Instagram profilinize bağlantı.
-      </p>
-      {url ? <p className="break-all rounded-md bg-surface p-3 font-mono text-sm text-fg">{url}</p> : null}
-      <div className="flex flex-wrap justify-center gap-2">
-        <Link href="/panel/ayarlar/qr" className={buttonVariants({ size: 'lg' })}>
-          <QrCode aria-hidden />
-          QR ve afiş hazırla
-        </Link>
-        <Link href="/panel" className={buttonVariants({ variant: 'secondary', size: 'lg' })}>
-          Canlı siparişlere git
-        </Link>
-      </div>
-    </div>
   );
 }

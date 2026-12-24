@@ -273,6 +273,36 @@ export function weekdayNameTR(weekday: number): string {
   return WEEKDAY_NAMES_TR[weekday] ?? '';
 }
 
+const WEEKDAY_SHORT_TR = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'] as const;
+/** Haftalık özette gün sırası: Pazartesi → Pazar */
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+
+/**
+ * Haftalık saatlerin tek satırlık özeti: "Her gün 10.00–22.00" ya da "Pzt–Cum 10.00–22.00 · Cmt 12.00–02.00 · Paz kapalı".
+ * Kurulum ekranında: işletme hazır gelen saatin kendi saati olmadığını görebilsin. Saat yoksa boş metin.
+ */
+export function weeklyHoursSummaryTR(hours: readonly { weekday: number; opensAt: string; closesAt: string }[]): string {
+  if (!hours.length) return '';
+  const clock = (v: string) => v.slice(0, 5).replace(':', '.');
+  const dayText = (d: number) =>
+    hours
+      .filter((h) => h.weekday === d)
+      .sort((a, b) => a.opensAt.localeCompare(b.opensAt))
+      .map((h) => `${clock(h.opensAt)}–${clock(h.closesAt)}`)
+      .join(', ') || 'kapalı';
+  const runs: { from: number; to: number; text: string }[] = [];
+  for (const d of WEEK_ORDER) {
+    const text = dayText(d);
+    const last = runs.at(-1);
+    if (last?.text === text) last.to = d;
+    else runs.push({ from: d, to: d, text });
+  }
+  if (runs.length === 1) return `Her gün ${runs[0]!.text}`;
+  return runs
+    .map((r) => `${r.from === r.to ? WEEKDAY_SHORT_TR[r.from] : `${WEEKDAY_SHORT_TR[r.from]}–${WEEKDAY_SHORT_TR[r.to]}`} ${r.text}`)
+    .join(' · ');
+}
+
 /** Mesajlardaki {acilis} biçimi: "Bugün 11.00", "Yarın 11.00", "Pazartesi 11.00" (7 gün içinde) ya da "12.10 11.00". */
 export function formatNextOpenTR(at: Date, now: Date = new Date(), tz: string = DEFAULT_TIMEZONE): string {
   const today = localDateString(now, tz);

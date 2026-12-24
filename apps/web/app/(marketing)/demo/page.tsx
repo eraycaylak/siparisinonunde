@@ -1,15 +1,18 @@
 import type { Metadata } from 'next';
 import { pageMetadata } from '@/lib/seo';
 import Link from 'next/link';
-import { CalendarClock, Calculator, MessageCircle, PhoneCall, ShieldCheck, Store } from 'lucide-react';
+import { connection } from 'next/server';
+import { ArrowRight, MessageCircle, ShieldCheck, Store } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { DemoForm } from '@/components/marketing/demo-form';
 import { Section } from '@/components/marketing/section';
+import { TRIAL_DAYS } from '@/lib/plans';
+import { probeSignupStatus } from '@/lib/signup-status';
 import { demoStoreSlug, isLeadFormEnabled, supportWhatsappHref } from '@/lib/site';
 
 export const metadata: Metadata = pageMetadata({
-  title: 'Demo iste',
-  description: 'Kendi telefonundan demo işletmemize sipariş ver, tablette sesi duy, “Onaylandı” mesajı telefonuna gelsin.',
+  title: 'Kendin dene',
+  description: `Hesabını kendin aç, menünü ekle, test siparişi ver ve sesi duy. ${TRIAL_DAYS} gün ücretsiz, onay beklemezsin.`,
   path: '/demo',
 });
 
@@ -17,71 +20,99 @@ export const metadata: Metadata = pageMetadata({
 // ve "Demo menüye göz at" kartı gösterilmez
 const DEMO_STORE_SLUG = demoStoreSlug();
 
-// Lead formu: canlı ortamda açık (00 §12a madde 10). Operatör geçici olarak kapatırsa (NEXT_PUBLIC_LEAD_FORM=0) form
-// yerine bilgi kartı ve (tanımlıysa) destek hattının WhatsApp bağlantısı gösterilir; bilgi saklanmaz.
+// İletişim formu yalnız yeni kayıt kapalıyken gösterilir (00 §12a madde 12). Operatör onu da kapatırsa
+// (NEXT_PUBLIC_LEAD_FORM=0) bilgi kartı ve (tanımlıysa) destek hattının WhatsApp bağlantısı gösterilir; bilgi saklanmaz.
 const LEAD_FORM = isLeadFormEnabled();
 const SUPPORT_WA = supportWhatsappHref('Merhaba, Yemek Gelsin hakkında bilgi almak istiyorum. İşletme adı: ');
+
+const STEPS = [
+  { title: 'Hesabını aç', text: 'İşletme adın, telefonun ve e-postanla. Onay beklemezsin, parolanı kendin belirlersin.' },
+  { title: 'Bir ürün ekle', text: 'Menüne bir kategori ve bir ürün girmen denemek için yeterli.' },
+  { title: 'Test siparişi oluştur', text: 'Panelde sesi duy, “Onayla”ya bas. Test siparişi raporlarına girmez.' },
+  { title: 'Hazır olunca yayına çık', text: 'Künyeni ve teslimat bilgilerini tamamla, yayın onayını ver. Sayfan kendiliğinden yayına çıkar.' },
+];
 
 function LeadsPausedCard() {
   return (
     <div className="flex flex-col items-start gap-4 rounded-xl border border-border bg-surface-raised p-5 sm:p-6">
       <ShieldCheck aria-hidden className="size-8 text-fg" />
-      <h2 className="text-2xl font-bold text-fg">Demo talepleri kısa bir süre kapalı</h2>
-      <p className="text-lg text-fg-muted">
-        Başvuru formunu şu an geçici olarak kapattık; bu sayfadan bilgi toplamıyoruz. Çok yakında yeniden açılacak.
-      </p>
+      <h2 className="text-2xl font-bold text-fg">İletişim formu kısa bir süre kapalı</h2>
+      <p className="text-lg text-fg-muted">Bu sayfadan şu an bilgi toplamıyoruz. Kayıtlar açılınca hesabını buradan kendin açabilirsin.</p>
       {SUPPORT_WA ? (
         <a href={SUPPORT_WA} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: 'primary' })}>
           <MessageCircle aria-hidden /> WhatsApp’tan yaz
         </a>
-      ) : (
-        <p className="text-base text-fg-muted">Şimdilik bu sayfadan bilgi toplamıyoruz; çok yakında buradayız.</p>
-      )}
+      ) : null}
     </div>
   );
 }
 
-const NEXT_STEPS = [
-  { text: '1 iş günü içinde arıyoruz', Icon: PhoneCall },
-  { text: 'Yüz yüze ya da görüntülü 15 dakikalık demo', Icon: CalendarClock },
-  { text: 'Kendi rakamlarınla hesap', Icon: Calculator },
-];
+function DemoStoreCard() {
+  if (!DEMO_STORE_SLUG) return null;
+  return (
+    <div className="rounded-xl border border-border bg-surface-raised p-6">
+      <Store aria-hidden className="size-7 text-fg" />
+      <h2 className="mt-2 text-lg font-bold text-fg">Demo menüye göz at</h2>
+      <p className="mt-1 text-base text-fg-muted">Bu bir demo işletmedir, sipariş teslim edilmez.</p>
+      <Link href={`/s/${DEMO_STORE_SLUG}`} className={`${buttonVariants({ variant: 'secondary' })} mt-4`}>
+        Demo menüyü aç
+      </Link>
+    </div>
+  );
+}
 
-export default function DemoPage() {
+export default async function DemoPage() {
+  await connection();
+  const closed = (await probeSignupStatus()) === 'closed';
+
+  if (closed) {
+    return (
+      <Section
+        as="h1"
+        id="demo"
+        eyebrow="İletişim"
+        title="Yeni kayıtlar kısa bir süre kapalı"
+        lead="Bilgilerini bırakabilirsin. Kayıtlar açılınca hesabını bu siteden kendin açarsın."
+      >
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:items-start">
+          {LEAD_FORM ? <DemoForm /> : <LeadsPausedCard />}
+          <DemoStoreCard />
+        </div>
+      </Section>
+    );
+  }
+
   return (
     <Section
       as="h1"
       id="demo"
-      eyebrow="Demo"
-      title="15 dakikada kendi telefonunda gör."
-      lead="Kendi telefonundan demo işletmemize sipariş ver, tablette sesi duy, “Onaylandı” mesajı telefonuna gelsin. Sonra kendi rakamlarınla ne kadar tasarruf edeceğini birlikte hesaplayalım."
+      eyebrow="Dene"
+      title="Kendi hesabında dene, kimseyi bekleme."
+      lead={`Tanıtım randevusu gerekmez: hesabını açıp gerçek paneli kullanırsın. ${TRIAL_DAYS} gün ücretsiz, kart istemeyiz.`}
     >
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:items-start">
-        {LEAD_FORM ? <DemoForm /> : <LeadsPausedCard />}
-        <aside className="flex flex-col gap-6">
-          <div className="rounded-xl border border-border bg-surface p-6">
-            <h2 className="text-lg font-bold text-fg">Ne olacak?</h2>
-            <ul className="mt-4 flex flex-col gap-3">
-              {NEXT_STEPS.map(({ text, Icon }) => (
-                <li key={text} className="flex items-center gap-3 text-base text-fg">
-                  <Icon aria-hidden className="size-5 shrink-0 text-fg-muted" />
-                  {text}
-                </li>
-              ))}
-            </ul>
-          </div>
-          {DEMO_STORE_SLUG ? (
-            <div className="rounded-xl border border-border bg-surface-raised p-6">
-              <Store aria-hidden className="size-7 text-fg" />
-              <h2 className="mt-2 text-lg font-bold text-fg">Demo menüye göz at</h2>
-              <p className="mt-1 text-base text-fg-muted">Bu bir demo işletmedir, sipariş teslim edilmez.</p>
-              <Link href={`/s/${DEMO_STORE_SLUG}`} className={`${buttonVariants({ variant: 'secondary' })} mt-4`}>
-                Demo menüyü aç
-              </Link>
-            </div>
-          ) : null}
-        </aside>
+      <ol className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        {STEPS.map(({ title, text }, i) => (
+          <li key={title} className="flex flex-col gap-2 rounded-xl border border-border bg-surface-raised p-5">
+            <span className="text-sm font-bold text-fg-muted">Adım {i + 1}</span>
+            <h2 className="text-lg font-bold text-fg">{title}</h2>
+            <p className="text-base leading-7 text-fg-muted">{text}</p>
+          </li>
+        ))}
+      </ol>
+      <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+        <Link href="/panel/kayit" className={buttonVariants({ variant: 'primary', size: 'lg' })}>
+          Hesabını aç
+          <ArrowRight aria-hidden />
+        </Link>
+        <Link href="/nasil-calisir" className={buttonVariants({ variant: 'secondary', size: 'lg' })}>
+          Nasıl çalışır?
+        </Link>
       </div>
+      {DEMO_STORE_SLUG ? (
+        <div className="mt-10 max-w-md">
+          <DemoStoreCard />
+        </div>
+      ) : null}
     </Section>
   );
 }

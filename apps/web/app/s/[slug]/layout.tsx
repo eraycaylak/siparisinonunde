@@ -14,11 +14,13 @@ export default async function StorefrontLayout({ children, params }: { children:
   const result = await getStorefront(slug);
   if (result.kind === 'not_found') notFound();
   const store = result.kind === 'ok' ? result.store : null;
+  // Yayına çıkmamış işletmede künye ve yasal metin bağlantıları yalnız kendi önizlemesinde durur
+  const footer = store && (store.live !== false || store.preview) ? <StorefrontFooter store={store} /> : null;
   const palette = brandPalette(store?.tenant.brandColor);
   return (
     <div data-sf-theme="">
       <style dangerouslySetInnerHTML={{ __html: brandPaletteCss(palette, '[data-sf-theme]') }} />
-      <StorefrontShell footer={store ? <StorefrontFooter store={store} /> : null} businessName={store?.tenant.name ?? null}>
+      <StorefrontShell footer={footer} businessName={store?.tenant.name ?? null}>
         {children}
       </StorefrontShell>
     </div>

@@ -3,6 +3,8 @@
 import type { AdminOverview } from '@siparis/core/admin/contracts';
 import { LIFECYCLE_STAGES, type LifecycleStage } from '@siparis/core';
 import type { Database } from '@siparis/db';
+import type { Config } from '../../config';
+import { emailChannelSummary } from '../account-email/index';
 import { sql } from 'drizzle-orm';
 import { iso, isoOrNull, rows } from './util';
 import { loadWaHealth } from './wa-health';
@@ -13,7 +15,11 @@ const LATE_NEW_SECONDS = 120;
 /** Saklama işi bu süreden uzun koşmadıysa alarm (08 §2.8 kabul kriteri: 48 saat). */
 export const RETENTION_STALE_HOURS = 48;
 
-export async function loadOverview(db: Database, now: Date = new Date()): Promise<AdminOverview> {
+export async function loadOverview(
+  db: Database,
+  config: Pick<Config, 'NODE_ENV' | 'DEPLOY_ENV' | 'EMAIL_PROVIDER'>,
+  now: Date = new Date(),
+): Promise<AdminOverview> {
   const nowIso = now.toISOString();
 
   const stageRows = await rows<{ stage: LifecycleStage; n: number }>(
@@ -131,6 +137,7 @@ export async function loadOverview(db: Database, now: Date = new Date()): Promis
       stale: retentionStale,
       alert: retentionStale || retentionError !== null,
     },
+    email: await emailChannelSummary(db, config, now),
     alerts: {
       missedOrders: missed.map((m) => ({
         orderId: m.id,

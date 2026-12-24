@@ -9,7 +9,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   app.get(
     '/overview',
     { preHandler: requireAdmin('overview:read'), schema: { response: { 200: adminOverviewSchema } } },
-    async () => loadOverview(app.db),
+    async () => loadOverview(app.db, app.config),
   );
 };
 

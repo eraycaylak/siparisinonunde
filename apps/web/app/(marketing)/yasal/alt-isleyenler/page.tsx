@@ -26,7 +26,7 @@ interface Subprocessor {
 const ROWS: Subprocessor[] = [
   {
     name: 'Cloudflare, Inc.',
-    purpose: 'Barındırma: uygulama sunucusu, veritabanı, görsel ve veritabanı yedekleri, alan adı yönetimi, CDN ve TLS sonlandırma.',
+    purpose: 'Barındırma: uygulama sunucusu, veritabanı, görsel ve veritabanı yedekleri, alan adı yönetimi, CDN ve TLS sonlandırma. İşletme yetkilisine hizmet e-postası iletimi (son müşteri verisi içermez).',
     data: 'Tüm veri kategorileri: işletme yetkilisi ve personel bilgileri, son müşteri adı, telefonu, adresi, siparişleri ve yazışmaları, IP ve oturum kayıtları.',
     location: 'Yurt dışı (Amerika Birleşik Devletleri ve Avrupa Birliği ağırlıklı küresel ağ).',
     transfer:

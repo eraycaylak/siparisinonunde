@@ -34,7 +34,6 @@ const BUSINESS_TYPES = [
 const RESTRICTED = new Set(['Tüp bayi', 'Eczane', 'Tekel', 'Nargile kafe']);
 
 const DAILY_RANGES = ['0–10', '10–20', '20–40', '40–80', '80+'] as const;
-const CALL_TIMES = ['Fark etmez', 'Sabah (09.00–12.00)', 'Öğleden sonra (12.00–17.00)', 'Akşam (17.00–20.00)'] as const;
 
 interface FormState {
   name: string;
@@ -45,7 +44,6 @@ interface FormState {
   businessType: string;
   dailyOrders: string;
   marketplaces: string;
-  callTime: string;
   waOptIn: boolean;
   website: string; // bal küpü
 }
@@ -59,7 +57,6 @@ const INITIAL: FormState = {
   businessType: '',
   dailyOrders: '',
   marketplaces: '',
-  callTime: CALL_TIMES[0],
   waOptIn: false,
   website: '',
 };
@@ -79,7 +76,10 @@ function validate(s: FormState): Errors {
   return e;
 }
 
-/** Demo talebi formu → POST /api/v1/public/leads (05 C.5.1). */
+/**
+ * İletişim formu → POST /api/v1/public/leads (05 C.5.1). Yalnız yeni kayıt kapalıyken gösterilir (00 §12a madde 12):
+ * açıkken işletme hesabını kendi açar. Arama ya da süre sözü verilmez.
+ */
 export function DemoForm() {
   const [state, setState] = useState<FormState>(INITIAL);
   const [errors, setErrors] = useState<Errors>({});
@@ -104,7 +104,6 @@ export function DemoForm() {
         `İşletme türü: ${state.businessType}`,
         `Günlük paket: ${state.dailyOrders}`,
         state.marketplaces.trim() ? `Pazaryerleri: ${state.marketplaces.trim()}` : null,
-        `Arama zamanı: ${state.callTime}`,
         `WhatsApp'tan yazılabilir: ${state.waOptIn ? 'evet' : 'hayır'}`,
       ]
         .filter(Boolean)
@@ -166,8 +165,8 @@ export function DemoForm() {
     return (
       <div role="status" className="flex flex-col items-start gap-4 rounded-xl border border-border bg-surface-raised p-6">
         <CircleCheck aria-hidden className="size-10 text-status-ready-fg" />
-        <h2 className="text-2xl font-bold text-fg">Teşekkürler, talebini aldık.</h2>
-        <p className="text-lg text-fg-muted">1 iş günü içinde seni arıyoruz. Bu arada kendi rakamlarınla bir hesap yapabilirsin.</p>
+        <h2 className="text-2xl font-bold text-fg">Teşekkürler, bilgilerini aldık.</h2>
+        <p className="text-lg text-fg-muted">Kayıtlar açılınca bu siteden hesabını kendin açabilirsin. Bu arada kendi rakamlarınla bir hesap yapabilirsin.</p>
         <Link href="/hesaplayici" className="font-semibold text-fg underline underline-offset-4">
           Hesaplayıcıyı aç
         </Link>
@@ -179,7 +178,7 @@ export function DemoForm() {
     <form noValidate onSubmit={onSubmit} className="relative flex flex-col gap-5 rounded-xl border border-border bg-surface-raised p-5 sm:p-6">
       {calcInput ? (
         <Alert variant="info" title="Hesaplayıcı sonucun forma eklendi">
-          Görüşmede kendi rakamlarınla konuşacağız. Bu bilgiler kişisel veri içermez.
+          Bu bilgiler kişisel veri içermez.
         </Alert>
       ) : null}
       <div className="grid gap-5 sm:grid-cols-2">
@@ -239,19 +238,9 @@ export function DemoForm() {
           Alkol, tütün, ilaç ve tüp gaz WhatsApp ve web üzerinden satılamıyor. Bu yüzden bu işletme türü için kayıt alamıyoruz.
         </Alert>
       ) : null}
-      <div className="grid gap-5 sm:grid-cols-2">
-        <Field label="Kullandığın pazaryerleri" hint="İsteğe bağlı">
-          <Input name="marketplaces" value={state.marketplaces} onChange={(e) => set('marketplaces', e.target.value)} />
-        </Field>
-        <Field label="Uygun arama zamanı">
-          <Select
-            name="callTime"
-            value={state.callTime}
-            onChange={(e) => set('callTime', e.target.value)}
-            options={CALL_TIMES.map((t) => ({ value: t, label: t }))}
-          />
-        </Field>
-      </div>
+      <Field label="Kullandığın pazaryerleri" hint="İsteğe bağlı">
+        <Input name="marketplaces" value={state.marketplaces} onChange={(e) => set('marketplaces', e.target.value)} />
+      </Field>
       {/* Bal küpü: insanlar görmez, botlar doldurur. */}
       <div aria-hidden className="absolute -start-[9999px] h-0 w-0 overflow-hidden">
         <label>
@@ -263,11 +252,11 @@ export function DemoForm() {
         name="waOptIn"
         checked={state.waOptIn}
         onChange={(e) => set('waOptIn', e.target.checked)}
-        label="Demo ve teklif için WhatsApp’tan yazılmasını kabul ediyorum."
-        description="İsteğe bağlı. İşaretlemezsen seni telefonla ararız."
+        label="Kayıtlar hakkında WhatsApp’tan yazılmasını kabul ediyorum."
+        description="İsteğe bağlı."
       />
       <p className="text-sm text-fg-muted">
-        Bilgilerin demo talebini değerlendirmek için işlenir. Ayrıntı:{' '}
+        Bilgilerin başvurunu değerlendirmek için işlenir. Ayrıntı:{' '}
         <Link href="/yasal/kvkk-aydinlatma" className="font-semibold text-fg underline underline-offset-4">
           KVKK aydınlatma metni
         </Link>
@@ -276,7 +265,7 @@ export function DemoForm() {
       {submitError ? <Alert variant="danger">{submitError}</Alert> : null}
       <Button type="submit" size="lg" loading={submitting} disabled={restricted} className="sm:self-start">
         <Send aria-hidden />
-        Demo iste
+        Gönder
       </Button>
     </form>
   );

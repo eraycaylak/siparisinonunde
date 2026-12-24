@@ -9,6 +9,9 @@
 
 import type { DeployMode } from './access';
 
+/** Container'ın e-posta ucu; Worker'da `outboundByHost` anahtarı (src/index.ts, src/eposta.ts). */
+export const EPOSTA_HOST = 'eposta.internal';
+
 export interface ModeSettings {
   /** Container'daki DEPLOY_ENV (apps/api/src/config.ts): production | dev */
   deployEnv: 'production' | 'dev';
@@ -27,13 +30,18 @@ export interface ModeSettings {
    * demo verilidir ve yer sağlayıcı trafiği taşımaz, ziyaretçisinin IP'si de toplanmaz.
    */
   erisimKaydi: boolean;
+  /**
+   * Container'daki e-posta sağlayıcısı (18 §3): canlı ortamda Cloudflare Email Service (Worker'ın `eposta.internal` ucu,
+   * src/eposta.ts), gizli staging'de mock. Kipten türetilir, vars'tan EZİLEMEZ: staging gerçek e-posta göndermez.
+   */
+  emailProvider: 'cloudflare' | 'mock';
 }
 
 export function modeSettings(mode: DeployMode): ModeSettings {
   if (mode === 'staging') {
-    return { deployEnv: 'dev', devTools: '1', adminTotpRequired: 'false', publicLeads: '1', noindex: true, blockDevTools: false, erisimKaydi: false };
+    return { deployEnv: 'dev', devTools: '1', adminTotpRequired: 'false', publicLeads: '1', noindex: true, blockDevTools: false, erisimKaydi: false, emailProvider: 'mock' };
   }
-  return { deployEnv: 'production', devTools: '0', adminTotpRequired: 'true', publicLeads: '1', noindex: false, blockDevTools: true, erisimKaydi: true };
+  return { deployEnv: 'production', devTools: '0', adminTotpRequired: 'true', publicLeads: '1', noindex: false, blockDevTools: true, erisimKaydi: true, emailProvider: 'cloudflare' };
 }
 
 /** Container ortamının girdileri (Worker'ın vars ve secret'ları; DATA_EPOCH doğrulanmış). */
@@ -190,6 +198,11 @@ export function containerEnv(mode: DeployMode, env: ContainerInputs, waEnv: Reco
     // Geliştirici araçları (WhatsApp simülatörü, /api/v1/dev/*): canlı ortamda her zaman kapalı
     DEV_TOOLS: settings.devTools,
     SMS_PROVIDER: 'mock',
+    // E-posta: iç ucun adresi verilince API sağlayıcıyı `cloudflare` seçer (apps/api/src/config.ts loadConfig). EMAIL_PROVIDER
+    // BİLEREK yazılmaz: container yeni ortamla ESKİ imajı açabilir (src/surum-yenileme.ts) ve bu değeri tanımayan imaj
+    // yapılandırma hatasıyla açılmaz, site inerdi. Gönderen adresi de verilmez (Worker belirler). Alan adı gönderime
+    // alınmamışsa e-postalar giden kutusunda bekler (14 §12.6).
+    ...(settings.emailProvider === 'cloudflare' ? { EMAIL_GATEWAY_URL: `http://${EPOSTA_HOST}` } : {}),
     // Herkese açık lead formu (POST /api/v1/public/leads): açık (kişisel veri aktarımı aydınlatma metinlerinde yazılı)
     PUBLIC_LEADS_ENABLED: settings.publicLeads,
     // Platform yöneticileri için iki adımlı doğrulama (00 §12a madde 7): canlı ortamda zorunlu (ilk girişte kurulur)

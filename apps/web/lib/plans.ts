@@ -9,7 +9,6 @@ export const FOUNDER_DISCOUNT = 0.3;
 export const FOUNDER_MONTHS = 12;
 export const FOUNDER_SLOTS = 100;
 export const TRIAL_DAYS = 14;
-export const SETUP_FEE_TL = 1990;
 
 /** Meta (WhatsApp) mesaj tarifesi — konfigürasyon, teyit edilmeli (01 §6.5). */
 export const META_PRICING = {
@@ -25,6 +24,7 @@ export interface Plan {
   monthlyTl: number;
   perBranch: boolean;
   audience: string;
+  /** SMS açıldığında geçerli kota; canlıda SMS henüz kapalı olduğundan her yerde "yakında" ile gösterilir (18 §2) */
   smsQuota: string;
   highlights: string[];
   /** Faz 1'de satışta mı? (Zincir "Yakında") */
@@ -133,7 +133,7 @@ export const PLAN_MATRIX: readonly MatrixGroup[] = [
       { label: 'Kendi WhatsApp numaranla sipariş (isteğe bağlı, ayrıca görüşülür)', esnaf: 'İsteğe bağlı', pro: 'İsteğe bağlı', zincir: 'İsteğe bağlı' },
       { label: 'Fotoğraflı web menü, seçenekler ve sepet', esnaf: true, pro: true, zincir: true },
       { label: 'WhatsApp sohbetinden menü linkiyle sipariş, doğrudan web siparişi, telefon siparişi girişi', esnaf: true, pro: true, zincir: true },
-      { label: 'WhatsApp’sız mod: SMS koduyla sipariş doğrulama', esnaf: true, pro: true, zincir: true },
+      { label: 'WhatsApp’sız mod: SMS koduyla sipariş doğrulama', esnaf: true, pro: true, zincir: true, soon: true },
       { label: '“Son siparişin” kartıyla aynısından tekrar', esnaf: true, pro: true, zincir: true },
       { label: 'Sohbet içinde tek dokunuşla tekrar sipariş', esnaf: true, pro: true, zincir: true, soon: true },
       { label: 'Yazılı mesajdan AI ile sipariş (adil kullanım)', esnaf: false, pro: true, zincir: true, soon: true },
@@ -146,7 +146,7 @@ export const PLAN_MATRIX: readonly MatrixGroup[] = [
       { label: 'Canlı sipariş ekranı, sesli uyarı ve kademeli alarm', esnaf: true, pro: true, zincir: true },
       { label: 'Otomatik WhatsApp durum bildirimleri ve takip sayfası', esnaf: true, pro: true, zincir: true },
       { label: 'WhatsApp gelen kutusu: görme, yanıtlama, bot/insan modu', esnaf: true, pro: true, zincir: true },
-      { label: 'SMS doğrulama ve kritik durum SMS’leri (adil kullanım)', esnaf: 'Ayda 100', pro: 'Ayda 300', zincir: 'Şube başına 300' },
+      { label: 'SMS doğrulama ve kritik durum SMS’leri (adil kullanım)', esnaf: 'Ayda 100', pro: 'Ayda 300', zincir: 'Şube başına 300', soon: true },
       { label: 'Teslimat bölgeleri (min. sepet, ücret, tahmini süre)', esnaf: 'En fazla 3', pro: 'Sınırsız', zincir: 'Sınırsız' },
       { label: 'Kapıda ödeme (nakit, kart, yemek kartı), gel-alda kasada', esnaf: true, pro: true, zincir: true },
       { label: 'Tarayıcıdan fiş yazdırma', esnaf: true, pro: true, zincir: true },

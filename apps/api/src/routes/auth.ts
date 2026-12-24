@@ -40,9 +40,12 @@ import { audit, auditActor } from '../lib/audit';
 import { AppError, badRequest, conflict, forbidden, notFound, unauthorized } from '../lib/errors';
 import { isFlagEnabled } from '../lib/flags';
 import { hashPassword, verifyPassword, verifyPasswordDummy } from '../lib/password';
-import { RATE_LIMITS, clientIp, createRateLimiter, enforceRateLimit } from '../lib/rate-limit';
+import { RATE_LIMITS, clientIp, createRateLimiter, enforceRateLimit, rateLimitIp } from '../lib/rate-limit';
 import { sha256Hex } from '../lib/tokens';
+import { VALIDATION_ERROR_MESSAGE } from '../lib/validation-messages';
 import { requireAuth } from '../plugins/auth';
+import { enqueueEmail } from '../services/account-email/index';
+import { loadAccountStatus } from '../services/auth/account';
 import { buildMe, listMemberships, toTenantDto, toUserDto } from '../services/auth/dto';
 import {
   SESSION_COOKIE,
@@ -53,6 +56,7 @@ import {
   resolveSession,
   setSessionCookie,
 } from '../services/auth/sessions';
+import { enforceSignupQuota } from '../services/auth/signup-guard';
 import {
   assertPersonalSession,
   consumeRecoveryCode,
@@ -73,6 +77,7 @@ import {
 } from '../services/auth/totp';
 import { recordTenantAcceptances } from '../services/legal/acceptances';
 import { ensureSharedWaAccount, generateWaCode } from '../services/messaging/shared';
+import { isUniqueViolation } from '../services/settings/common';
 import { courierLinkAllowed } from '../services/staff/index';
 
 const TRIAL_DAYS = 14;
@@ -93,11 +98,20 @@ async function uniqueSlug(db: Database, businessName: string): Promise<string> {
   return `${base.slice(0, 30)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function isUniqueViolation(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && (err as { code?: string }).code === '23505';
-}
-
 const INVALID_TOTP_MESSAGE = 'Doğrulama kodu hatalı ya da süresi dolmuş.';
+
+/**
+ * İki adımlı doğrulama yalnız adresi doğrulanmış hesapta açılır (00 §12a madde 7). Doğrulanmamış adresle hesap açan biri
+ * ikinci adımı kurarsa adresin gerçek sahibi parolayı sıfırlasa bile kendi hesabına giremezdi. E-postası olmayan (telefonla
+ * giren) personel ve platform yöneticisi kapsam dışıdır.
+ */
+function assertEmailProven(user: UserRow): void {
+  if (!user.email || user.emailVerifiedAt || user.isPlatformAdmin) return;
+  throw conflict(
+    'email_unverified',
+    'Önce e-posta adresinizi doğrulayın: size gönderdiğimiz bağlantıyı açın ya da giriş sayfasındaki "Parolamı unuttum" ile yeni bağlantı isteyin.',
+  );
+}
 
 const authRoutes: FastifyPluginAsyncZod = async (app) => {
   const loginLimiter = createRateLimiter(RATE_LIMITS.login);
@@ -112,16 +126,22 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
     return u;
   }
 
-  // POST /auth/signup — işletme + şube + sahip + deneme aboneliği; oturum açar
+  // POST /auth/signup — işletme + şube + sahip + deneme aboneliği + karşılama e-postası; oturum açar (14 §12.2). İnsan
+  // onayı beklemez. Parola isteğe bağlıdır: verilmezse hesap parolasız açılır, kullanıcı ekranda (`/auth/password/first`)
+  // ya da e-postadaki bağlantıyla belirler.
   app.post(
     '/signup',
     { schema: { body: signupRequestSchema, response: { 201: signupResponseSchema } } },
     async (request, reply) => {
-      enforceRateLimit(signupLimiter, `signup:${clientIp(request)}`);
+      enforceRateLimit(signupLimiter, `signup:${rateLimitIp(request)}`);
+      if (request.body.website?.trim()) {
+        request.log.info({ honeypot: true }, 'kayıt bal küpü doldu; reddedildi');
+        throw new AppError(400, 'validation_error', VALIDATION_ERROR_MESSAGE);
+      }
       // Kayıt kapısı (00 §4 `signup_open`, 05 §313 "bekleme listesi"): yönetici /admin/bayraklar'dan kapatır (sahte
       // kayıt dalgası, Meta kotası, tek WABA'nın korunması). Kapalıyken istemci `leadFormPath`'e yönlendirir.
       if (!(await isFlagEnabled(app.db, 'signup_open'))) {
-        throw new AppError(403, 'signup_closed', 'Yeni işletme kayıtları şu an kapalı. Formu doldurun, sizi arayalım.', {
+        throw new AppError(403, 'signup_closed', 'Yeni işletme kaydı kısa bir süre için kapalı. İletişim formundan bilgilerinizi bırakabilirsiniz.', {
           leadFormPath: LEAD_FORM_PATH,
         });
       }
@@ -137,13 +157,16 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
       const [phoneHit] = await app.db.select({ id: users.id }).from(users).where(eq(users.phone, phone));
       if (phoneHit) throw conflict('phone_taken', 'Bu telefon ile kayıtlı bir hesap var.');
 
-      const passwordHash = await hashPassword(body.password);
+      const ip = clientIp(request);
+      // Yalnız BAŞARILI kayıtlar sayılır: yanlış yazıp düzelten kullanıcı kotayı tüketmez
+      await enforceSignupQuota(app.db, ip, { log: request.log, config: app.config });
+
+      const passwordHash = body.password ? await hashPassword(body.password) : null;
       const slug = await uniqueSlug(app.db, body.businessName);
       // Ortak numara (00 §12a madde 8): dükkan kodu slug'dan (çakışmada rakam soneki), varsayılan mod 'shared'
       const waCode = await generateWaCode(app.db, slug);
       const now = new Date();
       const trialEndsAt = new Date(now.getTime() + TRIAL_DAYS * 86400000);
-      const ip = clientIp(request);
       const userAgent = request.headers['user-agent'] ?? null;
 
       let result;
@@ -170,7 +193,7 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
               name: 'Merkez',
               phone,
               city: body.city ?? 'Yozgat',
-              district: 'Merkez',
+              district: body.district ?? 'Merkez',
             })
             .returning();
           // Varsayılan saatler (işletme kurulumda düzenler)
@@ -197,9 +220,11 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
             action: 'tenant.signup',
             entityType: 'tenant',
             entityId: tenant!.id,
-            data: { slug, city: body.city ?? 'Yozgat', waCode, legalVersion: LEGAL_DOCUMENT_VERSION, documents: [...TENANT_CONTRACT_DOCUMENTS] },
+            data: { slug, city: body.city ?? 'Yozgat', waCode, legalVersion: LEGAL_DOCUMENT_VERSION, documents: [...TENANT_CONTRACT_DOCUMENTS], productPolicyAccepted: true },
             ip,
           });
+          // Karşılama e-postası kayıtla AYNI transaction'da kutuya yazılır; kanal kapalıysa bekler, kayıt yine tamamlanır
+          await enqueueEmail(tx, { purpose: 'account_welcome', tenantId: tenant!.id, userId: user!.id, dedupeKey: `welcome:${user!.id}` }, now);
           return { tenant: tenant!, branch: branch!, user: user! };
         });
       } catch (err) {
@@ -217,7 +242,11 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
       });
       setSessionCookie(reply, app.config, token, session.expiresAt);
       reply.status(201);
-      return { user: toUserDto(result.user), tenant: toTenantDto(result.tenant, result.branch.id) };
+      return {
+        user: toUserDto(result.user),
+        tenant: toTenantDto(result.tenant, result.branch.id),
+        account: await loadAccountStatus(app.db, result.user.id),
+      };
     },
   );
 
@@ -238,7 +267,8 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
         await verifyPasswordDummy(password);
         throw new AppError(401, 'invalid_credentials', 'E-posta/telefon ya da parola hatalı.');
       }
-      if (!(await verifyPassword(password, user.passwordHash))) {
+      // Parolasız hesap (parolasını henüz belirlememiş yeni sahip) yanıt süresinden ayırt edilmesin
+      if (!(await (user.passwordHash ? verifyPassword(password, user.passwordHash) : verifyPasswordDummy(password)))) {
         throw new AppError(401, 'invalid_credentials', 'E-posta/telefon ya da parola hatalı.');
       }
 
@@ -399,6 +429,7 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
     if (isTotpEnabled(user)) {
       throw conflict('totp_already_enabled', 'İki adımlı doğrulama zaten açık. Yeni telefona geçmek için önce kapatın.');
     }
+    assertEmailProven(user);
     const secret = generateTotpSecret();
     const otpauthUrl = totpKeyUri(user.email ?? user.phone ?? user.name, secret);
     const qrSvg = await totpQrSvg(otpauthUrl);
@@ -418,6 +449,7 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
       const auth = request.auth!;
       const user = await loadUser(assertPersonalSession(request));
       if (isTotpEnabled(user)) throw conflict('totp_already_enabled', 'İki adımlı doğrulama zaten açık.');
+      assertEmailProven(user);
       const pendingEnc = user.totpPendingSecretEnc;
       const secret = decryptTotpSecret(app.config, pendingEnc);
       if (!pendingEnc || !secret) throw badRequest('Önce kurulumu başlatın.', undefined, 'totp_setup_required');

@@ -15,6 +15,8 @@
 //   - Container'ın "yedek.internal" adresine yaptığı istekleri R2'ye yazar/okur (veritabanı ve görsel yedeği);
 //     anahtarlar veri dönemi önekiyle (ör. e3/db/son.dump). Container dönemini açılışta alır ve yola yazar (/e3/db);
 //     DATA_EPOCH artırılınca yeni container yedek bulamaz, veri sıfırdan kurulur (staging'in dönemi ayrıdır).
+//   - Container'ın "eposta.internal" adresine yaptığı istekleri Cloudflare Email Service ile gönderir (src/eposta.ts;
+//     yalnız canlı ortamda). İnternete açık bir yol değildir.
 //   - Her yanıta "x-yg-ortam: cloudflare" ekler: isteğe bağlı VPS iş akışı DNS geçişinden sonra trafiğin artık Worker'dan
 //     gelmediğini bununla anlar (.github/workflows/deploy-production.yml).
 //   - Her yanıta güvenlik başlıklarını yazar (HSTS, CSP, nosniff, X-Frame-Options, Referrer-Policy, Permissions-Policy;
@@ -79,7 +81,8 @@ import {
   temizlikZamaniMi,
   type TamponDeposu,
 } from './erisim-kaydi';
-import { containerEnv, modeSettings, type ModeSettings } from './mode';
+import { epostaGonder, epostaIsaretleriniTemizle } from './eposta';
+import { EPOSTA_HOST, containerEnv, modeSettings, type ModeSettings } from './mode';
 import { applySecurityHeaders, type SecurityHeaderOptions } from './security-headers';
 import {
   API_BEKLEME_MS,
@@ -207,6 +210,14 @@ interface Env {
    * ayrıntılar gizli kalır (15 §10, §13).
    */
   HEALTH_METRICS_TOKEN?: string;
+  // --- E-posta (Cloudflare Email Service; src/eposta.ts, 18 §3) ---
+  /** `send_email` bağlaması; gizli staging'de config-modes.mjs siler (uç 503 `baglama_yok` döner, e-posta gitmez) */
+  EPOSTA?: SendEmail;
+  /** Gönderen adresi ve adı (container SEÇEMEZ; bağlamanın allowed_sender_addresses'ıyla aynı olmalı) */
+  EMAIL_FROM_ADDRESS?: string;
+  EMAIL_FROM_NAME?: string;
+  /** Yanıtların gideceği adres */
+  EMAIL_REPLY_TO?: string;
   /** "1": CSP yalnız rapor kipinde gönderilir (ilk yayında kırılan bir şey var mı diye); src/security-headers.ts */
   CSP_REPORT_ONLY?: string;
 }
@@ -672,8 +683,28 @@ export class AppContainer extends Container<Env> {
   }
 }
 
+/**
+ * Container → http://eposta.internal/v1/gonder (src/eposta.ts). Kip burada yeniden denetlenir: gizli staging'de bağlama
+ * yanlışlıkla dağıtılsa bile gerçek e-posta gitmez.
+ */
+function handleEposta(request: Request, env: Env): Promise<Response> {
+  return epostaGonder(request, {
+    baglama: env.EPOSTA,
+    gonderimAcik: modeSettings(normalizeDeployMode(env.DEPLOY_MODE)).emailProvider === 'cloudflare',
+    kova: env.BACKUPS,
+    donemOneki: epochPrefix(safeEpoch(env.DATA_EPOCH)),
+    gonderen: { email: (env.EMAIL_FROM_ADDRESS ?? '').trim(), name: (env.EMAIL_FROM_NAME ?? '').trim() || 'Yemek Gelsin' },
+    yanitAdresi: (env.EMAIL_REPLY_TO ?? '').trim() || undefined,
+    simdi: () => Date.now(),
+    gunluk: (satir) => console.log(satir),
+  });
+}
+
+// Yalnız CONTAINER'ın erişebildiği iç adresler: container'dan çıkan istek yakalanır, internete çıkmaz. Buradaki
+// işleyiciler aşağıdaki `fetch`'e BAĞLANMAZ (dış dünyadan ulaşılamaz; scripts/eposta.test.mjs).
 AppContainer.outboundByHost = {
   'yedek.internal': (request: Request, env: Env) => handleBackup(request, env),
+  [EPOSTA_HOST]: (request: Request, env: Env) => handleEposta(request, env),
 };
 
 // --- 5651 erişim kaydı tamponu --------------------------------------------------------------------------
@@ -1073,6 +1104,13 @@ export default {
             console.error('erişim kaydı saklama temizliği başarısız', err);
             await uyariGonder(env.ALERT_WEBHOOK_URL, 'erisim_kaydi_temizlenemedi', { hata: String(err).slice(0, 200) });
           },
+        ),
+      );
+      // E-posta tekilleştirme işaretleri (30 gün; kişisel veri taşımaz). Hatası yalnız günlüğe düşer: ertesi gün telafi edilir.
+      ctx.waitUntil(
+        epostaIsaretleriniTemizle(env.BACKUPS, controller.scheduledTime).then(
+          (n) => console.log(`e-posta işaretleri: ${n} eski nesne silindi`),
+          (err) => console.error(`e-posta işaretleri temizlenemedi (${String(err).slice(0, 200)})`),
         ),
       );
     }

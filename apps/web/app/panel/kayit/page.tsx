@@ -23,9 +23,9 @@ export default async function PanelSignupPage() {
         description={SIGNUP_SOON.body}
         footer={
           <>
-            Hesabın var mı?{' '}
+            Hesabınız var mı?{' '}
             <Link href="/panel/giris" className="font-semibold text-fg underline underline-offset-4">
-              Giriş yap
+              Giriş yapın
             </Link>
           </>
         }
@@ -45,7 +45,7 @@ export default async function PanelSignupPage() {
     <AuthLayout
       wide
       title="İşletme hesabını aç"
-      description={`${TRIAL_DAYS} gün ücretsiz, bize kart vermeden. Hesabını açınca kurulum adımları seni karşılar.`}
+      description={`${TRIAL_DAYS} gün ücretsiz, kart istemeyiz. Hesabınız hemen açılır; kurulum adımları sizi yayına kadar götürür.`}
     >
       <Suspense fallback={<ScreenLoading />}>
         <SignupForm />
