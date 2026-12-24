@@ -127,7 +127,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
 
       # pnpm sürümü package.json "packageManager" alanından okunur (10.33.0): sürüm tek yerde tanımlı kalır.
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v4
         with:
