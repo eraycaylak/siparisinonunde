@@ -30,6 +30,10 @@ const PLATFORM_TABLES = new Set([
   'email_messages',
   // Tek kullanımlık hesap bağlantıları (14 §12.4): KULLANICIYA aittir (birden çok işletmeye üye olabilir); yalnız özet saklanır
   'account_tokens',
+  // SMS sağlayıcısı hesabı (18 §2): platformun Netgsm hesabının token'ı ve kanal durumu; işletmeye ait değil, kişisel veri yok
+  'sms_provider_accounts',
+  // Siparişe bağlı olmayan telefon doğrulaması: işletme kaydında tenant henüz yoktur (tenant_id boş olabilir; 30 gün)
+  'phone_verifications',
 ]);
 
 describe('şema', () => {

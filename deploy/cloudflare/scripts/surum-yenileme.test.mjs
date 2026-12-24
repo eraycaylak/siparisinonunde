@@ -20,6 +20,7 @@ import {
   kisaSurum,
   saglikSurumunuOku,
   saglikYanitiniOku,
+  smsOzeti,
   surumEsitlemeTuru,
   surumKarari,
   yedekGuvenliginiOku,
@@ -800,4 +801,97 @@ test('kaynak değişmezleri (src/index.ts): tüm başlatmalar bekçiden geçer, 
     assert.match(sched.slice(Math.max(0, i - 20), i), /sinirli\($/, `${cagri} sinirli() ile sarılmalı`);
   }
   assert.ok(sched.indexOf('app.bekciKontrol()') < sched.indexOf('app.surumuEsitle()'), 'bekçi eşitlemeden önce ve bağımsız');
+});
+
+// --- SMS ayarı: Cloudflare panelinden girilen Netgsm secret'ı (23.12.2026) -----------------------------------------
+
+const KAPALI = { APP_VERSION: YENI, SMS_PROVIDER: 'mock', SESSION_SECRET: 's'.repeat(40) };
+const ANAHTAR = '11111111-2222-3333-4444-555555555555';
+const ACIK = { ...KAPALI, SMS_PROVIDER: 'netgsm', NETGSM_API_KEY: ANAHTAR, NETGSM_HEADER: 'YEMEKGELSIN' };
+
+/** Sürüm ve imaj hedefte; container `eski` ortamla başlatılmış, Worker'ın ortamı `w.ortam`. Başlatma kaydı Durable Object'teki gibi yenilenir. */
+async function smsDunyasi(eski, yeni, kayit = {}) {
+  const w = dunya({ surum: YENI, imaj: YENI });
+  w.ortam = yeni;
+  w.baslatma = { surum: YENI, ortamOzeti: await ortamOzeti(eski), smsOzeti: await smsOzeti(eski), ms: w.t - GUN, ...kayit };
+  w.bag.baslatmaKaydiOku = async () => w.baslatma;
+  w.bag.ortamOzeti = () => ortamOzeti(w.ortam);
+  w.bag.smsOzeti = () => smsOzeti(w.ortam);
+  const baslat = w.bag.baslat;
+  w.bag.baslat = async () => {
+    w.baslatma = { surum: YENI, ortamOzeti: await ortamOzeti(w.ortam), smsOzeti: await smsOzeti(w.ortam), ms: w.t };
+    return baslat();
+  };
+  return w;
+}
+
+test('SMS ayarı: panelden secret girilince (sürüm aynı) container aynı güvenli yoldan BİR kez yenilenir', async () => {
+  const w = await smsDunyasi(KAPALI, ACIK);
+  assert.deepEqual(await tur(w), { eylem: 'gozlem', neden: 'sms_ayari_degisti' });
+  assert.deepEqual(await tur(w, 1), { eylem: 'yok', neden: 'yerlesme_bekleniyor' });
+  assert.equal(sayisi(w, 'durdur'), 0);
+  assert.deepEqual(await tur(w, 5), { eylem: 'tamam', neden: 'yenilendi' });
+  assert.deepEqual(w.gunluk.filter((x) => ['r2', 'durdur', 'baslat'].includes(x)), ['r2', 'durdur', 'baslat'], 'yedek kapısı → SIGTERM → başlatma');
+  assert.deepEqual(w.ihlal, []);
+  assert.equal(w.uyarilar.at(-1).ayrinti.neden, 'sms_ayari_degisti');
+  for (let i = 0; i < 5; i++) assert.deepEqual(await tur(w, 5), { eylem: 'yok', neden: 'surum_ayni' });
+  assert.equal(sayisi(w, 'durdur'), 1, 'döngü yok');
+  const yazilan = JSON.stringify([w.loglar, w.hatalar, w.uyarilar]);
+  for (const gizli of [ANAHTAR, await smsOzeti(ACIK), await smsOzeti(KAPALI)]) assert.equal(yazilan.includes(gizli), false, 'değer ve özet günlüğe/uyarıya yazılmaz');
+});
+
+test('SMS ayarı: aynıysa, kayıt eskiyse ya da değişen başka bir değişkense container\'a DOKUNULMAZ', async () => {
+  for (const [eski, yeni, kayit] of [
+    [ACIK, ACIK, {}],
+    [KAPALI, ACIK, { smsOzeti: undefined }],
+    [KAPALI, ACIK, { surum: ESKI }],
+    [KAPALI, { ...KAPALI, SESSION_SECRET: 't'.repeat(40), D360_API_KEY: 'x' }, {}],
+  ]) {
+    const w = await smsDunyasi(eski, yeni, kayit);
+    for (let i = 0; i < 3; i++) assert.deepEqual(await tur(w, 5), { eylem: 'yok', neden: 'surum_ayni' });
+    assert.equal(sayisi(w, 'durdur') + sayisi(w, 'baslat'), 0);
+  }
+});
+
+test('SMS ayarı: yedek kapısı burada da geçerli; yerleşme sırasında değer yeniden değişirse beklemek baştan başlar; geri alınırsa vazgeçilir', async () => {
+  const w = await smsDunyasi(KAPALI, ACIK);
+  w.yedek = 'basarisiz';
+  await tur(w);
+  assert.deepEqual(await tur(w, 5), { eylem: 'yok', neden: 'yedek_basarisiz' });
+  assert.equal(sayisi(w, 'durdur'), 0);
+  w.yedek = 'guvenli';
+  w.ortam = { ...ACIK, NETGSM_HEADER: 'LAZIMLOJSTK' };
+  assert.deepEqual(await tur(w, 5), { eylem: 'gozlem', neden: 'sms_ayari_degisti' });
+  w.ortam = KAPALI;
+  await tur(w, 5);
+  assert.deepEqual(await tur(w, 5), { eylem: 'yok', neden: 'surum_ayni' });
+  assert.equal(sayisi(w, 'durdur'), 0);
+});
+
+test('SMS ayarı: başlatma kaydı hiç güncellenemezse en çok 2 deneme, sonra vazgeçilir; yeni bir değer yeni hak alır', async () => {
+  const w = await smsDunyasi(KAPALI, ACIK);
+  const eskiKayit = w.baslatma;
+  w.bag.baslatmaKaydiOku = async () => eskiKayit;
+  for (let i = 0; i < 12; i++) await tur(w, 5);
+  assert.equal(sayisi(w, 'durdur'), 2);
+  assert.equal(w.depo.asama, 'vazgecildi');
+  w.bag.baslatmaKaydiOku = async () => w.baslatma;
+  w.ortam = { ...ACIK, NETGSM_HEADER: 'LAZIMLOJSTK' };
+  for (let i = 0; i < 4; i++) await tur(w, 5);
+  assert.equal(sayisi(w, 'durdur'), 3);
+  assert.equal(w.depo.asama, 'tamam');
+});
+
+test('SMS ayarı: yeni dağıtımın kendi (sürüm) yenilemesi yeni secret\'ı da alır, ikinci yeniden başlatma olmaz', async () => {
+  const w = await smsDunyasi(KAPALI, ACIK, { surum: ESKI });
+  w.c.surum = ESKI;
+  w.c.imaj = ESKI;
+  for (let i = 0; i < 6; i++) await tur(w, 5);
+  assert.equal(sayisi(w, 'durdur'), 1);
+});
+
+test('SMS ayarı kaynağı (src/index.ts): başlatma kaydı ve tur aynı ortamdan (this.envVars) özet alır', () => {
+  const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
+  assert.match(src, /BASLATMA_KAYIT_ANAHTARI, \{[^}]*smsOzeti: await smsOzeti\(this\.envVars \?\? \{\}\)/);
+  assert.match(src, /smsOzeti: \(\) => smsOzeti\(this\.envVars \?\? \{\}\)/);
 });

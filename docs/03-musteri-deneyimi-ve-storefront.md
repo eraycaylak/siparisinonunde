@@ -197,7 +197,7 @@ sequenceDiagram
 
 **Akış:** "Siparişi onayla" → `awaiting_customer` → SMS-01 (6 haneli kod) → S-06C'de kod girilir → `new` + sesli uyarı → S-07 takip sayfası → onayda SMS-02, ret/iptalde SMS-03.
 
-- **Kod:** 6 haneli rakam, 5 dk geçerli. "Tekrar gönder" 60 sn sonra açılır. Telefon başına 10 dk'da en fazla 3, günde en fazla 5 SMS; IP başına saatte en fazla 10 gönderim. 5 hatalı girişten sonra kod geçersiz olur [T]. Bu sınırlar SMS pompalama saldırısına karşıdır (A04).
+- **Kod:** 6 haneli rakam, 5 dk geçerli. "Tekrar gönder" 60 sn sonra açılır. Telefon başına 10 dk'da en fazla 3, günde en fazla 5 SMS; IP (IPv6'da /64 bloğu) başına saatte en fazla 10 gönderim; işletme başına saatte 60, platform genelinde saatte 300 kod (tavan dolunca "işletmeyi arayın"). Yeni kod istenince gecikmiş eski kod artık gönderilmez. 5 hatalı girişten sonra kod geçersiz olur [T]. Bu sınırlar SMS pompalama saldırısına karşıdır (A04).
 - **Yabancı numara:** numara **kabul edilir** (sipariş düşmez): teslimat telefonu olarak `+49 170 …` gibi açıkça uluslararası yazılmış E.164 numaralar normalize edilip saklanır (`normalizePhone`; 14 §2 — denetim 2026-10-04 madde 12: eskiden `null` dönüp sipariş "Telefon numarası 10 haneli olmalı" hatasıyla düşüyordu, ortak numaraya yazan yabancı numaralı müşteri çıkmaz sokakta kalıyordu). Doğrulama ve bildirim kanalı değişir: Faz 1'de SMS kodu yalnız `+90` numaralara gönderilir [T] (`normalizeTrMobile` / `isTrPhone` kapısı). Yabancı numara girilirse S-06C "Yabancı numaralara SMS gönderemiyoruz. WhatsApp ile doğrulayabilir ya da işletmeyi arayabilirsiniz." der; WhatsApp doğrulaması mümkünse [WhatsApp ile onayla] ve [İşletmeyi ara], WhatsApp'sız modda yalnız [İşletmeyi ara] gösterilir (işletme "Telefonla doğruladım" diyebilir). Yurt dışı SMS maliyeti ve limitleri Faz 3 dil desteğiyle birlikte değerlendirilir ([D06 §4.3](06-teknik-mimari.md)).
 - **Bildirim:** Durum bilgisi takip sayfasından verilir. SMS yalnız kritik durumlarda gider: onaylandı (SMS-02), ret/iptal (SMS-03). "Yolda" ve "teslim edildi" için SMS gönderilmez ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §7).
 - **Gönderici ve maliyet:** SMS'ler platformun onaylı alfanümerik başlığıyla gider, işletme adı mesaj gövdesindedir; maliyet platformundur ve aboneliğe adil kullanım kotasıyla dahildir (ayrıntı §9.5; [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §4, §7).
@@ -964,15 +964,15 @@ Pencere kapalıyken aynı içerik [D02 §5.2](02-whatsapp-entegrasyonu.md)'deki 
 
 | Kod | Tetik | Metin |
 |---|---|---|
-| SMS-01 | Doğrulama | {isletme} sipariş doğrulama kodunuz: {kod}. 5 dakika geçerlidir, kimseyle paylaşmayın.⏎@{slug}.yemekgelsin.net #{kod} |
+| SMS-01 | Doğrulama | {isletme} sipariş doğrulama kodunuz: {kod}. 5 dakika geçerlidir, kimseyle paylaşmayın. |
 | SMS-02 | `accepted` | {isletme}: {no} numaralı siparişiniz onaylandı. Tahmini teslim {saat}. Takip: {takip_link} |
 | SMS-03a | `rejected` | {isletme}: {no} numaralı siparişiniz alınamadı. Sebep: {sebep}. Bilgi: {sube_tel} |
 | SMS-03b | `cancelled` | {isletme}: {no} numaralı siparişiniz iptal edildi. Sebep: {sebep}. Bilgi: {sube_tel} |
 | SMS-03b (`tenant_no_response` varyantı) | `cancelled`, `system`, t=15 dk | {isletme}: {no} numaralı siparişiniz zamanında onaylanamadığı için iptal edildi, özür dileriz. Telefonla sipariş için: {sube_tel} |
 
 - `{sebep}`, [D02 §5.2](02-whatsapp-entegrasyonu.md)'deki kısa sebep metnidir (ret ve iptal kodlarının hepsi için tanımlı).
-- SMS-01'in son satırı tarayıcıların SMS kodunu otomatik doldurabilmesi içindir (WebOTP biçimi, teyit edilmeli).
-- Türkçe karakterler SMS segment sayısını artırabilir. Sağlayıcının Türkçe karakter desteği ve segment hesabı teyit edilmeli; metinler kısa tutulmuştur (§12).
+- SMS-01'de WebOTP satırı (`@alan #kod`) **yoktur**: kod tek satır, ASCII ve tek SMS gider (müşteri "siparis dogrulama kodunuz" görür); Netgsm'in isteğe bağlı OTP hizmeti satır sonunu `\n` yazısına çevirirdi. Gönderici başlığı başka bir ad olabilir (ör. LAZIMLOJSTK); bu yüzden metin her zaman işletme adıyla başlar. Telefonlar kodu metinden önerir (`autocomplete="one-time-code"`).
+- **Her metin tek SMS'tir** (`packages/core/src/sms-text.ts`): uzun işletme adı ve serbest ret notu kelime sınırında kısalır; kod, sipariş no, saat, bağlantı ve telefon hiç kesilmez. SMS-02…03'te Türkçe harfler ikinci SMS'e taşırmıyorsa korunur, taşırıyorsa Latin karşılığıyla gider (maliyet).
 - SMS'ler işlemseldir, promosyon içermez.
 - **Gönderici başlığı ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §7):** Faz 1'de platformun onaylı alfanümerik başlığı kullanılır (≤ 11 karakter, ör. "YEMEKGELSIN" — teyit edilmeli). Müşteri mesajın kimden geldiğini gövdeden anlar: işletme adı her SMS'in başındadır (`{isletme}:` / "{isletme} sipariş doğrulama kodunuz"). İşletmeye özel başlık Faz 3.
 - **Maliyet ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §4):** SMS OTP ve kritik durum SMS'leri platform maliyetidir; aboneliğe adil kullanım kotasıyla dahildir (Esnaf 100, Pro 300, Zincir şube başına 300 SMS/ay). Kota aşımında işletme uyarılır, müşteriye giden SMS kesilmez [T]; Faz 2'de ek SMS paketi. Müşteri SMS için hiçbir ücret ödemez.

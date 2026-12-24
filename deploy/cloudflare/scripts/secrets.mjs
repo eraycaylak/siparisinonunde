@@ -7,9 +7,13 @@
 // WA_PHONE E.164'e çevrilir; geçersiz telefon, rakam olmayan Meta kimliği, biçimsiz Twilio Account SID, boşluklu anahtar
 // ya da birden çok yolun birlikte verilmesi dağıtımı durdurur.
 // Gizli staging (--no-whatsapp): WhatsApp secret'ları hiç yüklenmez; staging canlı numarayı kullanmaz (00 §12a madde 10).
+// SMS: NETGSM_API_KEY ve NETGSM_HEADER asıl olarak Cloudflare panelinden girilir ve bu betik onlara DOKUNMAZ. GitHub'da
+// ayrıca verilmişse (isteğe bağlı ikinci yol) her biri tek başına yüklenir ve paneldekinin üzerine yazar; biçimsizse
+// yüklenmez (sağlam değeri bozmasın) ve uyarı yazılır, yayın durmaz. Staging'de hiç yüklenmez.
 // Kullanım: node scripts/secrets.mjs <wrangler secret list çıktısı (JSON)> [--no-whatsapp] > secrets.json
 import { createECDH, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { NETGSM_SECRET_NAMES, netgsmProblem } from '../src/mode.ts';
 import { WA_SECRET_NAMES, isMetaId, isTwilioAccountSid, normalizeE164, whatsappSecretsConflict } from '../src/whatsapp-env.ts';
 
 const noWhatsapp = process.argv.includes('--no-whatsapp');
@@ -78,6 +82,13 @@ if (conflict) waErrors.push(conflict);
 if (waErrors.length) {
   for (const e of waErrors) console.error(`HATA: ${e} (GitHub > Settings > Secrets and variables > Actions; docs/15 §6.2)`);
   process.exit(1);
+}
+for (const name of noWhatsapp ? [] : NETGSM_SECRET_NAMES) {
+  const value = (process.env[name] ?? '').trim();
+  if (!value) continue;
+  const problem = netgsmProblem(name, value);
+  if (problem) console.error(`::warning::GitHub secret'ı yüklenmedi: ${problem}. Cloudflare'deki değere dokunulmadı (docs/18 §2).`);
+  else out[name] = value;
 }
 console.error(`Yüklenecek gizli değerler: ${Object.keys(out).join(', ')}`);
 process.stdout.write(JSON.stringify(out));

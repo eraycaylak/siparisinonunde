@@ -87,6 +87,10 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'admin.wa_setup_webhook_register': "WhatsApp kurulumu: webhook 360dialog'a kaydedildi",
   'admin.wa_setup_templates_view': 'WhatsApp kurulumu: şablon durumları',
   'admin.wa_setup_templates_sync': 'WhatsApp kurulumu: şablonlar gönderildi',
+  'admin.sms_setup_check': 'SMS kurulumu: Netgsm hesabı denetlendi',
+  'admin.sms_setup_test_otp': 'SMS kurulumu: test kodu gönderildi',
+  'admin.sms_setup_test_verify': 'SMS kurulumu: test kodu doğrulandı',
+  'admin.sms_setup_test_info': 'SMS kurulumu: test bilgilendirme SMS’i gönderildi',
   'tenant.signup': 'İşletme kaydı',
 };
 

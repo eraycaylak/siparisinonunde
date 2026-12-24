@@ -26,7 +26,7 @@ export const FLAG_DESCRIPTIONS: Record<string, string> = {
 export type ProductionFlagKey = KillSwitch | 'platform_wa_alerts';
 
 export interface ProductionFlagOptions {
-  /** Netgsm tanımlı mı (SMS_PROVIDER=netgsm ve NETGSM_USERCODE/PASSWORD/HEADER dolu); sms_fallback bunu izler */
+  /** Netgsm tanımlı mı (SMS_PROVIDER=netgsm ve NETGSM_API_KEY/NETGSM_HEADER dolu); sms_fallback bunu izler */
   smsConfigured: boolean;
   /**
    * Yeni işletme kaydının ortam varsayılanı. Canlı ortamda true (varsayılan; DEPLOY_ENV=production). Yalnız
@@ -48,10 +48,10 @@ export function productionFlagDefaults(opts: ProductionFlagOptions): Record<Prod
   };
 }
 
-/** Ortamdan SMS yapılandırması: Netgsm seçili ve üç değer dolu (apps/api/src/config.ts productionConfigErrors ile aynı). */
+/** Ortamdan SMS yapılandırması: Netgsm seçili ve iki değer dolu (apps/api/src/config.ts productionConfigErrors ile aynı). */
 export function isSmsConfigured(env: Record<string, string | undefined>): boolean {
   const filled = (k: string) => Boolean(env[k]?.trim());
-  return env.SMS_PROVIDER?.trim() === 'netgsm' && filled('NETGSM_USERCODE') && filled('NETGSM_PASSWORD') && filled('NETGSM_HEADER');
+  return env.SMS_PROVIDER?.trim() === 'netgsm' && filled('NETGSM_API_KEY') && filled('NETGSM_HEADER');
 }
 
 export interface FlagOutcome {

@@ -10,16 +10,23 @@
 // gider. Müşteriye SMS yedeğinin teklif edilmemesi bir üst katmandadır
 // (`services/orders/verification.ts` → `loadVerificationChannels`), yani müşteri bu noktaya hiç gelmemelidir;
 // burası ikinci savunma hattıdır (doğrudan çağıran bir akış kapıyı atlarsa yine yalan söylenmez).
+//
+// MÜKERRER SMS YOK. Netgsm istekleri tekilleştirmez (aynı istek iki kez giderse iki SMS olur). Yeniden deneme yalnız
+// HİÇBİR ŞEYİN gönderilmediği kesinse yapılır (SmsSendError.outcome='retryable'); yanıt alınamadıysa kayıt `unknown`
+// olur ve yeniden gönderilmez (iletim raporu sonradan netleştirir: sms-reports.ts). Aynı iş yeniden çalışırsa (worker
+// iş sürerken öldü) `idempotency_key` = iş kimliği ikinci gönderimi engeller.
 
 import { maskPhone, normalizeTrMobile, type SmsPurpose } from '@siparis/core';
-import { notifications, smsMessages, type Database } from '@siparis/db';
-import { and, eq, gte } from 'drizzle-orm';
+import { notifications, otpVerifications, smsMessages, type Database } from '@siparis/db';
+import { and, desc, eq, gte } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { channelDelivers, type Config } from '../../config';
 import { alert } from '../../lib/alert';
 import { isFlagEnabled } from '../../lib/flags';
+import { alertSmsAccountProblem, alertSmsSendProblem } from '../../sms/alerts';
+import { SmsSendError } from '../../sms/errors';
 import { getSmsProvider } from '../../sms/index';
-import { SmsSendError } from '../../sms/providers/netgsm';
+import { clearOtpChannelFailure, markOtpChannelFailed } from '../../sms/otp-health';
 import { monthStart, smsQuotaForTenant, smsUsageThisMonth } from '../../sms/quota';
 
 export interface SmsSendPayload {
@@ -29,6 +36,10 @@ export interface SmsSendPayload {
   purpose: SmsPurpose;
   countsTowardQuota?: boolean;
   orderId?: string | null;
+  /** Bu andan sonra göndermenin anlamı yok (ISO; doğrulama kodunun süresi): geciken iş süresi dolmuş kod göndermez */
+  notAfter?: string | null;
+  /** Sipariş doğrulama kodunun kaydı: iş gecikirken yeni kod istendiyse ya da kod kullanıldıysa eskisi gönderilmez */
+  otpId?: string | null;
 }
 
 export interface SmsDeps {
@@ -36,15 +47,40 @@ export interface SmsDeps {
   config: Config;
   log: FastifyBaseLogger;
   lastAttempt?: boolean;
+  /** Tekillik anahtarı (iş kimliği): verilirse aynı anahtarla en çok bir gönderim yapılır */
+  idempotencyKey?: string | null;
+  /** Yönetici denemesi: `sms_fallback` bayrağı kapalıyken de gönderilir */
+  ignoreKillSwitch?: boolean;
 }
 
 /**
  * `reason` değerleri: `invalid_phone`, `empty_body`, `kill_switch` (sms_fallback kapalı),
- * `provider_not_deliverable` (taklit sağlayıcı canlı ortamda — hiçbir SMS gitmedi) ve sağlayıcı hata kodları.
+ * `expired` (notAfter geçti), `superseded` (daha yeni kod var ya da kod kullanıldı), `duplicate_job` (bu iş daha önce gönderime başladı), `provider_not_deliverable` (taklit
+ * sağlayıcı canlı ortamda — hiçbir SMS gitmedi) ve sağlayıcı hata kodları. `unknown`: sağlayıcıdan yanıt alınamadı,
+ * SMS gitmiş olabilir. `detail`: yöneticiye gösterilebilir Türkçe açıklama (kişisel veri içermez).
  */
-export type SmsOutcome = { status: 'sent' | 'failed' | 'skipped'; smsId?: string; reason?: string };
+export type SmsOutcome = { status: 'sent' | 'failed' | 'skipped' | 'unknown'; smsId?: string; reason?: string; detail?: string };
 
 const QUOTA_WARNING_RATIO = 0.8;
+
+/**
+ * Doğrulama kodu gönderim kaydında okunabilir durmaz (kod yalnız özet olarak saklanır; satır 90 gün durur ve yedeklere
+ * girer). Taklit sağlayıcıda maskelenmez: kodun okunabildiği tek yer bu kayıttır (GET /dev/sms) ve SMS kimseye gitmez.
+ */
+function storedBody(provider: Config['SMS_PROVIDER'], purpose: SmsPurpose, body: string): string {
+  return purpose === 'otp' && provider !== 'mock' ? body.replace(/\d{6}/g, '******') : body;
+}
+
+/** Bu kod hâlâ siparişin geçerli kodu mu. */
+async function isCurrentOtp(db: Database, orderId: string, otpId: string): Promise<boolean> {
+  const [last] = await db
+    .select({ id: otpVerifications.id, verifiedAt: otpVerifications.verifiedAt })
+    .from(otpVerifications)
+    .where(eq(otpVerifications.orderId, orderId))
+    .orderBy(desc(otpVerifications.createdAt))
+    .limit(1);
+  return last?.id === otpId && !last.verifiedAt;
+}
 
 /** Taklit sağlayıcıyla canlı ortamda açılan kayda yazılan neden (ekrana çıkmaz, teşhis içindir). */
 const SMS_NOT_DELIVERABLE_ERROR = 'taklit sağlayıcı (SMS_PROVIDER=mock): hiçbir yere gönderilmedi';
@@ -100,6 +136,7 @@ export async function handleSmsSend(deps: SmsDeps, p: SmsSendPayload, now: Date 
   const body = String(p.body ?? '').trim();
   if (!body) return { status: 'skipped', reason: 'empty_body' };
   const counts = p.countsTowardQuota ?? false;
+  const logBody = storedBody(deps.config.SMS_PROVIDER, p.purpose, body);
 
   // Kanal gerçekten bir alıcıya ulaşıyor mu: canlı ortamda (NODE_ENV=production + DEPLOY_ENV=production) taklit
   // sağlayıcı hiçbir yere teslim etmez. Gönderim denenmez, kayıt "gönderildi" DİYE işaretlenmez.
@@ -110,7 +147,7 @@ export async function handleSmsSend(deps: SmsDeps, p: SmsSendPayload, now: Date 
         tenantId: p.tenantId,
         orderId: p.orderId ?? null,
         toPhone: to,
-        body,
+        body: logBody,
         purpose: p.purpose,
         provider: deps.config.SMS_PROVIDER,
         status: 'failed',
@@ -136,36 +173,77 @@ export async function handleSmsSend(deps: SmsDeps, p: SmsSendPayload, now: Date 
     return { status: 'skipped', reason: 'provider_not_deliverable', smsId: row!.id };
   }
 
-  if ((p.purpose === 'otp' || p.purpose === 'status') && !(await isFlagEnabled(deps.db, 'sms_fallback'))) {
+  if (p.notAfter && Date.parse(p.notAfter) <= now.getTime()) {
+    deps.log.warn({ to: maskPhone(to), purpose: p.purpose }, 'SMS gönderilmedi: süresi dolmuş');
+    return { status: 'skipped', reason: 'expired' };
+  }
+
+  if (p.otpId && p.orderId && !(await isCurrentOtp(deps.db, p.orderId, p.otpId))) {
+    deps.log.warn({ to: maskPhone(to), purpose: p.purpose, orderId: p.orderId }, 'SMS gönderilmedi: kod artık geçerli değil (yenisi istendi ya da kullanıldı)');
+    return { status: 'skipped', reason: 'superseded' };
+  }
+
+  if (!deps.ignoreKillSwitch && (p.purpose === 'otp' || p.purpose === 'status') && !(await isFlagEnabled(deps.db, 'sms_fallback'))) {
     const [row] = await deps.db
       .insert(smsMessages)
-      .values({ tenantId: p.tenantId, orderId: p.orderId ?? null, toPhone: to, body, purpose: p.purpose, provider: deps.config.SMS_PROVIDER, status: 'failed', countsTowardQuota: false, error: 'sms_fallback kapalı' })
+      .values({ tenantId: p.tenantId, orderId: p.orderId ?? null, toPhone: to, body: logBody, purpose: p.purpose, provider: deps.config.SMS_PROVIDER, status: 'failed', countsTowardQuota: false, error: 'sms_fallback kapalı' })
       .returning({ id: smsMessages.id });
     return { status: 'skipped', reason: 'kill_switch', smsId: row!.id };
   }
 
+  const idempotencyKey = deps.idempotencyKey ?? null;
   const [row] = await deps.db
     .insert(smsMessages)
-    .values({ tenantId: p.tenantId, orderId: p.orderId ?? null, toPhone: to, body, purpose: p.purpose, provider: deps.config.SMS_PROVIDER, status: 'queued', countsTowardQuota: counts, createdAt: now })
+    .values({ tenantId: p.tenantId, orderId: p.orderId ?? null, toPhone: to, body: logBody, purpose: p.purpose, provider: deps.config.SMS_PROVIDER, status: 'queued', countsTowardQuota: counts, idempotencyKey, createdAt: now })
+    .onConflictDoNothing({ target: smsMessages.idempotencyKey })
     .returning({ id: smsMessages.id });
-  const smsId = row!.id;
+  if (!row) {
+    // Bu iş daha önce gönderime başlamış. Kaydı hâlâ `queued` ise süreç yanıtı yazamadan ölmüştür: SMS gitmiş olabilir
+    const [stuck] = await deps.db
+      .update(smsMessages)
+      .set({ status: 'unknown', error: 'interrupted: gönderim sırasında süreç kesildi, SMS gitmiş olabilir' })
+      .where(and(eq(smsMessages.idempotencyKey, idempotencyKey!), eq(smsMessages.status, 'queued')))
+      .returning({ id: smsMessages.id });
+    deps.log.warn({ to: maskPhone(to), purpose: p.purpose, interrupted: !!stuck }, 'SMS yeniden gönderilmedi: iş daha önce çalışmış');
+    if (stuck) alertSmsSendProblem({ log: deps.log, config: deps.config }, 'sms_outcome_unknown', 'interrupted', p.purpose);
+    return { status: 'skipped', reason: 'duplicate_job', ...(stuck ? { smsId: stuck.id } : {}) };
+  }
+  const smsId = row.id;
+  /** Bu SMS doğrulama kodlarıyla aynı kanaldan mı gidiyor (kanal sağlığı; sms/otp-health.ts) */
+  const isCodeChannel = p.purpose === 'otp' || deps.config.NETGSM_OTP_CHANNEL === 'sms';
+  const alertCtx = { log: deps.log, config: deps.config };
+  let providerId: string | null;
   try {
-    const provider = getSmsProvider(deps.config);
-    const res = await provider.send(to, body);
-    await deps.db.update(smsMessages).set({ status: 'sent', providerMessageId: res.id, sentAt: now }).where(eq(smsMessages.id, smsId));
-    deps.log.info({ to: maskPhone(to), purpose: p.purpose, smsId }, 'SMS gönderildi');
+    providerId = (await getSmsProvider(deps).send({ to, body, purpose: p.purpose, referenceId: smsId })).id;
   } catch (err) {
-    const e = err instanceof SmsSendError ? err : new SmsSendError('unknown', err instanceof Error ? err.message : String(err), true);
+    // Tanınmayan hata: isteğin çıkıp çıkmadığı bilinmez → belirsiz (yeniden gönderilmez)
+    const e = err instanceof SmsSendError ? err : new SmsSendError('unexpected', err instanceof Error ? err.name : 'bilinmeyen hata', 'unknown');
     if (e.retryable && !deps.lastAttempt) {
-      // Yeniden denenecek: bu deneme kaydını sil (çift kayıt olmasın)
+      // Hiçbir şey gönderilmedi ve yeniden denenecek: bu deneme kaydını sil (çift kayıt olmasın, anahtar serbest kalsın)
       await deps.db.delete(smsMessages).where(eq(smsMessages.id, smsId));
       throw e;
     }
-    await deps.db.update(smsMessages).set({ status: 'failed', error: `${e.code}: ${e.message}`.slice(0, 300) }).where(eq(smsMessages.id, smsId));
-    deps.log.error({ to: maskPhone(to), code: e.code }, 'SMS gönderilemedi');
-    return { status: 'failed', smsId, reason: e.code };
+    const status = e.outcome === 'unknown' ? 'unknown' : 'failed';
+    await deps.db.update(smsMessages).set({ status, error: `${e.code}: ${e.message}`.slice(0, 300) }).where(eq(smsMessages.id, smsId));
+    deps.log.error({ to: maskPhone(to), purpose: p.purpose, code: e.code, status }, status === 'unknown' ? 'SMS sonucu belirsiz: yeniden gönderilmedi' : 'SMS gönderilemedi');
+    if (e.accountProblem) {
+      // Token hatasını token yöneticisi zaten bir kez uyarır; tekrarı soğuma anahtarıyla elenir
+      alertSmsAccountProblem(alertCtx, e.accountProblem, e.code, e.message);
+      // Anahtar reddi token kaydındadır (otp-health.ts oradan okur). Kod da normal SMS ise bütün SMS'ler aynı kanaldır;
+      // ayrı OTP hizmetinde yalnız başlık ve askı iki kanalı da kapatır
+      const closesOtp = isCodeChannel || e.accountProblem === 'sender' || e.accountProblem === 'suspended';
+      if (closesOtp && !e.code.startsWith('auth.')) await markOtpChannelFailed(deps.db, deps.config, e.code, new Date());
+    } else {
+      alertSmsSendProblem(alertCtx, status === 'unknown' ? 'sms_outcome_unknown' : 'sms_send_failed', e.code, p.purpose);
+    }
+    if (status === 'unknown' && counts && p.tenantId) await quotaCheck(deps, p.tenantId, now);
+    return { status, smsId, reason: e.code, detail: e.message };
   }
+  // Sağlayıcı KABUL ETTİ: buradan sonraki bir veritabanı hatası yeniden gönderime yol açmamalı (kayıt `queued` kalırsa
+  // iş yeniden çalıştığında yukarıdaki tekillik kapısı ikinci SMS'i engeller)
+  await deps.db.update(smsMessages).set({ status: 'sent', providerMessageId: providerId, sentAt: now }).where(eq(smsMessages.id, smsId));
+  if (isCodeChannel) await clearOtpChannelFailure(deps.db, deps.config, 'accepted');
+  deps.log.info({ to: maskPhone(to), purpose: p.purpose, smsId }, 'SMS gönderildi');
   if (counts && p.tenantId) await quotaCheck(deps, p.tenantId, now);
   return { status: 'sent', smsId };
 }
-

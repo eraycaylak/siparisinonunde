@@ -600,7 +600,11 @@ export type SmsProviderName = (typeof SMS_PROVIDERS)[number];
 export const SMS_PURPOSES = ['otp', 'status', 'alarm'] as const;
 export type SmsPurpose = (typeof SMS_PURPOSES)[number];
 
-export const SMS_STATUSES = ['queued', 'sent', 'delivered', 'failed'] as const;
+/**
+ * queued: gönderiliyor · sent: sağlayıcı kabul etti · delivered: iletim raporu "iletildi" · failed: gitmedi ·
+ * unknown: sağlayıcıdan yanıt alınamadı; gitmiş OLABİLİR, bu yüzden yeniden gönderilmez (mükerrer SMS; docs/18 §2)
+ */
+export const SMS_STATUSES = ['queued', 'sent', 'delivered', 'failed', 'unknown'] as const;
 export type SmsStatus = (typeof SMS_STATUSES)[number];
 
 // E-posta (14 §12; 18 §3)
@@ -646,6 +650,10 @@ export type EmailChannelState = (typeof EMAIL_CHANNEL_STATES)[number];
 /** Tek kullanımlık hesap bağlantısının amacı (`account_tokens.purpose`; 14 §12.4). */
 export const ACCOUNT_TOKEN_PURPOSES = ['set_password', 'reset_password', 'verify_email'] as const;
 export type AccountTokenPurpose = (typeof ACCOUNT_TOKEN_PURPOSES)[number];
+
+/** Siparişe bağlı olmayan telefon doğrulamasının amacı (`phone_verifications`). */
+export const PHONE_VERIFICATION_PURPOSES = ['signup', 'platform_test'] as const;
+export type PhoneVerificationPurpose = (typeof PHONE_VERIFICATION_PURPOSES)[number];
 
 export const NOTIFICATION_CHANNELS = ['platform_wa', 'sms', 'email', 'log'] as const;
 export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];

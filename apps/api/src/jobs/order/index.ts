@@ -8,7 +8,7 @@
 // Kancalar (onOrderCreated / onOrderTransition): zinciri kurar/iptal eder, müşteri sayaçlarını günceller.
 // Bu fonksiyon hem API hem worker sürecinde çağrılır; kayıtlar ada göre tekildir.
 
-import { AWAITING_CUSTOMER_TIMEOUT_MS, REJECTION_UNDO_WINDOW_MS, formatOrderNo, formatTL } from '@siparis/core';
+import { AWAITING_CUSTOMER_TIMEOUT_MS, REJECTION_UNDO_WINDOW_MS, formatOrderNo, formatTL, normalizeTrMobile, smsOwnerAlarm } from '@siparis/core';
 import { branches, customers, memberships, orderEvents, orders, tenants, users, waAccounts, type Database } from '@siparis/db';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { channelDelivers, mockDelivers, type Config } from '../../config';
@@ -109,7 +109,10 @@ async function ownerAlertPhone(db: Database, tenantId: string, branchPhone: stri
     .where(and(eq(memberships.tenantId, tenantId), eq(memberships.role, 'owner'), isNull(memberships.disabledAt)))
     .orderBy(asc(memberships.createdAt))
     .limit(1);
-  if (owner?.phone) return owner.phone;
+  // SMS yalnız Türkiye cebine gider: sahibin numarası sabit hat ya da yabancıysa sıradaki numaraya geçilir (yoksa adım
+  // "SMS gitti" diye kaydedilir ama sms.send numarayı reddederdi)
+  const ownerMobile = normalizeTrMobile(owner?.phone);
+  if (ownerMobile) return ownerMobile;
   if (branchPhone && /^\+905/.test(branchPhone)) return branchPhone;
   const [t] = await db.select({ phone: tenants.phone }).from(tenants).where(eq(tenants.id, tenantId));
   return t?.phone && /^\+905/.test(t.phone) ? t.phone : null;
@@ -227,7 +230,7 @@ export async function runAlarmStep(db: Database, payload: AlarmStepPayload, conf
             tenantId: order.tenantId,
             orderId: order.id,
             to,
-            body: `Yemek Gelsin: ${tenant?.name ?? 'İşletmeniz'} için ${formatOrderNo(order.number)} numaralı sipariş (${formatTL(order.totalKurus)}) 5 dakikadır onay bekliyor. Lütfen paneli açın.`,
+            body: smsOwnerAlarm({ isletme: tenant?.name ?? 'İşletmeniz', no: formatOrderNo(order.number), tutar: formatTL(order.totalKurus) }),
             purpose: 'alarm',
             countsTowardQuota: true,
           },

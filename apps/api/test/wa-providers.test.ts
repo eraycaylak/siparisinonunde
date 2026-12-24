@@ -1,7 +1,6 @@
-// Sağlayıcı gövdeleri (cloud / d360, fetch sahte), webhook ayrıştırıcı, imza, hata eşlemesi, NetGSM.
+// Sağlayıcı gövdeleri (cloud / d360, fetch sahte), webhook ayrıştırıcı, imza, hata eşlemesi. (Netgsm: netgsm.test.ts)
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { createNetgsmProvider, SmsSendError } from '../src/sms/index';
 import {
   classifyWaErrorCode,
   getWaProvider,
@@ -264,33 +263,5 @@ describe('imza', () => {
     expect(verifyMetaSignature(Buffer.from('{"a":"ç"}'), sig, 'app-secret')).toBe(false);
     expect(verifyMetaSignature(raw, undefined, 'app-secret')).toBe(false);
     expect(verifyMetaSignature(raw, 'sha256=zz', 'app-secret')).toBe(false);
-  });
-});
-
-describe('NetGSM (teyit edilmeli)', () => {
-  it('GET parametreleri ve başarılı yanıt', async () => {
-    const calls: string[] = [];
-    setHttpFetch(async (url) => {
-      calls.push(url);
-      return new Response('00 123456789', { status: 200 });
-    });
-    const p = createNetgsmProvider({ usercode: 'u', password: 'p', header: 'YEMEKGELSIN' });
-    const res = await p.send('+905321234567', 'Kod: 123456');
-    expect(res.id).toBe('123456789');
-    const u = new URL(calls[0]!);
-    expect(u.origin + u.pathname).toBe('https://api.netgsm.com.tr/sms/send/get');
-    expect(u.searchParams.get('usercode')).toBe('u');
-    expect(u.searchParams.get('gsmno')).toBe('905321234567');
-    expect(u.searchParams.get('msgheader')).toBe('YEMEKGELSIN');
-    expect(u.searchParams.get('message')).toBe('Kod: 123456');
-  });
-
-  it('hata kodları', async () => {
-    setHttpFetch(async () => new Response('30', { status: 200 }));
-    const p = createNetgsmProvider({ usercode: 'u', password: 'p', header: 'H' });
-    const e = await fail<SmsSendError>(p.send('+905321234567', 'x'));
-    expect(e).toBeInstanceOf(SmsSendError);
-    expect(e.code).toBe('30');
-    expect(e.retryable).toBe(false);
   });
 });

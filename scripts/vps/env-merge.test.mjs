@@ -19,7 +19,7 @@ const META = {
   META_APP_SECRET: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
   WA_PHONE: '0532 123 45 67',
 };
-const NETGSM = { NETGSM_USERCODE: '8501234567', NETGSM_PASSWORD: 'p@ss#word$1', NETGSM_HEADER: 'YEMEKGELSIN' };
+const NETGSM = { NETGSM_API_KEY: 'p@ss#word$1', NETGSM_HEADER: 'YEMEKGELSIN' };
 
 const first = (secrets = BASE) => mergeEnv({ current: new Map(), secrets });
 const again = (prevText, secrets = BASE) => mergeEnv({ current: parseDotenv(prevText), secrets });
@@ -83,10 +83,10 @@ test('sağlayıcı değerleri her dağıtımda GitHub secret\'larından yazılı
   assert.equal(v.get('PLATFORM_WA_DISPLAY_PHONE'), '+905321234567');
   assert.equal(r1.sms, 'netgsm');
   assert.equal(v.get('SMS_PROVIDER'), 'netgsm');
-  assert.equal(v.get('NETGSM_PASSWORD'), NETGSM.NETGSM_PASSWORD);
+  assert.equal(v.get('NETGSM_API_KEY'), NETGSM.NETGSM_API_KEY);
   // Özel karakterli parola tek tırnakla yazılır ve aynen geri okunur
-  assert.match(r1.text, /^NETGSM_PASSWORD='p@ss#word\$1'$/m);
-  assert.equal(parseDotenv(r1.text).get('NETGSM_PASSWORD'), NETGSM.NETGSM_PASSWORD);
+  assert.match(r1.text, /^NETGSM_API_KEY='p@ss#word\$1'$/m);
+  assert.equal(parseDotenv(r1.text).get('NETGSM_API_KEY'), NETGSM.NETGSM_API_KEY);
 
   // Token yenilendi: yeni değer yazılır, gizli anahtarlar aynı kalır
   const r2 = again(r1.text, { ...BASE, ...META, META_WA_TOKEN: 'EAAGyeniToken987654321', ...NETGSM });
@@ -101,7 +101,7 @@ test('sağlayıcı değerleri her dağıtımda GitHub secret\'larından yazılı
   assert.equal(r3.values.get('WA_APP_SECRET'), '');
   assert.equal(r3.values.get('PLATFORM_WA_DISPLAY_PHONE'), '');
   assert.equal(r3.values.get('SMS_PROVIDER'), 'mock');
-  assert.equal(r3.values.get('NETGSM_PASSWORD'), '');
+  assert.equal(r3.values.get('NETGSM_API_KEY'), '');
   assert.ok(!r3.text.includes(META.META_WA_TOKEN));
   // Webhook belirteci ve doğrulama belirteci korunur (Meta'daki adres değişmesin)
   assert.equal(r3.values.get('PLATFORM_WA_WEBHOOK_TOKEN'), v.get('PLATFORM_WA_WEBHOOK_TOKEN'));
@@ -166,12 +166,12 @@ test('bozuk mevcut gizli değer kendiliğinden değiştirilmez: hata ve ne yapı
 });
 
 test('kısmi secret\'lar uyarıdır (mock sürer); WABA yoksa uyarı; Caddy için ayrı token önceliklidir', () => {
-  const partial = first({ ...BASE, META_WA_TOKEN: 'x', NETGSM_USERCODE: 'u' });
+  const partial = first({ ...BASE, META_WA_TOKEN: 'x', NETGSM_HEADER: 'YEMEK' });
   assert.equal(partial.ok, true);
   assert.equal(partial.whatsapp, 'mock');
   assert.equal(partial.sms, 'mock');
   assert.match(partial.warnings.join('\n'), /Gerçek WhatsApp için eksik GitHub secret: META_WA_PHONE_NUMBER_ID, META_APP_SECRET, WA_PHONE/);
-  assert.match(partial.warnings.join('\n'), /Netgsm için eksik GitHub secret: NETGSM_PASSWORD, NETGSM_HEADER/);
+  assert.match(partial.warnings.join('\n'), /Netgsm için eksik GitHub secret: NETGSM_API_KEY/);
 
   const noWaba = first({ ...BASE, ...META, META_WA_WABA_ID: '' });
   assert.equal(noWaba.ok, true);

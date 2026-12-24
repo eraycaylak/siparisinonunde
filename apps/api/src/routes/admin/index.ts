@@ -12,6 +12,7 @@ import leadRoutes from './leads';
 import noteRoutes from './notes';
 import overviewRoutes from './overview';
 import recoveryRoutes from './recovery';
+import smsSetupRoutes from './sms-setup';
 import tenantRoutes from './tenants';
 import whatsappRoutes from './whatsapp';
 import whatsappSetupRoutes from './whatsapp-setup';
@@ -31,6 +32,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   await app.register(noteRoutes);
   await app.register(whatsappRoutes);
   await app.register(whatsappSetupRoutes);
+  await app.register(smsSetupRoutes);
   await app.register(jobRoutes);
   await app.register(flagRoutes);
   await app.register(leadRoutes);

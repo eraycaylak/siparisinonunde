@@ -44,7 +44,9 @@
 // Ortak numara (WhatsApp) alan adı kipinde (src/whatsapp-env.ts): GitHub secret'ları D360_API_KEY ve WA_PHONE tamsa
 // 360dialog (varsayılan yol, 15 §6.2); META_WA_TOKEN, META_WA_PHONE_NUMBER_ID, META_APP_SECRET ve WA_PHONE (+ isteğe bağlı
 // META_WA_WABA_ID) tamsa Meta Cloud API doğrudan (15 §6.2b); ikisi birlikte verilirse iş akışı durur. Hiçbiri tam değilse
-// taklit (mock), yani çalışan WhatsApp yok (vitrinde ve QR'da WhatsApp bağlantısı gösterilmez). SMS her zaman mock.
+// taklit (mock), yani çalışan WhatsApp yok (vitrinde ve QR'da WhatsApp bağlantısı gösterilmez).
+// SMS: NETGSM_API_KEY ve NETGSM_HEADER tamsa Netgsm, değilse mock (src/mode.ts smsContainerEnv; docs/18 §2). İkisi
+// Cloudflare panelinden girilir; çalışan container yeni değeri sürüm eşitlemenin "SMS ayarı" denetimiyle alır.
 
 import { Container, ContainerProxy, getContainer, switchPort } from '@cloudflare/containers';
 import { DurableObject } from 'cloudflare:workers';
@@ -82,7 +84,7 @@ import {
   type TamponDeposu,
 } from './erisim-kaydi';
 import { epostaGonder, epostaIsaretleriniTemizle } from './eposta';
-import { EPOSTA_HOST, containerEnv, modeSettings, type ModeSettings } from './mode';
+import { EPOSTA_HOST, containerEnv, modeSettings, netgsmProblems, type ModeSettings } from './mode';
 import { applySecurityHeaders, type SecurityHeaderOptions } from './security-headers';
 import {
   API_BEKLEME_MS,
@@ -108,6 +110,7 @@ import {
   kayitCoz,
   ortamOzeti,
   saglikYanitiniOku,
+  smsOzeti,
   surumEsitlemeTuru,
   yedekGuvenliginiOku,
   type KapanisKaniti,
@@ -167,6 +170,11 @@ interface Env {
   PLATFORM_WA_WEBHOOK_TOKEN: string;
   VAPID_PUBLIC_KEY: string;
   VAPID_PRIVATE_KEY: string;
+  /** SMS (Netgsm; Cloudflare panelinden elle girilen secret'lar, iş akışı SİLMEZ; docs/18 §2) */
+  NETGSM_API_KEY?: string;
+  NETGSM_HEADER?: string;
+  /** Doğrulama kodunun kanalı: sms (varsayılan) | otp (wrangler.jsonc vars) */
+  NETGSM_OTP_CHANNEL?: string;
   // Gerçek WhatsApp (isteğe bağlı GitHub secret'ları; iş akışı yalnız doluysa yükler, boşaltılınca siler; 15 §13, §6.2)
   /** 360dialog API anahtarı (varsayılan yol; numara anahtara bağlıdır) */
   D360_API_KEY?: string;
@@ -313,6 +321,8 @@ export class AppContainer extends Container<Env> {
               ? 'WhatsApp: gerçek numara (Meta Cloud API)'
               : `WhatsApp: mock (${staging ? 'simülatör' : 'canlı ortamda çalışan WhatsApp yok'})${someWaSecret && wa.missing.length ? `; eksik: ${wa.missing.join(', ')}` : ''}`),
     );
+    const smsSorun = staging ? ['gizli staging'] : netgsmProblems(env);
+    console.log(`SMS: ${smsSorun.length ? `mock (${smsSorun.join('; ')})` : 'gerçek (Netgsm)'}`);
     // Ortam değişkenleri ve gerekçeleri: src/mode.ts containerEnv (DEPLOY_ENV, DEV_TOOLS, 2FA kipten türetilir)
     this.envVars = containerEnv(mode, { ...env, DATA_EPOCH: safeEpoch(env.DATA_EPOCH) }, wa.env);
     this.#bekci = new BaslatmaBekcisi({
@@ -368,7 +378,7 @@ export class AppContainer extends Container<Env> {
       try {
         const surum = (this.env.APP_VERSION ?? '').trim();
         const ozet = await this.#ortamOzeti();
-        if (surum && ozet) await this.ctx.storage.put(BASLATMA_KAYIT_ANAHTARI, { surum, ortamOzeti: ozet, ms: Date.now() });
+        if (surum && ozet) await this.ctx.storage.put(BASLATMA_KAYIT_ANAHTARI, { surum, ortamOzeti: ozet, smsOzeti: await smsOzeti(this.envVars ?? {}), ms: Date.now() });
       } catch (err) {
         console.error('başlatma kaydı yazılamadı', err);
       }
@@ -641,6 +651,7 @@ export class AppContainer extends Container<Env> {
       baslat: () => this.ensureReady(),
       baslatmaKaydiOku: () => this.ctx.storage.get(BASLATMA_KAYIT_ANAHTARI),
       ortamOzeti: () => this.#ortamOzeti(),
+      smsOzeti: () => smsOzeti(this.envVars ?? {}),
       // Kapanış yedeği kanıtı: Worker'ın yedek işleyicisi gövdeyi R2'ye yazmadan 204 dönmez, entrypoint.sh de 204'ü
       // beklemeden kapanmaz. SIGTERM'den SONRA yazılmış ve KAPANIŞ yedeği olarak işaretli (customMetadata.tur) döküm
       // varsa kapanış yedeği inmiştir; zaman tek başına yetmez (süren döngü yedeği de SIGTERM'den sonra inebilir).

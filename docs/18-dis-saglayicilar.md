@@ -21,7 +21,7 @@
 |---|---|---|---|
 | **Cloudflare** | Barındırma: Worker, container, R2 yedek, DNS/TLS | **CANLI** | Ürün yok; tek barındırma yolu bu |
 | **WhatsApp iş çözümü sağlayıcısı** (Twilio ya da 360dialog) | Ortak numaranın mesaj iletimi | **Bağlanmadı** (`PLATFORM_WA_PROVIDER=mock`) | Ortak numara kapalı: vitrinde WhatsApp bağlantısı yok, işletmeye WhatsApp uyarısı gitmez (alarm zincirinin 2. halkası düşer) |
-| **SMS (Netgsm)** | Doğrulama kodu, durum SMS'i, işletme alarmı | **Bağlanmadı** (`SMS_PROVIDER=mock`, §2) | Müşteriye SMS yedeği **teklif edilmez** ("işletmeyi arayın"); alarm zincirinin 5 dk SMS halkası `sms_unavailable` notuyla atlanır |
+| **SMS (Netgsm)** | Doğrulama kodu, durum SMS'i, işletme alarmı | **Kod hazır, secret bekliyor** (23.12.2026, §2): Cloudflare panelinden `NETGSM_API_KEY` + `NETGSM_HEADER` girilene kadar `SMS_PROVIDER=mock` | Müşteriye SMS yedeği **teklif edilmez** ("işletmeyi arayın"); alarm zincirinin 5 dk SMS halkası `sms_unavailable` notuyla atlanır |
 | **E-posta (Cloudflare Email Service)** | İşletme hesabının hizmet e-postaları (karşılama, parola, kurulum, deneme) | **Kod hazır; alan adı gönderime alınmadı** (23.12.2026, §3) | Kayıt ve panel çalışır; e-postalar bekler, alan adı açılınca kendiliğinden gider |
 | **Uyarı kanalı** (`ALERT_WEBHOOK_URL`) | Operasyon uyarılarının gittiği tek dış kanal | **Bağlanmadı** (§5) | 17 §1'deki uyarı türlerinin **hiçbiri** sana ulaşmaz; yalnız `wrangler tail`'de görünür |
 | **OpenFreeMap** | Panelde harita döşemeleri | **CANLI** (anahtarsız, §7) | Harita boş kalır; bölge çizimi elle koordinat girmeye düşer |
@@ -53,43 +53,95 @@ kanal için:
 
 ## 2. SMS — Netgsm
 
+Bütün SMS'ler Netgsm SMS API v3'ten gider (karar 00 §7, 23.12.2026). Belge: <https://api-docs.netgsm.com.tr>.
+
 | | |
 |---|---|
-| **Ne işe yarar** | (a) WhatsApp'sız modda sipariş doğrulama kodu (OTP, 03 §3.2.1), (b) WhatsApp'sız modda sipariş durumu SMS'i, (c) işletme sahibine 5 dk'lık yeni sipariş alarmı (00 §10) |
-| **Kod** | `apps/api/src/sms/providers/netgsm.ts` · seçim `apps/api/src/sms/index.ts` → `getSmsProvider()` · gönderim işi `apps/api/src/services/messaging/sms-send.ts` (`sms.send`) · kota `apps/api/src/sms/quota.ts` |
-| **Ortam değişkenleri** | `SMS_PROVIDER` = `mock` \| `netgsm` · `NETGSM_USERCODE` · `NETGSM_PASSWORD` · `NETGSM_HEADER` |
-| **Nereden alınır** | Netgsm (yurt içi) hesabı: kullanıcı kodu ve API şifresi panelden; `NETGSM_HEADER` **onaylı alfanümerik gönderici başlığıdır** (≤ 11 karakter, ör. `YEMEKGELSIN`), Netgsm'den başvurup onaylatılır. Marka başlığı onayı birkaç iş günü sürer (teyit edilmeli) |
-| **Maliyet kalemi** | Paket başına SMS kontörü + gönderici başlığı ücreti + (İYS kapsamı dışı olsa da) operatör kuralları. **Birim fiyat teyit edilmeli**; ürün tarafı aylık kotayı plana göre sınırlar: Esnaf 100, Zincir şube başına 300 (`SMS_PLAN_QUOTAS`) |
-| **Kota aşımı** | SMS **yine gider**, işletmeye `notifications`'ta ayda bir uyarı düşer; %80'de ön uyarı (`sms_quota_warning` / `sms_quota_exceeded`) |
+| **Ne işe yarar** | (a) Sipariş doğrulama kodu (03 §3.2.1), (b) sipariş durumu SMS'i (onaylandı / ret / iptal), (c) işletme sahibine 5. dakika alarmı (00 §10), (d) telefon doğrulama servisi (`services/auth/phone-verification.ts`; işletme kaydına henüz bağlı değil) |
+| **Kanallar** | Hepsi **normal SMS** `POST /sms/v3/send`, `iysFilter: NONE` (ticari ileti değil). (a) ve (d) ASCII ve tek SMS (`encoding: DEFAULT`); (b) ve (c) Türkçe harfler ek SMS harcatmıyorsa korunur. **OTP hizmeti gerekmez.** İsteğe bağlı: `NETGSM_OTP_CHANNEL=otp` ile (a) ve (d) ayrı OTP hizmetinden (`POST /sms/v3/send/otp`) gider; hesapta OTP hizmeti ve OTP paketi/kredisi ister, iletim raporu okunamaz |
+| **Kod** | `apps/api/src/sms/netgsm/` (`token.ts`, `client.ts`, `http.ts`) · gönderim işi `services/messaging/sms-send.ts` · rapor ve bakiye `services/messaging/sms-reports.ts` · metin/uzunluk `packages/core/src/sms-text.ts` · kota `apps/api/src/sms/quota.ts` |
+| **Ortam değişkenleri** | `SMS_PROVIDER` = `mock` \| `netgsm` · `NETGSM_API_KEY` · `NETGSM_HEADER` · `NETGSM_OTP_CHANNEL` = `sms` (varsayılan) \| `otp` (geçersiz değer `sms` sayılır + uyarı; canlıda `wrangler.jsonc` `vars`). Canlı ortamda `SMS_PROVIDER` elle verilmez: Worker'da iki secret da geçerliyse `netgsm` olur (`deploy/cloudflare/src/mode.ts`; kararı yalnız Worker'ın çalışma zamanı ortamı verir). Eski `NETGSM_USERCODE` / `NETGSM_PASSWORD` kaldırıldı (parola adreste gidiyordu) |
+| **Maliyet kalemi** | SMS paketi (ya da kredi) + başlık ücreti; OTP paketi gerekmez. **Birim fiyat teyit edilmeli** (V-012). Bütün metinler tek SMS'e sığar. Aylık kota: Esnaf 100, Pro 300, Zincir şube başına 300 |
+| **Kota aşımı** | SMS **yine gider**, işletmeye ayda bir uyarı düşer; %80'de ön uyarı |
 
-### Nasıl doğrulanır
+### Secret'lar nereden girilir, ne zaman devreye girer
 
-1. Canlı açılış günlüğünde `SMS_PROVIDER=mock` uyarısı **artık görünmemeli** (`npx wrangler tail siparisinonunde-dev`).
-2. Vitrinde WhatsApp'sız bir sipariş aç: doğrulama ekranında **"WhatsApp'ım yok · SMS ile doğrula"** bağlantısı
-   görünüyor olmalı. Bağlantı yoksa kanal hâlâ teslim etmiyor demektir (`smsAvailable=false`).
-3. Kod iste → telefona SMS gelmeli. `Admin › İşler`'de `sms.send` işi `done`, `sms_messages` satırı
-   `status='sent'` ve `provider='netgsm'` olmalı.
-4. **Kanıt ölçütü:** `sms_messages` satırında `provider_message_id` Netgsm'in döndürdüğü görev kimliğidir;
-   `mock-sms.` ile başlıyorsa gerçek gönderim olmamıştır.
+- **Tek kaynak Cloudflare paneli:** Workers & Pages → `siparisinonunde-dev` → Settings → Variables and Secrets, tür
+  **Secret** ("Text" seçilirse değer panelde açık görünür ve bir sonraki dağıtımda silinir). Dağıtım iş akışı bu iki secret'ı **asla silmez**
+  (`.github/workflows/deploy-gate.test.mjs` denetler) ve özetinde yalnız adlarına bakıp "tanımlı / eksik / okunamadı" yazar.
+- **Kendiliğinden devreye girer:** panelden secret girmek yeni bir Worker sürümü oluşturur ama çalışan container'ın ortamı
+  eski kalır. Worker'ın 5 dakikalık turu, container'ın SMS ayarının farklı olduğunu görür ve container'ı sürüm
+  eşitlemenin güvenli yolundan (yedek kapısı → kapanış yedeği → yeniden başlatma) bir kez yeniler: **yaklaşık 5–15 dk
+  sonra, ~1–2 dk kesintiyle** (15 §13 "SMS ayarı"). Yoğun saatte girmeyin. İş akışını çalıştırmak gerekmez.
+- **Yayın sürerken girmeyin** (GitHub > Actions'ta "Canlı ortam (Cloudflare)" çalışıyorsa bitmesini bekleyin): yayın
+  başarısız olursa Worker, yayından önceki sürüme döner; secret'lar sürümün parçası olduğu için arada girilen kaybolur
+  (iş akışı özeti yazar). Yayından önce girilmiş secret'lar geri almada da korunur.
+- **İsteğe bağlı ikinci yol:** aynı adlı GitHub secret'ı verilirse her dağıtımda yüklenir ve paneldekinin **üzerine yazar**.
+  Yalnız bir yeri kullanın; panel kullanılıyorsa GitHub'a eklemeyin.
+- **SMS'i kapatmak:** `Admin > Bayraklar > sms_fallback` (hemen; alarm SMS'i sürer) ya da paneldeki secret'ı silmek.
+
+### Sahadan gelen bilgi (LAZIM projesi, proje sahibinden, 23.12.2026)
+
+LAZIM canlıda Netgsm'den **14 günde 518 SMS'i hatasız** gönderdi. Kodları OTP hizmetiyle değil **normal SMS** olarak
+gönderiyor (hesapta yalnız 10 OTP kredisi var, hizmet kullanılmıyor); IP kısıtı yok; yalnız bilgilendirme gittiği için İYS
+engeli yok; onaylı tek başlık `LAZIMLOJSTK`. LAZIM da Cloudflare'den gönderdiği için "yurt dışından erişim kapalı" riski
+**düşüktür**, ama LAZIM eski uca kullanıcı kodu + şifreyle bağlanıyor: v3 ucu ve API anahtarı için ilk "Hesabı denetle"
+ile **teyit edilmeli** (V-091). Hesap son kayda göre (23 Kasım) **şahıs adına**: gerçek müşteri trafiğinden önce Lazım
+Teknoloji Ltd. Şti. adına olmalı (KVKK veri işleyen sözleşmesi ve fatura; 08 §2.11).
+
+### Oturum (token) nasıl yönetilir
+
+API anahtarıyla 24 saatlik bir token alınır ve **her yenileme önceki token'ı geçersiz kılar**. API ve worker ayrı
+süreç olduğundan token veritabanında (`sms_provider_accounts`, `ENCRYPTION_KEY` ile şifreli) durur ve danışma kilidi
+altında tek yerde yenilenir; bitmesine 2 saat kala erkenden yenilenir; 401'de bir kez yenilenip istek bir kez
+tekrarlanır (erken yenilemenin yanıtı kaybolduysa bekleme uygulanmaz). Anahtar değişince ya da veritabanı yedekten dönünce ortamdaki anahtarla kendiliğinden toparlanır.
+
+> ⚠️ **Yemek Gelsin'e AYRI API alt kullanıcısı gerekir.** Aynı anahtarı başka bir proje (ör. LAZIM) de kullanırsa iki
+> sistem birbirinin token'ını sürekli düşürür. Belirtisi `sms_token_contention` uyarısıdır.
+
+### Yeniden deneme kuralı (mükerrer SMS yok)
+
+Netgsm istekleri tekilleştirmez. Yalnız **hiçbir şeyin gönderilmediği kesinse** yeniden denenir:
+
+| Yanıt | Sonuç |
+|---|---|
+| 202 | `sent` ("Netgsm kabul etti"; teslim demek değildir) |
+| 429 (`Retry-After` ile), OTP hizmetinde 503, bağlantı kurulamadı, token alınamadı (geçici) | Kuyruk yeniden dener |
+| 400, 403, 413, 422, 429 "suspended", anahtar reddi | `failed`, yeniden denenmez. Hesap sorunuysa uyarı gider ve vitrin SMS teklif etmez (aşağıdaki tablo) |
+| Yanıt zaman aşımı / kopan bağlantı, 500, normal SMS'te 503 | `unknown`: gitmiş olabilir, **yeniden gönderilmez** (doğrulama kodu dahil). İletim raporundan netleşir |
+
+İletim raporu 5 dakikada bir `GET /report` ile okunur (`delivered` / `failed`; doğrulama kodları dahil). Yalnız
+`NETGSM_OTP_CHANNEL=otp` iken kodların raporu API'de yoktur ve `sent` kalır. Webhook bilerek kullanılmadı: hesap başına tek kayıttır (hesabı paylaşan proje ezer) ve kaçan
+raporu yeniden göndermez.
 
 ### Çalışmazsa ne olur
 
 | Arıza | Davranış |
 |---|---|
-| `SMS_PROVIDER=mock` (bugünkü durum) | Müşteriye SMS yedeği **teklif edilmez**; `/sms-otp` ucu çağrılırsa 409 `sms_unavailable` + "Lütfen işletmeyi arayın". Alarm SMS halkası `sms_unavailable` notuyla atlanır. Uyarı: `sms_provider_mock` |
-| Anahtarlar eksik/yanlış (`SMS_PROVIDER=netgsm`) | **Süreç açılmaz**: `productionConfigErrors` "NETGSM_USERCODE, NETGSM_PASSWORD ve NETGSM_HEADER zorunlu" der (fail-fast, 15 §4) |
-| Netgsm 30 (yetkisiz) / 40 (başlık tanımsız) | Kalıcı hata: kayıt `failed`, kuyruk yeniden **denemez**, uyarı kanalına iş hatası düşer |
-| Netgsm 80 (gönderim sınırı) / ağ hatası / 5xx | Geçici: kuyruk yeniden dener; denemeler biterse `Admin › İşler` (DLQ) |
-| `sms_fallback` kill-switch kapalı | OTP ve durum SMS'i gitmez (**alarm SMS'i etkilenmez**); kayıt `failed` + "sms_fallback kapalı" |
+| Secret'lar yok ya da biçimsiz | Yayın tamamlanır, SMS kapalı (`mock`): vitrin SMS **teklif etmez** ("işletmeyi arayın"), alarm SMS halkası `sms_unavailable` notuyla atlanır; iş akışı özeti hangi secret'ın Cloudflare'de eksik olduğunu, Worker günlüğü (`SMS: mock (…)`) biçim sorununu yazar |
+| Anahtar geçersiz, IP/ülke izni yok | `sms_auth_failed` (tek uyarı, sel yok); yeni oturum açılana kadar vitrin SMS teklif etmez; `Admin > SMS` nedeni Türkçe yazar |
+| Başlık / gönderim izni / bakiye / askı | `sms_sender_rejected`, `sms_service_not_active`, `sms_credit_empty`, `sms_account_suspended` (17 §1 U-40…U-44); vitrin SMS teklif etmez. Başlık ve bakiyeyi gözcü de görür: secret'lar girilince ilk 5 dakikada, sonra 3 saatte bir (sorun sürerken 5 dakikada bir) denetler ve sorun varsa hiçbir müşterinin kodu yanmadan kanalı kapatır; düzelince en geç ~15 dk'da açılır. Gönderim izninin (`otp` kanalında OTP hizmetinin) kapalı olduğu yalnız gönderimle anlaşılır: 1 saat kapanır, başarılı "Bana test kodu gönder" hemen açar. Normal SMS'te kredi yetersizliği iletim raporunda da çıkabilir; o da kanalı kapatır |
+| Kod isteme saldırısı (SMS pompalama) | Yalnız TR cep; numara başına 10 dk'da 3 ve günde 5, IP (IPv6'da /64) başına saatte 10; **işletme başına saatte 60, platform genelinde saatte 300** sipariş kodu (veritabanında sayılır) → `sms_otp_cap` (17 §1 U-45), müşteriye "işletmeyi arayın" |
+| `sms_fallback` bayrağı kapalı | OTP ve durum SMS'i gitmez (**alarm SMS'i etkilenmez**) |
 
 ### ⚠️ Eray'ın yapacağı adımlar (SMS)
 
-1. Netgsm hesabı aç, API erişimini etkinleştir, `YEMEKGELSIN` başlığını onaylat.
-2. GitHub secret'ları: `NETGSM_USERCODE`, `NETGSM_PASSWORD`, `NETGSM_HEADER`
-   (`deploy-production.yml` bunları **zaten okuyor**; canlı Cloudflare yolunda henüz okunmuyor — §11).
-3. **§11'deki beyaz liste işi yapılmadan secret vermek HİÇBİR ŞEY değiştirmez** (canlı yolda `SMS_PROVIDER`
-   koda `'mock'` olarak sabitlenmiştir).
-4. Yukarıdaki 4 adımlı doğrulamayı yap ve sonucunu 13 (varsayım ve teyit kaydı) dosyasına yaz.
+1. **Hesap sahibi:** Netgsm hesabının **Lazım Teknoloji Ltd. Şti.** adına olduğunu doğrula. Şahıs adınaysa devir ya da şirket
+   adına yeni hesap iste; fatura ve KVKK veri işleyen sözleşmesi şirket adına olmalı. **Gerçek müşteri trafiğinden önce
+   şart**; kendi numarana deneme için beklemene gerek yok.
+2. Netgsm portalı → **Abonelik İşlemleri → API İşlemleri** → **yalnız Yemek Gelsin için yeni bir API alt kullanıcısı** aç
+   (**şart**; LAZIM'ınkini kullanma), SMS yetkisi ver, **IP kısıtı tanımlama**.
+3. **Gönderici başlığı:** onaylı `LAZIMLOJSTK` ile başlanabilir (işletme adı her mesajın içinde yazar). Müşteriye tanıdık gelmesi
+   için `YEMEKGELSIN` (≤ 11 karakter) başvurusu yap.
+4. Normal SMS paketi ya da kredi olduğunu kontrol et. **OTP hizmeti gerekmez.**
+5. API İşlemleri ekranında alt kullanıcının **API Anahtarı** (`</>`) düğmesi → ana hesabın telefonuna gelen kod → Kopyala.
+   Anahtarı sohbete ya da e-postaya yapıştırma.
+6. Cloudflare paneli → **Workers & Pages → siparisinonunde-dev → Settings → Variables and Secrets → Add** → tür **Secret** →
+   `NETGSM_API_KEY` (anahtar) ve `NETGSM_HEADER` (başlığın Netgsm'deki birebir yazımı) → **Deploy**. GitHub'a ekleme; yayın sürerken girme.
+7. 5–15 dk bekle (container kendini yeniler, ~1–2 dk kesinti), sonra `https://yemekgelsin.net/admin/sms`: durum "API anahtarı:
+   Tanımlı" → **Hesabı denetle** (`country_not_allowed` / `ip_not_allowed` çıkarsa Netgsm desteğinden yurt dışı API erişimini
+   açtır) → **Bana test kodu gönder** → **Bana test bilgilendirme SMS'i gönder**. Ardından 15 §7 madde 5'teki gerçek sipariş
+   denemesi. Sonucu 13'e (V-091…V-094) yaz.
 
 **SMS açılınca siteyi güncelle:** SMS canlıda kapalı olduğu için pazarlama metinleri onu "yakında" diye anlatır (24.12.2026). Doğrulama geçince şu dosyalardaki ifadeler birlikte geri çevrilir: `apps/web/lib/plans.ts` (`soon`), `apps/web/lib/faq.ts`, `apps/web/app/(marketing)/{page,nasil-calisir/page,fiyatlar/page}.tsx`. Bunlar yasal içerik özetine girmez.
 
@@ -331,24 +383,25 @@ sürece yürürlükteki durum D'dir (RPO ≈ 2 dk) ve bunun yazılı kabulü yok
 | # | Adım | Bağımlı olan | Bölüm |
 |---|---|---|---|
 | 1 | `ALERT_WEBHOOK_URL`'e bir alıcı kanal bağla | 17 §1'deki **tüm** uyarılar; aşağıdaki adımların doğrulanması | §5 |
-| 2 | **Beyaz liste işini yap** (`deploy/cloudflare/src/mode.ts`; yalnız SMS) | 3 numaralı adım **buna bağlıdır** | §11 |
-| 3 | Netgsm hesabı + başlık onayı + 3 secret | SMS yedeği, 5 dk alarm halkası | §2 |
+| 2 | **Beyaz liste işi** (`deploy/cloudflare/src/mode.ts`) — **yapıldı** (23.12.2026) | — | §11 |
+| 3 | Netgsm: hesap şirket adına, ayrı API alt kullanıcısı, başlık, Cloudflare panelinde 2 secret (OTP hizmeti gerekmez) | SMS yedeği, 5 dk alarm halkası | §2 |
 | 4 | Cloudflare → Email Sending → `yemekgelsin.net`'i ekle (tek sefer, secret yok; **önce** 08 §2.11 ve yasal metinler) | Karşılama, parola ve deneme e-postaları | §3 |
 | 5 | WhatsApp iş çözümü sağlayıcısı sözleşmesi + secret'lar | Ortak numara, 2 dk alarm halkası | §6 |
 | 6 | 5651 erişim kaydını canlıda doğrula (Worker yazar; R2'de `e3/erisim-kaydi/` dosyasını indirip üç kontrol; isteğe bağlı önek kilidi) — Logpush kurulmaz | 5651 yer sağlayıcı yükümlülüğü | §8, 15 §13 |
 | 7 | PITR için A–D'den birini seç ve 00 §12a'ya yaz | Dayanıklılık taahhüdü, DPA eki | §9 |
 | 8 | Her adımın doğrulama sonucunu 13 (varsayım ve teyit kaydı) dosyasına yaz | — | — |
 
-**Sıra önemlidir:** 1 olmadan diğerlerinin arızası sana ulaşmaz; 2 olmadan 3 için verilen secret'lar
-**hiçbir şey değiştirmez**. 4 numaralı adım 2'ye bağlı değildir.
+**Sıra önemlidir:** 1 olmadan diğerlerinin arızası sana ulaşmaz. 3 ve 4 birbirinden bağımsızdır.
 
 ---
 
 ## 11. DIŞ BAĞIMLILIK — canlı yolda SMS değişkenleri container'a ULAŞMIYOR
 
-> **E-posta için kapandı (23.12.2026):** sağlayıcı artık kipten türetilir (`modeSettings().emailProvider`: canlıda `cloudflare`, staging'de `mock`; container'a `EMAIL_GATEWAY_URL` olarak geçer, gerekçe 14 §12.7) ve vars'tan ezilemez; secret gerekmediği için geçirilecek başka değişken yoktur. Aşağısı **yalnız SMS** için geçerlidir.
->
-> **Bu bölüm bir arıza kaydıdır.** §2'deki secret'ları vermek, aşağıdaki iki düzeltme yapılmadan
+> **SMS ve e-posta için 23.12.2026'da KAPANDI.** SMS secret'ları Cloudflare panelinden girilir ve `smsContainerEnv` ile container'a
+> ulaşır (§2). E-posta sağlayıcısı kipten türetilir (`modeSettings().emailProvider`: canlıda `cloudflare`, staging'de `mock`;
+> container'a `EMAIL_GATEWAY_URL` olarak geçer, 14 §12.7), secret gerekmez. Aşağıdaki maddeler arıza kaydı olarak durur.
+
+> **Bu bölüm bir arıza kaydıdır.** §2 ve §3'teki secret'ları vermek, aşağıdaki iki düzeltme yapılmadan
 > **hiçbir şeyi değiştirmez.** Değişiklik `deploy/cloudflare/` altındadır ve bu turda **bilerek yapılmadı**
 > (sahiplik alanı dışı; ayrıca kendi beyaz liste kapısı testi var).
 

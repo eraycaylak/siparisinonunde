@@ -833,7 +833,7 @@ Runbook'ların tam hâli [17](17-olay-mudahale-runbook.md)'de tutulur ve her ala
 **Ek runbook'lar (kısa):**
 - **RB-9 · Cloudflare kesintisi:** DNS-only moda geçiş ve origin TLS ([06](06-teknik-mimari.md) §13.4); storefront erişimi kontrol; SEV1/SEV2.
 - **RB-10 · Deploy sonrası gerileme:** Otomatik geri dönüş çalışmadıysa önceki imaja elle dön; migration geri alınmaz, ileri düzeltme yapılır ([06](06-teknik-mimari.md) §16.5). **Bugünkü komutlar ve sınırlar:** [17](17-olay-mudahale-runbook.md) §2.5 + §3 — `wrangler rollback` yalnız Worker sürümünü döndürür, **container imajını geri almaz**; tam geri alış `ref` girdisiyle yeniden dağıtımdır.
-- **RB-11 · SMS sağlayıcısı arızası:** Alarm zincirinin t = 5 dk SMS basamağı ve WhatsApp'sız moddaki SMS OTP kör olur; yedek SMS sağlayıcısına geçiş (öneri: ikinci sağlayıcıyla hazır hesap [T]); arıza sürerken `new` > 5 dk siparişler izlenir. **Bugün SMS sağlayıcısı hiç bağlı değil** (`SMS_PROVIDER` canlıda mock, denetim FAZ 4.4): bu runbook'un tetiklenecek bir sağlayıcısı yok, SMS basamağı **zaten** kördür ([17](17-olay-mudahale-runbook.md) §2.4 madde 6).
+- **RB-11 · SMS sağlayıcısı arızası:** Alarm zincirinin t = 5 dk SMS basamağı ve WhatsApp'sız moddaki SMS OTP kör olur; yedek SMS sağlayıcısına geçiş (öneri: ikinci sağlayıcıyla hazır hesap [T]); arıza sürerken `new` > 5 dk siparişler izlenir. **23.12.2026: kod Netgsm'e hazır**, Cloudflare panelinden secret'lar girilene kadar canlıda SMS kapalıdır (mock) ve bu basamak kördür ([18](18-dis-saglayicilar.md) §2). Yedek sağlayıcı yoktur (00 §7).
 
 ---
 

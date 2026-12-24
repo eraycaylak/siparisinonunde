@@ -33,7 +33,8 @@ export type UyariOlayi =
   /**
    * Bilgi: çalışan container eski sürümdeydi; Worker onu SIGTERM ile durdurup yeni sürümle (ortam VE imaj) başlattı
    * (src/surum-yenileme.ts). Her dağıtımda bir kez gelir. `kapanisYedegi`: goruldu | belirsiz | gorulmedi | bilinmiyor
-   * — goruldu dışındakilerde elle bakın (docs/17 §2.5 madde 4).
+   * — goruldu dışındakilerde elle bakın (docs/17 §2.5 madde 4). `neden: sms_ayari_degisti` = sürüm aynı, panelden girilen
+   * Netgsm ayarı alınsın diye yenilendi.
    */
   | 'container_surum_yenilendi'
   /**

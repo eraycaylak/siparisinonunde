@@ -218,8 +218,8 @@ describe('üretim bayrakları (ensureProductionFlags)', () => {
     expect(again.find((f) => f.key === 'sms_fallback')).toEqual({ key: 'sms_fallback', enabled: false, action: 'kept' });
   });
 
-  it('isSmsConfigured: netgsm + üç değer dolu', () => {
-    const full = { SMS_PROVIDER: 'netgsm', NETGSM_USERCODE: '850', NETGSM_PASSWORD: 'p', NETGSM_HEADER: 'YEMEKGELSIN' };
+  it('isSmsConfigured: netgsm + iki değer dolu', () => {
+    const full = { SMS_PROVIDER: 'netgsm', NETGSM_API_KEY: 'k', NETGSM_HEADER: 'YEMEKGELSIN' };
     expect(isSmsConfigured(full)).toBe(true);
     expect(isSmsConfigured({ ...full, NETGSM_HEADER: ' ' })).toBe(false);
     expect(isSmsConfigured({ ...full, SMS_PROVIDER: 'mock' })).toBe(false);
@@ -242,8 +242,7 @@ describe('betikler (canlı ortam dağıtımı)', () => {
   it('bootstrap-production.ts: bayrakları yazar, demo verisi oluşturmaz, demo işletme varsa uyarır', async () => {
     const r = await script('scripts/bootstrap-production.ts', [], {
       SMS_PROVIDER: 'netgsm',
-      NETGSM_USERCODE: '8501234567',
-      NETGSM_PASSWORD: 'gizli',
+      NETGSM_API_KEY: '11111111-2222-3333-4444-555555555555',
       NETGSM_HEADER: 'YEMEKGELSIN',
     });
     expect(r.code, r.stderr).toBe(0);

@@ -145,7 +145,13 @@
     // basamağı) kullanılır; Meta basamağı yükselince (250 → 2.000 → 10.000 …) buraya yeni değer yazılır.
     "WABA_CONVERSATION_CAP": "",
     // "1": tavana yaklaşıldığında yalnız ÖNEMSİZ durum mesajları düşürülür (sipariş mesajları düşmez)
-    "WABA_SHED_NONCRITICAL": ""
+    "WABA_SHED_NONCRITICAL": "",
+
+    // --- SMS (18 §2) ----------------------------------------------------------------------------------------
+    // Doğrulama kodunun kanalı: "sms" (varsayılan; normal SMS, OTP hizmeti gerekmez, iletim raporu okunur) | "otp"
+    // (Netgsm OTP hizmeti ve OTP paketi/kredisi gerekir). Geçersiz değer "sms" sayılır. NETGSM_API_KEY ve NETGSM_HEADER
+    // buraya YAZILMAZ: Cloudflare panelinden secret olarak girilir (aşağıda).
+    "NETGSM_OTP_CHANNEL": "sms"
   },
   // Gizli değerler iş akışında üretilir/yüklenir (scripts/secrets.mjs; wrangler deploy --secrets-file). Worker'da
   // zaten olanlara dokunulmaz. İSTEĞE BAĞLI secret'lar aşağıdaki listede YOKTUR, elle bir kez verilir
@@ -165,6 +171,8 @@
   //   - ALERT_WEBHOOK_URL: kısa JSON uyarıların gönderildiği adres (apps/api ile AYNI ad; src/mode.ts containerEnv
   //     bunu container'a da geçirir, yani tek secret hem Worker'ın hem API'nin uyarı kanalını açar). Verilmezse
   //     uyarılar yalnız günlüğe yazılır. İsteğe bağlı eşlikçisi ALERT_MIN_SEVERITY (info|warning|critical).
+  //   - NETGSM_API_KEY, NETGSM_HEADER (SMS): Cloudflare panelinden, türü "Secret" olarak girilir (Text değil: düz metin
+  //     değişkeni bir sonraki dağıtım siler). İş akışı bunları ASLA silmez; çalışan container'ı Worker yeniler (18 §2).
   //   - Gerçek WhatsApp secret'ları (D360_API_KEY / TWILIO_* / META_*, WA_PHONE): iş akışı doluysa yükler (15 §6.2).
   "secrets": {
     "required": [

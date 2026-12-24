@@ -29,6 +29,10 @@
 #   Meta doğrudan (alternatif, docs/15 §6.2b): META_WA_TOKEN, META_WA_PHONE_NUMBER_ID, META_WA_WABA_ID (isteğe bağlı),
 #                                             META_APP_SECRET, WA_PHONE (E.164)
 # Seçilen yolun secret'larından biri eksikse mock (canlı ortamda çalışan WhatsApp yok).
+# SMS (yalnız alan adı kipi; docs/18 §2): NETGSM_API_KEY ve NETGSM_HEADER CLOUDFLARE PANELİNDEN girilir (Workers & Pages >
+#   siparisinonunde-dev > Settings > Variables and Secrets, tür "Secret"). Bu iş akışı onları ASLA SİLMEZ. Aynı adlı GitHub
+#   secret'ı verilmişse her dağıtımda yüklenir ve paneldekinin üzerine yazar: yalnız BİR yeri kullanın. SMS'in açık olup
+#   olmadığına yalnız Worker çalışırken karar verir (src/mode.ts); iş akışı yalnız secret ADLARINI listeler.
 # Secret eklemek/değiştirmek dağıtımı kendiliğinden başlatmaz: Actions > "Canlı ortam (Cloudflare)" > Run workflow.
 # Dosya adı (deploy-dev-cloudflare.yml) ve Worker adı (siparisinonunde-dev) iç tanımlayıcıdır, değişmez (00 §12a madde 9).
 # DAĞITIM KAPISI (denetim 2026-10-04 · B4, B5 · FAZ 0.5 + 0.6 + 0.7) — kapının tamamı ve DAL POLİTİKASI önerisi
@@ -333,6 +337,9 @@ jobs:
 
       - name: Yapılandırma ve gizli değerler
         env:
+          # İsteğe bağlı ikinci yol: boşsa Worker'daki (Cloudflare panelinden girilmiş) değere dokunulmaz
+          NETGSM_API_KEY: ${{ secrets.NETGSM_API_KEY }}
+          NETGSM_HEADER: ${{ secrets.NETGSM_HEADER }}
           SUPPORT_WHATSAPP: ${{ secrets.SUPPORT_WHATSAPP }}
           D360_API_KEY: ${{ secrets.D360_API_KEY }}
           TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
@@ -346,8 +353,23 @@ jobs:
           # DEPLOY_ID: sürüm eşitlemenin döngü korumasının anahtarı (çalıştırma + deneme başına); aynı commit'in yeniden
           # dağıtımı yeni deneme hakkı alır. APP_VERSION imaja da gömülür (image_vars IMAGE_VERSION; prepare-config).
           APP_VERSION="$DEPLOY_SHA" DEPLOY_ID="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" node scripts/prepare-config.mjs "$SITE_URL" --mode "$MODE"
-          # İlk dağıtımda Worker yoktur: liste boş sayılır, tüm gizli değerler üretilir
-          npx wrangler secret list -c wrangler.generated.jsonc --format json > "$RUNNER_TEMP/existing.json" 2>/dev/null || echo '[]' > "$RUNNER_TEMP/existing.json"
+          # Liste YALNIZ Worker hiç yoksa (ilk dağıtım; wrangler "Worker ... not found" der) boş sayılır ve tüm gizli değerler
+          # üretilir. Geçici bir API hatası boş liste SAYILMAZ: secrets.mjs canlıdaki ENCRYPTION_KEY dahil her şeyi yeniden
+          # üretip üzerine yazar, şifreli veriler (2FA, WhatsApp anahtarları) bir daha okunamazdı → canlıya dokunmadan durulur.
+          listelendi=0
+          for deneme in 1 2 3; do
+            if npx wrangler secret list -c wrangler.generated.jsonc --format json > "$RUNNER_TEMP/existing.json" 2> "$RUNNER_TEMP/existing.err" && jq -e 'type == "array"' "$RUNNER_TEMP/existing.json" > /dev/null 2>&1; then
+              listelendi=1; break
+            fi
+            if grep -qE 'Worker "[^"]+" not found' "$RUNNER_TEMP/existing.err"; then
+              echo '[]' > "$RUNNER_TEMP/existing.json"; listelendi=1; break
+            fi
+            [ "$deneme" = 3 ] || sleep "${LISTE_BEKLEME_SN:-10}"
+          done
+          if [ "$listelendi" != 1 ]; then
+            echo "::error::Worker'daki secret listesi okunamadı (Cloudflare API hatası ya da token izni). Canlıda hiçbir şey değiştirilmedi; iş akışını yeniden çalıştırın."
+            exit 1
+          fi
           # Gerçek WhatsApp secret'ları yalnız alan adı kipinde ve doluysa yüklenir (secrets.mjs; geçersiz telefon/kimlik,
           # boşluklu anahtar ya da iki yolun birlikte verilmesi burada durdurur). Staging'de hiç yüklenmez.
           wa_flag=()
@@ -364,6 +386,8 @@ jobs:
               npx wrangler secret delete "$name" -c wrangler.generated.jsonc
             fi
           done
+          # NETGSM_* bu döngüde YOKTUR ve eklenmez: Cloudflare panelinden girilir, GitHub'da olmaması "sil" demek değildir
+          # (deploy-gate.test.mjs denetler). Staging'de silmek gerekmez: src/mode.ts orada her zaman mock yazar.
 
       - name: Dağıt (Worker + container imajı; canlı ortamda özel alan adı)
         id: dagit
@@ -373,8 +397,14 @@ jobs:
           # Worker canlı olabilir (developers.cloudflare.com/containers/guides/deploy). Bu yüzden işaret deploy'dan
           # önce yazılır; "if: failure()" adımı buna bakar.
           echo "attempted=true" >> "$GITHUB_OUTPUT"
+          # Şu an canlı olan Worker sürümü: geri alma BUNA döner. Kimliksiz `wrangler rollback` "son dağıtımdan öncekine" döner;
+          # panelden secret girmek de bir dağıtımdır → deploy hiç sürüm yükleyemeden düşerse o secret'lar geri alınırdı.
+          onceki=$(timeout 60 npx wrangler deployments status -c wrangler.generated.jsonc --json 2>/dev/null | jq -r '[.versions[]? | select(.percentage == 100) | .version_id][0] // empty' 2>/dev/null || true)
+          echo "onceki=$onceki" >> "$GITHUB_OUTPUT"
           set +e
-          npx wrangler deploy -c wrangler.generated.jsonc --secrets-file "$RUNNER_TEMP/secrets.json" --containers-rollout=immediate 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+          # sed: panelde yanlışlıkla "Text" olarak girilmiş bir anahtarı wrangler yapılandırma farkında AÇIK yazar; günlüğe düşmesin
+          npx wrangler deploy -c wrangler.generated.jsonc --secrets-file "$RUNNER_TEMP/secrets.json" --containers-rollout=immediate 2>&1 \
+            | sed -u -E 's/((NETGSM_[A-Z_]+|[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD))"?: *")[^"]*/\1***/g' | tee "$RUNNER_TEMP/deploy.log"
           status=${PIPESTATUS[0]}
           set -e
           rm -f "$RUNNER_TEMP/secrets.json"
@@ -596,7 +626,7 @@ jobs:
             else
               echo "- WhatsApp: çalışan WhatsApp yok (D360_API_KEY + WA_PHONE, TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN + WA_PHONE ya da META_* secret'ları eksik; mock). Vitrinde ve QR'da WhatsApp bağlantısı gösterilmez. Bağlamak: docs/15 §6.2."
             fi
-            echo "- SMS: mock (SMS gönderilmez; SMS yedeği kapalı). Geliştirici araçları ve simülatör kapalı (/dev/* 404)."
+            echo "- Geliştirici araçları ve simülatör kapalı (/dev/* 404)."
             echo "- Yedek: R2'ye 2 dakikada bir (değişiklik varsa) ve her kapanışta/dağıtımda; beklenmedik çökmede en çok ~2 dakika kaybolabilir (docs/15 §13)."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -623,6 +653,19 @@ jobs:
             fi
           fi
           echo "::warning title=E-posta gönderimi kapalı::$ZONE e-posta gönderimine alınmamış ya da token durumu okuyamıyor (Account > Email Sending izni). Elle: $elle"
+
+      # SMS bilgisi: Worker'daki secret'ların yalnız ADLARINA bakılır, değer okunamaz (Cloudflare geri vermez). Liste
+      # okunamazsa "okunamadı" yazılır; bu adım dağıtımın sonucunu hiçbir durumda değiştirmez.
+      - name: SMS secret'ları (Cloudflare; yalnız adlar)
+        if: ${{ steps.duman.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          NETGSM_API_KEY: ${{ secrets.NETGSM_API_KEY }}
+          NETGSM_HEADER: ${{ secrets.NETGSM_HEADER }}
+        run: |
+          timeout 60 npx wrangler secret list -c wrangler.generated.jsonc --format json > "$RUNNER_TEMP/sms-adlar.json" 2>/dev/null || echo okunamadi > "$RUNNER_TEMP/sms-adlar.json"
+          node scripts/sms-durumu.mjs "$RUNNER_TEMP/sms-adlar.json" --mode "$MODE" >> "$GITHUB_STEP_SUMMARY" || true
 
       # Duman testi kırmızıysa GERİ ALMADAN ÖNCE container tanısı (15.10 ve 19.10: Worker yeni sürümdeydi, çalışan
       # container eski sürümü raporluyordu). Geri almadan önce, çünkü geri alma Worker'ı değiştirir ve resim kaybolur.
@@ -688,9 +731,10 @@ jobs:
 
       # Duman testi (ya da deploy'un kendisi) kırmızıysa Worker'ı bir önceki sürüme döndürür. Yalnız dağıtım
       # DENENDİYSE çalışır: token/izin/yapılandırma hatasında canlıda hiçbir şey değişmemiştir.
-      # `wrangler rollback` (developers.cloudflare.com/workers/wrangler/commands/workers/#rollback): sürüm kimliği
-      # verilmezse en son sürümden ÖNCE yüklenene döner; `--message` etkileşimli soruyu atlar (CI'da şart); en son 100
-      # sürüme dönülebilir. GERİ ALINAN: Worker kodu/yapılandırması (rotalar, özel alan adı, başlıklar, vars).
+      # `wrangler rollback` (developers.cloudflare.com/workers/wrangler/commands/workers/#rollback): deploy'dan hemen önce
+      # canlı olan sürüme (steps.dagit.outputs.onceki) dönülür; canlı sürüm zaten oysa hiçbir şey yapılmaz. Kimlik
+      # okunamadıysa wrangler'ın varsayılanı (son dağıtımdan önceki) kullanılır; `--message` etkileşimli soruyu atlar (CI'da
+      # şart). Secret'lar da sürümün parçasıdır: dağıtım SÜRERKEN panelden girilen secret geri almada kaybolur (özete yazılır). GERİ ALINAN: Worker kodu/yapılandırması (rotalar, özel alan adı, başlıklar, vars).
       # GERİ ALINMAYAN: (1) CONTAINER İMAJI — rollout yalnız `wrangler deploy` ile başlar
       # (/containers/configuration/rollouts: "--containers-rollout applies to wrangler deploy only"), yani postgres +
       # api + worker + web hâlâ yeni imajdadır; (2) VERİTABANI — aşağı migration yok (denetim H24).
@@ -701,24 +745,42 @@ jobs:
         # yarım kalmış bir sürüm canlıda geri alınmadan kalırdı (fail-open). `steps.duman.outcome != 'success'`:
         # duman testi YEŞİL geçtikten sonra eklenen bir adım kırmızı yanarsa SAĞLAM dağıtım geri alınmasın.
         if: ${{ (failure() || cancelled()) && steps.dagit.outputs.attempted == 'true' && steps.duman.outcome != 'success' }}
+        env:
+          ONCEKI: ${{ steps.dagit.outputs.onceki }}
         run: |
           mesaj="Duman testi/dağıtım kırmızı: ${DEPLOY_SHA:-bilinmeyen sürüm} geri alındı (GitHub Actions run $GITHUB_RUN_ID)"
           cfg=wrangler.generated.jsonc
           [ -f "$cfg" ] || cfg=wrangler.jsonc
           set +e
-          npx wrangler rollback -c "$cfg" --message "$mesaj" 2>&1 | tee "$RUNNER_TEMP/rollback.log"
-          rc=${PIPESTATUS[0]}
+          simdiki=$(timeout 60 npx wrangler deployments status -c "$cfg" --json 2>/dev/null | jq -r '[.versions[]? | select(.percentage == 100) | .version_id][0] // empty' 2>/dev/null)
+          # Dağıtım başladıktan sonra panelden EKLENMİŞ Netgsm secret'ları (yalnız adlar): eski sürümde yoklar
+          yeni_sms=$(timeout 60 npx wrangler secret list -c "$cfg" --format json 2>/dev/null | jq -r --slurpfile e "$RUNNER_TEMP/existing.json" '[.[].name | select(startswith("NETGSM_"))] - [$e[0][]?.name] | join(", ")' 2>/dev/null)
+          degismedi=0
+          if [ -n "$ONCEKI" ] && [ "$simdiki" = "$ONCEKI" ]; then
+            degismedi=1; rc=0; yeni_sms=""
+            echo "Worker sürümü değişmemiş; geri alınacak bir şey yok"
+          else
+            npx wrangler rollback ${ONCEKI:+"$ONCEKI"} -c "$cfg" --message "$mesaj" 2>&1 | tee "$RUNNER_TEMP/rollback.log"
+            rc=${PIPESTATUS[0]}
+          fi
           set -e
           {
             echo "### Dağıtım başarısız → otomatik geri alma"
             echo ""
             echo "- Dağıtılmak istenen sürüm: \`${DEPLOY_SHA:0:12}\`"
-            if [ "$rc" = "0" ]; then
+            if [ "$degismedi" = "1" ]; then
+              echo "- Worker sürümü **hiç değişmemişti** (dağıtım sürüm yükleyemeden düştü): \`wrangler rollback\` çalıştırılmadı, canlı Worker sağlam sürümde."
+            elif [ "$rc" = "0" ]; then
               echo "- \`wrangler rollback\` **başarılı**: Worker bir önceki sürüme döndü (yönlendirme, özel alan adı, başlıklar, Worker yapılandırması)."
             else
               echo "- \`wrangler rollback\` **BAŞARISIZ** (çıkış kodu $rc). Canlı Worker hâlâ bu çalıştırmanın sürümünde olabilir. Günlüğe bakın; Durable Object sınıfı değiştiyse ya da bir binding silindiyse Cloudflare geri almayı reddeder."
             fi
-            echo "- ⚠️ \`wrangler rollback\` sürüm kimliği VERMEZ: en son sürümden önce yüklenene döner. \`wrangler deploy\` hiç sürüm YÜKLEMEDEN hata verdiyse (yapılandırma, izin ya da imaj derleme hatası) bu geri alma zaten sağlam olan sürümü bir adım geriye almış olabilir — \`npx wrangler versions list\` ile doğrulayın. Yarım bir dağıtımın canlıda kalmasındansa bu bilerek seçilmiş sınırdır."
+            if [ -n "$yeni_sms" ]; then
+              echo "- ⚠️ **SMS:** $yeni_sms bu dağıtım başladıktan sonra eklenmiş; dönülen sürümde yok. Cloudflare > siparisinonunde-dev > Settings > Variables and Secrets'tan yeniden girin (docs/18 §2)."
+            fi
+            if [ -z "$ONCEKI" ]; then
+              echo "- ⚠️ Dağıtımdan önceki sürüm okunamadığı için wrangler'ın varsayılanına (son dağıtımdan önceki sürüm) dönüldü: dağıtım hiç sürüm yüklemeden düştüyse bu, sağlam sürümü ve panelden son girilen secret'ları bir adım geriye almış olabilir — \`npx wrangler deployments list\` ile doğrulayın."
+            fi
             echo "- ⚠️ **Container imajı geri ALINMADI.** \`wrangler rollback\` yalnız Worker sürümünü döndürür; container rollout'u yalnız \`wrangler deploy\` başlatır. PostgreSQL + API + worker + web hâlâ bu çalıştırmanın imajında çalışıyor."
             echo "- ⚠️ **Veritabanı geri alınmadı.** Aşağı migration yok; bu dağıtım migration uyguladıysa şema yeni hâlindedir."
             echo "- Geri dönülen Worker sürümünde sürüm eşitleme varsa (deploy/cloudflare/src/surum-yenileme.ts), 5 dakikalık cron container'ı ~5–10 dk içinde SIGTERM + kapanış yedeğiyle yeniden başlatır: ortam (APP_VERSION dahil) geri alınan Worker'ınkine döner, **imaj dönmez**. Sağlık ucunda \`version\` Worker'ın sürümünü, \`imageVersion\` çalışan imajı gösterir; ikisi farklıysa eşitleme en çok iki denemeden sonra \`eski_imaj\` ile vazgeçer (U-30)."

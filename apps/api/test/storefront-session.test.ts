@@ -198,11 +198,13 @@ describe('POST /store/:slug/session', () => {
     expect(foreign.body.prefill).toBeNull();
   });
 
-  it('sf_cust doğrulayıcı olası imza varyantlarını kabul eder, sahtesini reddeder', () => {
+  it('sf_cust doğrulayıcı yalnız v2 imzayı kabul eder; eski biçim, kısaltılmış ve sahte imza reddedilir', () => {
     const secret = ctx.config.SESSION_SECRET;
     expect(verifyCustomerCookie(secret, signCustomerCookie(secret, customerId))).toBe(customerId);
-    const plain = `${customerId}.${createHmac('sha256', secret).update(customerId).digest('base64url')}`;
-    expect(verifyCustomerCookie(secret, plain)).toBe(customerId);
+    // 24.12.2026 öncesi dağıtılan çerez: doğrulanmamış telefona da verilmiş olabilir
+    const eski = `${customerId}.${createHmac('sha256', secret).update(`sf_cust:${customerId}`).digest('hex')}`;
+    expect(verifyCustomerCookie(secret, eski)).toBeNull();
+    expect(verifyCustomerCookie(secret, signCustomerCookie(secret, customerId).slice(0, -8))).toBeNull();
     expect(verifyCustomerCookie('baska-sir-0123456789', signCustomerCookie(secret, customerId))).toBeNull();
     expect(verifyCustomerCookie(secret, 'bozuk')).toBeNull();
   });

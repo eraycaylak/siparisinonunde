@@ -12,7 +12,7 @@
 //     DNS-01), WhatsApp (D360_API_KEY + WA_PHONE → "d360", 360dialog, varsayılan yol; TWILIO_* + WA_PHONE → "twilio";
 //     META_* + WA_PHONE → "cloud", Meta
 //     doğrudan; ikisi birlikte → hata; hiçbiri tam değilse "mock"; deploy/cloudflare/src/whatsapp-env.ts ile aynı kural), Netgsm
-//     (üçü tamsa "netgsm", değilse "mock"). Sabitler: DEPLOY_ENV=production, DEV_TOOLS=0, ADMIN_TOTP_REQUIRED=true,
+//     (ikisi tamsa "netgsm", değilse "mock"). Sabitler: DEPLOY_ENV=production, DEV_TOOLS=0, ADMIN_TOTP_REQUIRED=true,
 //     demo vitrin/uyarı kapalı.
 //   - Sonuç apps/api/src/config.ts productionConfigErrors'u sağlamalı (apps/api/test/production-env.test.ts bunu gerçek
 //     loadConfig ile doğrular); sağlamıyorsa hiçbir şey yazılmaz ve çıkış kodu 1 olur — sunucudaki konteynerlere
@@ -22,7 +22,7 @@
 // Kullanım: node scripts/vps/env-merge.mjs --current <mevcut .env ya da boş dosya> --out <yeni .env>
 // Girdiler ortamdan (GitHub secret'ları): CLOUDFLARE_API_TOKEN (zorunlu; CADDY_CLOUDFLARE_API_TOKEN varsa Caddy onu
 // kullanır), DOMAIN, ACME_EMAIL, D360_API_KEY, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, META_WA_TOKEN, META_WA_PHONE_NUMBER_ID, META_WA_WABA_ID, META_APP_SECRET, WA_PHONE,
-// NETGSM_USERCODE, NETGSM_PASSWORD, NETGSM_HEADER, SUPPORT_WHATSAPP, BACKUP_REMOTE, BACKUP_PING_URL.
+// NETGSM_API_KEY, NETGSM_HEADER, SUPPORT_WHATSAPP, BACKUP_REMOTE, BACKUP_PING_URL.
 // GitHub Actions'ta (GITHUB_ACTIONS=true) tüm gizli değerler için ::add-mask:: yazar; değerler hiçbir zaman loga basılmaz.
 
 import { createECDH, randomBytes } from 'node:crypto';
@@ -51,8 +51,7 @@ export const SENSITIVE_KEYS = [
   'CLOUDFLARE_API_TOKEN',
   'PLATFORM_WA_API_KEY',
   'WA_APP_SECRET',
-  'NETGSM_PASSWORD',
-  'NETGSM_USERCODE',
+  'NETGSM_API_KEY',
   'BACKUP_PING_URL',
 ];
 
@@ -66,7 +65,7 @@ const SECTIONS = [
     'WhatsApp (ortak numara; GitHub secret\'larından her dağıtımda)',
     ['WA_DEFAULT_PROVIDER', 'WA_APP_SECRET', 'WA_VERIFY_TOKEN', 'PLATFORM_WA_PROVIDER', 'PLATFORM_WA_API_KEY', 'PLATFORM_WA_PHONE_NUMBER_ID', 'PLATFORM_WA_WABA_ID', 'PLATFORM_WA_DISPLAY_PHONE', 'PLATFORM_WA_WEBHOOK_TOKEN'],
   ],
-  ['SMS (Netgsm; GitHub secret\'larından her dağıtımda)', ['SMS_PROVIDER', 'NETGSM_USERCODE', 'NETGSM_PASSWORD', 'NETGSM_HEADER']],
+  ['SMS (Netgsm; GitHub secret\'larından her dağıtımda)', ['SMS_PROVIDER', 'NETGSM_API_KEY', 'NETGSM_HEADER']],
   ['Web Push (anahtar çifti bir kez üretilir, korunur)', ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT']],
   ['Yedekleme (scripts/backup.sh; yedekler Türkiye\'deki bu sunucuda)', ['BACKUP_DIR', 'RETENTION_DAYS', 'BACKUP_REMOTE', 'BACKUP_PING_URL']],
 ];
@@ -399,15 +398,17 @@ export function mergeEnv({ current, secrets, generators = DEFAULT_GENERATORS }) 
   }
   takeOrGenerate('PLATFORM_WA_WEBHOOK_TOKEN', generators.PLATFORM_WA_WEBHOOK_TOKEN);
 
-  // SMS: üç Netgsm secret'ı tamsa netgsm, değilse mock (SMS yedeği bayrağı kapalı başlar: bootstrap-production.ts)
-  const smsKeys = ['NETGSM_USERCODE', 'NETGSM_PASSWORD', 'NETGSM_HEADER'];
+  // SMS: iki Netgsm secret'ı tamsa netgsm, değilse mock (SMS yedeği bayrağı kapalı başlar: bootstrap-production.ts)
+  const smsKeys = ['NETGSM_API_KEY', 'NETGSM_HEADER'];
+  // v3'ten önceki parola tabanlı adlar mevcut .env'de kalmasın (artık okunmuyor)
+  for (const k of ['NETGSM_USERCODE', 'NETGSM_PASSWORD']) v.delete(k);
   const smsMissing = smsKeys.filter((k) => !filled(s[k]));
   let sms = 'mock';
   if (smsMissing.length === 0) {
     sms = 'netgsm';
     v.set('SMS_PROVIDER', 'netgsm');
     for (const k of smsKeys) v.set(k, clean(s[k]));
-    if (clean(s.NETGSM_HEADER).length > 11) warnings.push('NETGSM_HEADER 11 karakterden uzun; Netgsm onaylı başlık en çok 11 karakterdir (15 §7).');
+    if (clean(s.NETGSM_HEADER).length > 11) warnings.push('NETGSM_HEADER 11 karakterden uzun; alfanümerik gönderici başlığı en çok 11 karakterdir (18 §2).');
   } else {
     if (smsMissing.length < smsKeys.length) warnings.push(`Netgsm için eksik GitHub secret: ${smsMissing.join(', ')}. Hepsi eklenene kadar SMS gönderilmez (mock).`);
     else warnings.push('Netgsm secret\'ları yok: SMS gönderilmez (mock), SMS yedeği bayrağı kapalı başlar (15 §7).');

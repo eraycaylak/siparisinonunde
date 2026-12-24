@@ -161,27 +161,40 @@ describe('POST /store/:slug/orders — Akış B (WhatsApp kodu)', () => {
     expect(c!.name).toBe('Ayşe Yılmaz');
   });
 
-  it('"Bu cihazda hatırla": yalnız rememberDevice=true ise 90 günlük imzalı sf_cust çerezi (tekrar isteklerde de)', async () => {
-    const off = await placeOrder(ctx, s.slug, orderBody(s, { rememberDevice: false }));
-    expect(off.statusCode, off.body).toBe(200);
-    expect(off.cookies.find((c) => c.name === `sf_cust_${s.slug}`)).toBeUndefined();
+  it('"Bu cihazda hatırla": doğrulanmamış telefon çerez ALAMAZ (numarayı bilen başkasının adresini okuyamaz)', async () => {
+    // Kurban: kayıtlı adresi olan müşteri
+    const link = await createLinkToken(ctx, s);
+    await ctx.db.update(customers).set({ phoneE164: '+905339876501', name: 'Kurban Ayşe' }).where(eq(customers.id, link.customerId));
+    const body = orderBody(s, { customerPhone: '0533 987 65 01', rememberDevice: true });
+    for (const res of [await placeOrder(ctx, s.slug, body), await placeOrder(ctx, s.slug, body)]) {
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().status).toBe('awaiting_customer');
+      expect(res.cookies.find((c) => c.name === `sf_cust_${s.slug}`)).toBeUndefined();
+    }
+    // Başka müşterinin bağlantısı tekrar isteğine eklense de çerez yok
+    const other = await createLinkToken(ctx, s);
+    const replay = await placeOrder(ctx, s.slug, body, { cookie: other.cookie });
+    expect(replay.cookies.find((c) => c.name === `sf_cust_${s.slug}`)).toBeUndefined();
+  });
 
+  it('"Bu cihazda hatırla": menü bağlantısıyla (Akış A) ve rememberDevice=true ise 90 günlük imzalı çerez, tekrarda da', async () => {
+    const link = await createLinkToken(ctx, s);
     const body = orderBody(s, { rememberDevice: true });
-    const on = await placeOrder(ctx, s.slug, body);
+    const on = await placeOrder(ctx, s.slug, body, { cookie: link.cookie });
     expect(on.statusCode, on.body).toBe(200);
     const cookie = on.cookies.find((c) => c.name === `sf_cust_${s.slug}`);
     expect(cookie?.httpOnly).toBe(true);
     expect(cookie?.path).toBe('/');
-    const [o] = await ctx.db.select().from(orders).where(eq(orders.id, on.json().orderId));
-    expect(verifyCustomerCookie(ctx.config.SESSION_SECRET, cookie!.value)).toBe(o!.customerId);
-    const maxAgeDays = Math.round((cookie!.maxAge ?? 0) / 86400);
-    expect(maxAgeDays).toBe(90);
+    expect(verifyCustomerCookie(ctx.config.SESSION_SECRET, cookie!.value)).toBe(link.customerId);
+    expect(Math.round((cookie!.expires!.getTime() - Date.now()) / 86_400_000)).toBe(90);
 
-    // Aynı anahtarla tekrar: hatırla seçimi yine gövdeye göre
-    const replayOff = await placeOrder(ctx, s.slug, { ...body, rememberDevice: false });
+    const replayOff = await placeOrder(ctx, s.slug, { ...body, rememberDevice: false }, { cookie: link.cookie });
     expect(replayOff.cookies.find((c) => c.name === `sf_cust_${s.slug}`)).toBeUndefined();
-    const replayOn = await placeOrder(ctx, s.slug, body);
+    const replayOn = await placeOrder(ctx, s.slug, body, { cookie: link.cookie });
     expect(replayOn.cookies.find((c) => c.name === `sf_cust_${s.slug}`)?.value).toBe(cookie!.value);
+    // Bağlantı çerezi olmadan aynı anahtar: çerez yok
+    const replayNoLink = await placeOrder(ctx, s.slug, body);
+    expect(replayNoLink.cookies.find((c) => c.name === `sf_cust_${s.slug}`)).toBeUndefined();
   });
 
   it('idempotency: aynı anahtar → aynı yanıt, tek sipariş', async () => {

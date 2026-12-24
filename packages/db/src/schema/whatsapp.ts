@@ -174,10 +174,18 @@ export const smsMessages = pgTable(
     status: text('status').$type<SmsStatus>().notNull().default('queued'),
     countsTowardQuota: boolean('counts_toward_quota').notNull().default(false),
     error: text('error'),
+    /** Üreten işin kimliği: aynı iş yeniden çalışırsa ikinci SMS gönderilmez (CLAUDE.md kural 6) — 0920 */
+    idempotencyKey: text('idempotency_key'),
     sentAt: tstz('sent_at'),
+    /** İletim raporundaki teslim anı (ayrı OTP hizmetinde rapor sorgulanamaz, boş kalır) — 0920 */
+    deliveredAt: tstz('delivered_at'),
+    /** İletim raporunun son sorulduğu an (services/messaging/sms-reports.ts) — 0920 */
+    reportCheckedAt: tstz('report_checked_at'),
     createdAt: createdAt(),
   },
   (t) => [
+    uniqueIndex('sms_messages_idempotency_uk').on(t.idempotencyKey),
+    index('sms_messages_report_idx').on(t.provider, t.status, t.createdAt),
     index('sms_messages_tenant_created_idx').on(t.tenantId, t.createdAt),
     index('sms_messages_created_idx').on(t.createdAt),
     // migrations/0300_whatsapp_bot_state.sql'de kuruldu ama şemaya yazılmamıştı (şema sapması, FAZ 4.7):

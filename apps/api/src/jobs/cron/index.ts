@@ -17,11 +17,13 @@ import { runAccountEmails } from '../../services/account-email/schedule';
 import { enforceTrialEnds, TRIAL_WATCH_AT } from '../../services/admin/trial';
 import { testConnection } from '../../services/admin/wa-setup';
 import { CANARY_RUN_JOB, CANARY_VERIFY_JOB, createCanaryOrder, runCanaryTick, verifyCanaryOrder } from '../../services/canary/index';
+import { checkSmsAccount, probeSmsAccountIfNeeded, syncSmsReports } from '../../services/messaging/sms-reports';
 import { detectWabaQuotaPressure, parseMessagingLimit } from '../../services/messaging/waba-quota';
 import { alarmDedupeKey, normalizeAlarmPolicy, planAlarmSteps } from '../../services/orders/alarm-policy';
 import { runOnboardingPublish } from '../../services/onboarding/index';
 import { detectOfflinePanels } from '../../services/push/presence';
 import { emitBranchState } from '../../services/settings/branch';
+import { SmsSendError } from '../../sms/errors';
 
 /**
  * Süresi dolan duraklatmalar (14 §7.1 branch.state): `paused_until` geçmiş şubelerde duraklatmayı temizler ve
@@ -370,6 +372,24 @@ export function registerCronJobs(): void {
     );
   });
   registerCron({ name: 'waba_quota_watch', type: 'cron.waba_quota_watch', schedule: { everyMinutes: 5 } });
+
+  // SMS (Netgsm, docs/18 §2): iletim raporları ("iletildi" / "gitmedi") ve bakiye + başlık gözcüsü. Taklit sağlayıcıda
+  // ikisi de boş döner. Netgsm hatası işi başarısız YAPMAZ: bir sonraki tur zaten yeniden sorar (DLQ'yu doldurmasın).
+  registerJobHandler('cron.sms_reports', async (_payload, { db, config, log }) => {
+    try {
+      await probeSmsAccountIfNeeded({ db, config, log });
+      const r = await syncSmsReports({ db, config, log });
+      if (r.delivered || r.failed) log.info(r, 'SMS iletim raporları işlendi');
+    } catch (err) {
+      if (!(err instanceof SmsSendError)) throw err;
+      log.warn({ code: err.code }, 'SMS iletim raporu okunamadı');
+    }
+  });
+  registerCron({ name: 'sms_reports', type: 'cron.sms_reports', schedule: { everyMinutes: 5 } });
+  registerJobHandler('cron.sms_balance', async (_payload, { db, config, log }) => {
+    await checkSmsAccount({ db, config, log });
+  });
+  registerCron({ name: 'sms_balance', type: 'cron.sms_balance', schedule: { everyMinutes: 180 } });
 
   // DLQ gözcüsü (denetim H21/H26): kalıcı başarısız iş birikmesi uyarısı (saklama `cron.retention`'dadır).
   // Eşik PENCERELİDİR (DLQ_ALERT_WINDOW_MS): eski satırlar uyarı üretmez, gerekçe sabitin başındadır.

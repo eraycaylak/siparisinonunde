@@ -1,8 +1,8 @@
 // Storefront çerezleri (dilimler arası sözleşme):
 //  - sf_link_<slug>: Akış A link token'ı (ham token; HttpOnly; SameSite=Lax; 2 sa; Path=/). POST /store/:slug/session yazar,
 //    POST /store/:slug/orders (dilim 2) okur ve storefront_link_tokens'ta sha256 ile doğrular.
-//  - sf_cust_<slug>: HMAC imzalı müşteri kimliği (90 gün). Sipariş oluşunca dilim 2 yazar; "Son siparişin" için burada okunur.
-//    Kanonik biçim: `${customerId}.${hmacSha256Hex(SESSION_SECRET, 'sf_cust:' + customerId)}` — signCustomerCookie().
+//  - sf_cust_<slug>: HMAC imzalı müşteri kimliği (90 gün). Doğrulanmış müşteri siparişinde yazılır; "Son siparişin" için burada okunur.
+//    Kanonik biçim: `${customerId}.${hmacSha256Hex(SESSION_SECRET, 'sf_cust:v2:' + customerId)}` — signCustomerCookie().
 
 import type { FastifyReply } from 'fastify';
 import type { Config } from '../../config';
@@ -40,65 +40,22 @@ export function clearStorefrontCookies(reply: FastifyReply, config: Config, slug
   reply.clearCookie(customerCookieName(slug), baseCookieOptions(config));
 }
 
-export function signCustomerCookie(secret: string, customerId: string): string {
-  return `${customerId}.${hmacSha256Hex(secret, `sf_cust:${customerId}`)}`;
-}
-
-function candidateSignatures(secret: string, payload: string, customerId: string, ctx: { tenantId?: string; slug?: string }): string[] {
-  const messages = new Set<string>([payload, customerId, `sf_cust:${customerId}`]);
-  if (ctx.tenantId) {
-    messages.add(`${ctx.tenantId}:${customerId}`);
-    messages.add(`${ctx.tenantId}.${customerId}`);
-  }
-  if (ctx.slug) {
-    messages.add(`${ctx.slug}:${customerId}`);
-    messages.add(`sf_cust_${ctx.slug}:${customerId}`);
-  }
-  const out: string[] = [];
-  for (const m of messages) {
-    const hex = hmacSha256Hex(secret, m);
-    out.push(hex, Buffer.from(hex, 'hex').toString('base64url'));
-  }
-  return out;
-}
-
 /**
- * sf_cust çerezini doğrular → müşteri kimliği ya da null. Kanonik biçimin yanında `payload.imza` biçimli
- * (hex ya da base64url, en az 16 karakterlik önek) varyantları da kabul eder; imza SESSION_SECRET ile doğrulanır.
- * Müşterinin tenant'a ait olduğunu ÇAĞIRAN ayrıca kontrol eder.
+ * İmza öneki sürümlüdür. v2 (24.12.2026): önceki biçim doğrulanmamış telefona da çerez verebildiği için dağıtılmış
+ * bütün eski çerezler geçersiz sayılır; müşteri yalnız adresini bir kez daha yazar.
  */
-export function verifyCustomerCookie(
-  secret: string,
-  value: string | undefined | null,
-  ctx: { tenantId?: string; slug?: string } = {},
-): string | null {
-  if (!value) return null;
-  let raw = value;
-  try {
-    raw = decodeURIComponent(value);
-  } catch {
-    /* olduğu gibi */
-  }
-  const dot = raw.lastIndexOf('.');
-  if (dot <= 0 || dot === raw.length - 1) return null;
-  const payload = raw.slice(0, dot);
-  const sig = raw.slice(dot + 1);
-  if (sig.length < 16) return null;
+const customerSignature = (secret: string, customerId: string) => hmacSha256Hex(secret, `sf_cust:v2:${customerId}`);
 
-  let customerId: string | null = UUID_RE.test(payload) ? payload : null;
-  if (!customerId) {
-    // base64url(JSON) yükü: { customerId | c | cid | id }
-    try {
-      const obj = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Record<string, unknown>;
-      const cand = obj.customerId ?? obj.c ?? obj.cid ?? obj.id;
-      if (typeof cand === 'string' && UUID_RE.test(cand)) customerId = cand;
-    } catch {
-      return null;
-    }
-  }
-  if (!customerId) return null;
-  for (const expected of candidateSignatures(secret, payload, customerId, ctx)) {
-    if (sig.length <= expected.length && safeEqual(sig, expected.slice(0, sig.length))) return customerId.toLowerCase();
-  }
-  return null;
+export function signCustomerCookie(secret: string, customerId: string): string {
+  return `${customerId}.${customerSignature(secret, customerId)}`;
+}
+
+/** sf_cust çerezini doğrular → müşteri kimliği ya da null. Müşterinin tenant'a ait olduğunu ÇAĞIRAN ayrıca kontrol eder. */
+export function verifyCustomerCookie(secret: string, value: string | undefined | null): string | null {
+  if (!value) return null;
+  const dot = value.lastIndexOf('.');
+  if (dot <= 0) return null;
+  const customerId = value.slice(0, dot);
+  if (!UUID_RE.test(customerId)) return null;
+  return safeEqual(value.slice(dot + 1), customerSignature(secret, customerId)) ? customerId : null;
 }

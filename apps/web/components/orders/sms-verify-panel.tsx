@@ -138,6 +138,7 @@ export function SmsVerifyPanel({
           <p className="text-base" role="status">
             {sent.phoneMasked} numarasına 6 haneli kod gönderdik.
           </p>
+          <p className="text-sm text-fg-muted">Kod bir dakika içinde gelmezse yeniden isteyin; yine gelmezse işletmeyi arayın.</p>
           <Field label="Doğrulama kodu">
             <Input
               ref={codeRef}

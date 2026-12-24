@@ -44,6 +44,43 @@ export function modeSettings(mode: DeployMode): ModeSettings {
   return { deployEnv: 'production', devTools: '0', adminTotpRequired: 'true', publicLeads: '1', noindex: false, blockDevTools: true, erisimKaydi: true, emailProvider: 'cloudflare' };
 }
 
+/**
+ * SMS (Netgsm; docs/18 §2). Asıl kaynak Cloudflare paneli (Worker > Settings > Variables and Secrets, tür "Secret"); GitHub
+ * secret'ı isteğe bağlı ikinci yoldur. SMS'in açık olup olmadığına YALNIZ burası, Worker'ın çalışma zamanı ortamına
+ * bakarak karar verir: ikisi de geçerliyse canlı ortamda gerçek SMS açılır; biri eksik ya da biçimsizse taklit (mock)
+ * kalır — yarım yapılandırma API'yi açılışta düşürürdü (productionConfigErrors). Gizli staging'de HER ZAMAN mock.
+ */
+export const NETGSM_SECRET_NAMES = ['NETGSM_API_KEY', 'NETGSM_HEADER'] as const;
+export type NetgsmSecretName = (typeof NETGSM_SECRET_NAMES)[number];
+
+/** Tek secret'ın sorunu (değer yazılmaz); null = kullanılabilir. */
+export function netgsmProblem(name: NetgsmSecretName, raw: string | undefined): string | null {
+  const value = String(raw ?? '').trim();
+  if (!value) return `${name} eksik`;
+  if (name === 'NETGSM_HEADER') return value.length > 35 ? 'NETGSM_HEADER en çok 35 karakter olabilir' : null;
+  // Netgsm belgesi: API anahtarı UUID'dir, değilse token isteği 401 invalid_refresh_token döner
+  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+    ? null
+    : 'NETGSM_API_KEY Netgsm API anahtarı biçiminde değil (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx; boşluksuz, tek parça)';
+}
+
+/** Secret'lardaki sorunlar; boş liste = kullanılabilir. */
+export function netgsmProblems(env: { NETGSM_API_KEY?: string; NETGSM_HEADER?: string }): string[] {
+  return NETGSM_SECRET_NAMES.map((n) => netgsmProblem(n, env[n])).filter((p) => p !== null);
+}
+
+function smsContainerEnv(staging: boolean, env: ContainerInputs): Record<string, string> {
+  if (staging || netgsmProblems(env).length) return { SMS_PROVIDER: 'mock' };
+  const channel = String(env.NETGSM_OTP_CHANNEL ?? '').trim();
+  return {
+    SMS_PROVIDER: 'netgsm',
+    NETGSM_API_KEY: String(env.NETGSM_API_KEY).trim(),
+    NETGSM_HEADER: String(env.NETGSM_HEADER).trim(),
+    // Geçersiz değer API'de `sms` sayılır ve açılışta uyarılır (apps/api/src/config.ts); boşsa hiç yazılmaz
+    ...(channel ? { NETGSM_OTP_CHANNEL: channel } : {}),
+  };
+}
+
 /** Container ortamının girdileri (Worker'ın vars ve secret'ları; DATA_EPOCH doğrulanmış). */
 export interface ContainerInputs {
   APP_BASE_URL: string;
@@ -59,6 +96,11 @@ export interface ContainerInputs {
   PLATFORM_WA_WEBHOOK_TOKEN: string;
   VAPID_PUBLIC_KEY: string;
   VAPID_PRIVATE_KEY: string;
+  /** SMS (Netgsm): yukarıdaki smsContainerEnv */
+  NETGSM_API_KEY?: string;
+  NETGSM_HEADER?: string;
+  /** Doğrulama kodunun kanalı: sms (varsayılan) | otp */
+  NETGSM_OTP_CHANNEL?: string;
   /**
    * Operasyon uyarılarının gittiği adres (apps/api/src/lib/alert.ts; 15 §6.1). Worker secret'ı olarak verilir ve
    * BURADAN container'a geçer: containerEnv bir beyaz listedir, listeye yazılmayan hiçbir Worker değişkeni
@@ -197,7 +239,8 @@ export function containerEnv(mode: DeployMode, env: ContainerInputs, waEnv: Reco
     ...passthroughEnv(env),
     // Geliştirici araçları (WhatsApp simülatörü, /api/v1/dev/*): canlı ortamda her zaman kapalı
     DEV_TOOLS: settings.devTools,
-    SMS_PROVIDER: 'mock',
+    // SMS_PROVIDER (+ NETGSM_API_KEY, NETGSM_HEADER, NETGSM_OTP_CHANNEL)
+    ...smsContainerEnv(staging, env),
     // E-posta: iç ucun adresi verilince API sağlayıcıyı `cloudflare` seçer (apps/api/src/config.ts loadConfig). EMAIL_PROVIDER
     // BİLEREK yazılmaz: container yeni ortamla ESKİ imajı açabilir (src/surum-yenileme.ts) ve bu değeri tanımayan imaj
     // yapılandırma hatasıyla açılmaz, site inerdi. Gönderen adresi de verilmez (Worker belirler). Alan adı gönderime
