@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { Logo } from '@/components/brand/logo';
 import { getLegalEntity } from '@/lib/legal-entity';
-import { LEGAL_ENTITY_HEADING, LEGAL_NAV, MARKETING_NAV, PILOT_AREA, SITE_NAME, SITE_TAGLINE, legalEntityContactRows } from '@/lib/site';
+import { LEGAL_ENTITY_HEADING, LEGAL_NAV, MARKETING_NAV, PILOT_AREA, SITE_TAGLINE, WA_DEFAULT_TEXT, legalEntityContactRows } from '@/lib/site';
 
 /**
  * Altbilgi: ürün ve yasal bağlantılar, "İletişim" başlığıyla künye özeti, Meta ücreti notu (05 C.3.1). Ana sayfa da
@@ -21,9 +21,8 @@ export async function SiteFooter() {
             {SITE_TAGLINE} Komisyonsuz, WhatsApp’tan. Pilot bölge: {PILOT_AREA.city} / {PILOT_AREA.district}.
           </p>
           <p className="max-w-sm text-sm text-fg-muted">
-            Menü bağlantını ve QR’ını kendi WhatsApp Business’ından paylaşırsın; siparişler senin sipariş sayfana gelir. Kendi numaranı
-            resmi API’ye bağlarsan WhatsApp (Meta) mesaj ücretleri kendi Meta hesabından tahsil edilir. Geçiş döneminde bazı dükkanlar
-            ortak {SITE_NAME} numarasını kullanmaya devam eder.
+            {WA_DEFAULT_TEXT} Siparişler senin sipariş sayfana gelir. Kendi numaranı resmi API’ye bağlarsan WhatsApp (Meta) mesaj ücretleri
+            kendi Meta hesabından tahsil edilir.
           </p>
         </div>
         <nav aria-label="Ürün" className="flex flex-col gap-1">

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { pageMetadata } from '@/lib/seo';
 import { LegalPage } from '@/components/marketing/legal-page';
-import { SITE_NAME, SUPPORT_EMAIL } from '@/lib/site';
+import { SITE_NAME, SUPPORT_EMAIL, WA_DEFAULT_NOTICE } from '@/lib/site';
 
 // Alt işleyen listesi (08 §2.2 madde 5, §2.11): DPA'nın kamuya açık eki. Liste, üründe gerçekten çağrılan
 // sağlayıcılardan türetilmiştir; kullanılmayan sağlayıcı buraya yazılmaz. Yeni bir alt işleyen eklenmeden önce
@@ -35,7 +35,7 @@ const ROWS: Subprocessor[] = [
   {
     name: 'Meta Platforms (WhatsApp Business Platform)',
     purpose:
-      'Geçiş döneminde platformun ortak WhatsApp numarasında ve işletmenin numarası Yemek Gelsin adına sözleşme yapılmış bir iş çözümü sağlayıcısı üzerinden bağlandığında: sipariş mesajlarının iletilmesi, sipariş durumu bildirimleri ve mesaj şablonlarının onayı. Varsayılan kullanımda işletmenin kendi WhatsApp Business uygulaması işletme ile Meta arasındadır; Meta bu kullanımda alt işleyenimiz değildir. Üst pakette işletmenin WhatsApp hesabı doğrudan işletme adına resmi API’ye bağlandığında (Tech Provider yolu) hesap işletmenindir ve Meta büyük olasılıkla işletmenin doğrudan veri işleyenidir; bu durumda Meta bu listede yer almaz ve aktarım yükü işletme ile Meta arasındaki ilişkide değerlendirilir.',
+      `${WA_DEFAULT_NOTICE} Ortak numarada ve işletmenin numarası Yemek Gelsin adına sözleşme yapılmış bir iş çözümü sağlayıcısı üzerinden bağlandığında: sipariş mesajlarının iletilmesi, sipariş durumu bildirimleri ve mesaj şablonlarının onayı. İşletmenin telefonundaki kendi WhatsApp Business uygulaması bunun dışındadır: işletme ile Meta arasındadır. İşletmenin WhatsApp hesabı doğrudan işletme adına resmi API’ye bağlandığında (Tech Provider yolu) hesap işletmenindir ve Meta büyük olasılıkla işletmenin doğrudan veri işleyenidir; bu durumda Meta bu listede yer almaz ve aktarım yükü işletme ile Meta arasındaki ilişkide değerlendirilir.`,
     data: 'Mesaj içeriği, telefon numarası ya da WhatsApp kullanıcı kimliği, profil adı, gönderilen medya.',
     location: 'Yurt dışı.',
     transfer: 'KVKK m.9 kapsamında değerlendirilir; sağlayıcının Kurul standart sözleşmesini imzalaması sağlanamazsa yazılı aktarım risk değerlendirmesi yapılır. Mesajlarda adres ve sipariş ayrıntısı tekrarlanmaz, ayrıntı yalnız takip sayfasında gösterilir.',
@@ -51,17 +51,17 @@ const ROWS: Subprocessor[] = [
   },
   {
     name: 'Netgsm (SMS hizmet sağlayıcısı)',
-    purpose: 'Sipariş doğrulama kodu ve WhatsApp kullanılamadığında sipariş durumu SMS’i; işletme sahibine yeni sipariş alarmı; panel giriş kodu.',
+    purpose: 'Sipariş doğrulama kodu ve WhatsApp kullanılamadığında sipariş durumu SMS’i; işletme sahibine yeni sipariş alarmı; panel giriş kodu; işletme sahibinin kendi isteğiyle telefon numarasını doğrulaması.',
     data: 'Telefon numarası ve mesaj metni (doğrulama kodu, işletme adı, takip bağlantısı).',
     location: 'Türkiye.',
     transfer: 'Yurt dışına aktarım yok. Mesajda adres ve sipariş ayrıntısı yer almaz.',
   },
   {
-    name: 'Google LLC (Firebase Cloud Messaging), Apple Inc. (APNs), Mozilla Corporation (Push Service)',
-    purpose: 'Panel kapalıyken işletme personelinin cihazına “yeni sipariş” bildirimi iletilmesi. Hangi servis kullanıldığı personelin tarayıcısına göre belirlenir.',
+    name: 'Google LLC (Firebase Cloud Messaging), Apple Inc. (APNs), Mozilla Corporation (Push Service), Microsoft Corporation (Windows bildirim servisi)',
+    purpose: 'Panel ya da kurye ekranı kapalıyken personelin cihazına “yeni sipariş”, kuryenin cihazına “yeni teslimat” bildirimi iletilmesi. Hangi servis kullanıldığı personelin tarayıcısına göre belirlenir.',
     data: 'Son müşteri verisi gönderilmez. Bildirim içeriği sipariş numarası düzeyindedir ve uçtan uca şifrelidir; servis yalnız cihazın bildirim adresini ve IP adresini görür.',
     location: 'Yurt dışı.',
-    transfer: 'Son müşteri kişisel verisi aktarılmadığından bu kanalda son müşteri açısından aktarım doğmaz. Personelin teknik verisi tarayıcı üreticisinin koşullarıyla işlenir; panel kullanıcı bilgilendirmesinde yazılıdır.',
+    transfer: 'Son müşteri kişisel verisi aktarılmadığından bu kanalda son müşteri açısından aktarım doğmaz. Personelin teknik verisi tarayıcı üreticisinin koşullarıyla işlenir; personel ve kurye aydınlatma metninde yazılıdır (/yasal/panel-kullanicilari).',
   },
   {
     name: 'OpenFreeMap (açık harita döşeme servisi)',

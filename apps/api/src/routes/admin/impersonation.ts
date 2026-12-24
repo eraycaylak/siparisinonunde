@@ -9,8 +9,8 @@ import {
   adminImpersonationEndResponseSchema,
 } from '@siparis/core/admin/contracts';
 import { supportAccessNoticesResponseSchema } from '@siparis/core/admin/support-access';
-import { memberships, sessions, tenants, users, type Database } from '@siparis/db';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { sessions, tenants } from '@siparis/db';
+import { and, eq, gt } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { audit } from '../../lib/audit';
@@ -18,7 +18,7 @@ import { notFound, unauthorized } from '../../lib/errors';
 import { requireTenantRole, tenantAuth } from '../../plugins/auth';
 import { sha256Hex } from '../../lib/tokens';
 import { ADMIN_STASH_COOKIE, clearAdminStashCookie, setAdminStashCookie } from '../../services/admin/impersonation';
-import { loadSupportAccessNotices, supportAccessNotice } from '../../services/admin/support-access';
+import { loadSupportAccessNotices, supportAccessNotice, supportNoticeRecipients, writeSupportEndNotice } from '../../services/admin/support-access';
 import { adminActor, adminAudit, requireAdmin } from '../../services/admin/util';
 import {
   SESSION_COOKIE,
@@ -28,37 +28,6 @@ import {
   resolveSession,
   setSessionCookie,
 } from '../../services/auth/sessions';
-
-/** İşletmenin etkin sahipleri (bildirim alıcıları). */
-async function ownerIds(tx: Database, tenantId: string): Promise<string[]> {
-  const rows = await tx
-    .select({ userId: memberships.userId })
-    .from(memberships)
-    .where(and(eq(memberships.tenantId, tenantId), eq(memberships.role, 'owner'), isNull(memberships.disabledAt)));
-  return rows.map((r) => r.userId);
-}
-
-/**
- * Destek erişimi kapanış kaydı. Destek görevlisinin adı oturumu açan kullanıcıdan okunur: `end` çağrısı destek
- * oturumundan gelebilir ve o oturumun `auth.user.name`'i aynı kişi olsa da, admin oturumundan toplu kapatmada
- * başka tenant'ların kaydı da yazılır — ad tek yerden, `impersonator_user_id`den gelsin.
- */
-async function writeEndNotice(
-  tx: Database,
-  tenantId: string,
-  impersonatorUserId: string,
-  sessionId: string,
-  endedBy: 'support_session' | 'admin_session',
-): Promise<void> {
-  const [agent] = await tx.select({ name: users.name }).from(users).where(eq(users.id, impersonatorUserId));
-  await supportAccessNotice(tx, {
-    tenantId,
-    kind: 'ended',
-    recipientUserIds: await ownerIds(tx, tenantId),
-    supportAgentName: agent?.name ?? 'Destek ekibi',
-    data: { sessionId, endedBy },
-  });
-}
 
 const routes: FastifyPluginAsyncZod = async (app) => {
   // POST /admin/tenants/:id/impersonate {reason, ticketRef?}
@@ -83,7 +52,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       const [tenant] = await app.db.select({ id: tenants.id, name: tenants.name }).from(tenants).where(eq(tenants.id, tenantId));
       if (!tenant) throw notFound('İşletme bulunamadı.');
 
-      const owners = await ownerIds(app.db, tenantId);
+      const owners = await supportNoticeRecipients(app.db, tenantId);
 
       // Oturum, işletme bildirimi ve audit aynı transaction'da: bildirim ya da audit yazılamazsa oturum başlamaz.
       const { token, session } = await app.db.transaction(async (tx) => {
@@ -167,7 +136,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         });
         // Kapanış kaydı işletmeye de yazılır (başlangıç kaydının karşılığı)
         if (deleted.length && auth.session.tenantId) {
-          await writeEndNotice(tx, auth.session.tenantId, impersonatorId, auth.session.id, 'support_session');
+          await writeSupportEndNotice(tx, auth.session.tenantId, impersonatorId, auth.session.id, 'support_session');
         }
       } else if (auth && isAdminSession) {
         const deleted = await tx
@@ -185,7 +154,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             impersonatorUserId: actor.userId,
             data: { endedBy: 'admin_session' },
           });
-          if (d.tenantId) await writeEndNotice(tx, d.tenantId, actor.userId, d.id, 'admin_session');
+          if (d.tenantId) await writeSupportEndNotice(tx, d.tenantId, actor.userId, d.id, 'admin_session');
         }
       }
     });

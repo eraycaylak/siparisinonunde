@@ -10,6 +10,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { FORGOT_PATH, SIGNUP_DONE_PATH } from '@/lib/account';
+import { containsLink } from '@siparis/core/sms-text';
 import { errorMessage, fieldErrorsOf, isApiError } from '@/lib/api';
 import { useSignup } from '@/lib/auth';
 import { PLAN_CODE_LABELS } from '@/lib/labels';
@@ -47,15 +48,15 @@ const INITIAL: Values = {
 };
 
 /** Sunucudaki kuralla aynı (contracts/auth signupNameSchema): adda bağlantı ve "@" olmaz. */
-const LINK_IN_NAME = /https?:\/\/|www\.|@/i;
+const nameHasLink = (v: string) => v.includes('@') || containsLink(v);
 const LINK_IN_NAME_ERROR = 'Yalnız adı yazın; bağlantı ve “@” işareti olmaz.';
 
 export function validateSignup(v: Values): Errors {
   const e: Errors = {};
   if (v.businessName.trim().length < 2) e.businessName = 'İşletmenin adını yazın.';
-  else if (LINK_IN_NAME.test(v.businessName)) e.businessName = LINK_IN_NAME_ERROR;
+  else if (nameHasLink(v.businessName)) e.businessName = LINK_IN_NAME_ERROR;
   if (v.ownerName.trim().length < 2) e.ownerName = 'Adınızı ve soyadınızı yazın.';
-  else if (LINK_IN_NAME.test(v.ownerName)) e.ownerName = LINK_IN_NAME_ERROR;
+  else if (nameHasLink(v.ownerName)) e.ownerName = LINK_IN_NAME_ERROR;
   const digits = v.phone.replace(/\D/g, '');
   if (digits.length < 10 || digits.length > 12) e.phone = 'Cep telefonunu 0 (5xx) xxx xx xx biçiminde yazın.';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email.trim())) e.email = 'Geçerli bir e-posta adresi yazın.';
@@ -141,7 +142,7 @@ export function SignupForm() {
     <form noValidate onSubmit={onSubmit} className="relative flex flex-col gap-5">
       {planLabel ? (
         <Alert variant="info" title={`Seçtiğiniz paket: ${planLabel}`}>
-          {TRIAL_DAYS} günlük deneme boyunca bize kart vermezsiniz. Paketi deneme sonunda seçersiniz.
+          {TRIAL_DAYS} günlük deneme boyunca bize kart vermezsiniz. Paketi istediğiniz zaman panelden seçersiniz; siz onaylamadan ücret doğmaz.
         </Alert>
       ) : null}
       <Field label="İşletme adı" required error={errors.businessName}>

@@ -234,7 +234,7 @@ export function DelaySheet({ order, open, onOpenChange, onSubmit }: BaseProps & 
       open={open}
       onOpenChange={onOpenChange}
       title="Gecikme bildir"
-      description={left > 0 ? `Tahmini saat uzar, müşteriye bilgi gider. Kalan hak: ${left}.` : 'Bu sipariş için gecikme hakkı doldu. Müşteriyi arayın.'}
+      description={left > 0 ? `Tahmini saat uzar. Müşteriye WhatsApp’tan yazabiliyorsak bilgi gider; gidemezse size söyleriz. Kalan hak: ${left}.` : 'Bu sipariş için gecikme hakkı doldu. Müşteriyi arayın.'}
     >
       <div className="flex flex-wrap gap-2">
         {DELAY_CHIPS.map((m) => (

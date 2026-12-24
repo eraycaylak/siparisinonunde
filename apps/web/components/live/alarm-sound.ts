@@ -52,8 +52,8 @@ class AlarmSound {
       });
   }
 
-  /** Kullanıcı jesti içinde çağrılmalı: bağlamı açar ve kısa test sesi çalar. */
-  async unlock(): Promise<boolean> {
+  /** Kullanıcı jesti içinde çağrılmalı: bağlamı açar ve kısa test sesi çalar (`silent`: çalmaz). */
+  async unlock(opts: { silent?: boolean } = {}): Promise<boolean> {
     if (typeof window === 'undefined') return false;
     this.requestLeadership();
     try {
@@ -64,8 +64,10 @@ class AlarmSound {
         this.ctx.onstatechange = () => this.emit();
       }
       if (this.ctx.state !== 'running') await this.ctx.resume();
-      this.tone(880, 0.12, 0.35, 0);
-      this.tone(1320, 0.16, 0.35, 0.14);
+      if (!opts.silent) {
+        this.tone(880, 0.12, 0.35, 0);
+        this.tone(1320, 0.16, 0.35, 0.14);
+      }
       this.emit();
       return this.unlocked;
     } catch {
@@ -95,6 +97,15 @@ class AlarmSound {
     if (!this.leader) return;
     this.tone(988, 0.18, volume, 0);
     this.tone(1319, 0.25, volume * 0.8, 0.16);
+  }
+
+  /** İptal talebi, iptal ya da "teslim edilemedi": alçalan iki çift ton. Yükselen yeni sipariş alarmından kulakla ayrılır. */
+  notice(volume = 0.6) {
+    if (!this.leader) return;
+    for (const at of [0, 0.5]) {
+      this.tone(740, 0.2, volume, at, 'triangle');
+      this.tone(494, 0.24, volume, at + 0.2, 'triangle');
+    }
   }
 
   private pattern() {

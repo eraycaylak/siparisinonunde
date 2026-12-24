@@ -83,7 +83,7 @@ export function StoreLegalDocumentView({ store, document: d }: { store: Storefro
             </h2>
             <div className="flex flex-col gap-3 text-base leading-7 text-fg">
               {s.blocks.map((b, j) => (
-                <Block key={j} block={b} />
+                <LegalBlockView key={j} block={b} />
               ))}
             </div>
           </section>
@@ -94,7 +94,7 @@ export function StoreLegalDocumentView({ store, document: d }: { store: Storefro
   );
 }
 
-function Block({ block }: { block: LegalBlock }) {
+export function LegalBlockView({ block }: { block: LegalBlock }) {
   switch (block.kind) {
     case 'p':
       return <p>{block.text}</p>;

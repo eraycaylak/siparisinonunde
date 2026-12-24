@@ -1,6 +1,6 @@
 // Panel sipariş DTO'ları (04 §4.4 kart, §4.11 detay çekmecesi) ve rol projeksiyonu (mutfak fiyat/kişisel veri görmez).
 
-import type { TenantRole } from '@siparis/core';
+import { effectiveBusyMinutes, type TenantRole } from '@siparis/core';
 import { orderCardSchema, orderDetailExtSchema, type OrderCard, type OrderDetailExt } from '@siparis/core/orders/contracts';
 import {
   branches,
@@ -18,6 +18,7 @@ import {
 } from '@siparis/db';
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { scrubPersonal, stripPrices } from '../../lib/sse';
+import { loadDeliveryFailures } from './courier';
 import { toOrderSummary, type OrderRow } from './summary';
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
@@ -83,7 +84,7 @@ export async function buildCards(db: Database, rows: OrderRow[]): Promise<OrderC
     : [];
   const branchIds = [...new Set(rows.map((r) => r.branchId))];
   const branchRows = await db
-    .select({ id: branches.id, prep: branches.defaultPrepMinutes, busy: branches.busyExtraMinutes })
+    .select({ id: branches.id, prep: branches.defaultPrepMinutes, busyExtraMinutes: branches.busyExtraMinutes, busyUntil: branches.busyUntil })
     .from(branches)
     .where(inArray(branches.id, branchIds));
   const reqRows = await db
@@ -103,6 +104,11 @@ export async function buildCards(db: Database, rows: OrderRow[]): Promise<OrderC
      )}) and type = 'alarm_step'
      group by order_id`)) as unknown as { order_id: string; step: number | null; notified: number | null }[];
 
+  // Kuryenin "teslim edilemedi" bildirimi (04 §9.2): kart, uyarı bandı ve rozet yenilemeden sonra da buradan çizilir
+  const failures = new Map(
+    (await Promise.all([...new Set(rows.map((r) => r.tenantId))].map((t) => loadDeliveryFailures(db, t, ids)))).flatMap((m) => [...m]),
+  );
+
   const custMap = new Map(custRows.map((c) => [c.id, c]));
   const courierMap = new Map(courierRows.map((c) => [c.id, c.name]));
   const reqMap = new Map(reqRows.map((r) => [r.orderId, r.id]));
@@ -114,7 +120,7 @@ export async function buildCards(db: Database, rows: OrderRow[]): Promise<OrderC
   const suggest = (r: OrderRow): number => {
     const b = branchMap.get(r.branchId);
     const zone = r.fulfillmentType === 'delivery' && r.zoneId ? (zoneEta.get(r.zoneId) ?? 0) : 0;
-    return Math.max(5, Math.ceil((zone + (b?.prep ?? 20) + (b?.busy ?? 0)) / 5) * 5);
+    return Math.max(5, Math.ceil((zone + (b?.prep ?? 20) + (b ? effectiveBusyMinutes(b) : 0)) / 5) * 5);
   };
 
   return rows.map((r) => {
@@ -151,6 +157,11 @@ export async function buildCards(db: Database, rows: OrderRow[]): Promise<OrderC
       deliveredAt: iso(r.deliveredAt),
       rejectedAt: iso(r.rejectedAt),
       cancelledAt: iso(r.cancelledAt),
+      lastDeliveryFailure: (() => {
+        const last = failures.get(r.id)?.last;
+        return last ? { reason: last.reason, at: last.at.toISOString() } : null;
+      })(),
+      deliveryAttempts: failures.get(r.id)?.attempts ?? 0,
       delayNoticeCount: r.delayNoticeCount,
       suggestedEtaMinutes: suggest(r),
     };
@@ -186,6 +197,11 @@ export async function buildOrderDetail(db: Database, order: OrderRow, opts: { tr
     .leftJoin(users, eq(users.id, orderEvents.actorUserId))
     .where(and(eq(orderEvents.tenantId, order.tenantId), eq(orderEvents.orderId, order.id)))
     .orderBy(asc(orderEvents.createdAt));
+
+  const [branch] = await db
+    .select({ city: branches.city, district: branches.district })
+    .from(branches)
+    .where(and(eq(branches.id, order.branchId), eq(branches.tenantId, order.tenantId)));
 
   let customer: OrderDetailExt['customer'] = null;
   if (order.customerId) {
@@ -276,7 +292,10 @@ export async function buildOrderDetail(db: Database, order: OrderRow, opts: { tr
     review: review ? { rating: review.rating, comment: review.comment } : null,
     acks: acks.map((a) => ({ userName: a.userName ?? null, deviceLabel: a.deviceLabel, ackedAt: a.ackedAt.toISOString() })),
     printedCount: events.filter((e) => e.type === 'printed').length,
+    internalNote: order.internalNote,
     trackingPath: opts.trackingPath ?? null,
+    branchCity: branch?.city ?? '',
+    branchDistrict: branch?.district ?? '',
   };
 }
 

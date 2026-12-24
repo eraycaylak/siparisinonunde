@@ -3,7 +3,7 @@
 import { expect, test } from './support/test';
 import { createWebOrder, trackingPath, uniqueName, uniquePhone, verifyByWhatsappCode } from './support/api';
 import { DEMO } from './support/env';
-import { expectNoHorizontalOverflow, goToCheckout } from './support/ui';
+import { expectNoHorizontalOverflow, goToCheckout, labelRe } from './support/ui';
 
 test.use({ viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
 
@@ -32,6 +32,42 @@ test('Vitrin, ürün çekmecesi ve checkout 360 px', async ({ page }) => {
   await goToCheckout(page);
   await expect(page.getByRole('button', { name: /^Siparişi onayla/ })).toBeVisible();
   await expectNoHorizontalOverflow(page, 'checkout');
+});
+
+test('Geri tuşu çekmeceyi kapatır, siteden çıkarmaz; ödeme sayfasından menüye dönülünce yazılanlar durur', async ({ page }) => {
+  await page.goto('/sss');
+  await page.goto(`/s/${DEMO.slug}`);
+  const depth = () => page.evaluate(() => window.history.length);
+  const base = await depth();
+
+  // Ürün çekmecesi: geri kapatır
+  await page.getByRole('button', { name: 'Adana Kebap: seçenekleri gör' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Adana Kebap' });
+  await expect(sheet).toBeVisible();
+  await page.goBack();
+  await expect(sheet).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/s/${DEMO.slug}$`));
+
+  // ✕ ile kapanan çekmece geçmişte kayıt biriktirmez
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole('button', { name: 'Adana Kebap: seçenekleri gör' }).click();
+    await sheet.getByRole('button', { name: 'Kapat' }).click();
+    await expect(sheet).toBeHidden();
+  }
+  expect(await depth()).toBeLessThanOrEqual(base + 1);
+
+  // Sepet → ödeme → geri: menü (sepet açık değil); formda yazılanlar durur
+  await page.getByRole('button', { name: 'Ayran sepete ekle' }).click();
+  await goToCheckout(page);
+  await page.getByLabel(labelRe('Adınız')).fill('Ayşe');
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/s/${DEMO.slug}$`));
+  await expect(page.getByRole('dialog', { name: 'Sepetiniz' })).toBeHidden();
+  await goToCheckout(page);
+  await expect(page.getByLabel(labelRe('Adınız'))).toHaveValue('Ayşe');
+  await page.goBack();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/sss$/);
 });
 
 test('Takip sayfası 360 px', async ({ page, request }) => {

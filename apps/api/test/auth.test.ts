@@ -1,3 +1,4 @@
+import { DEFAULT_WA_MODE } from '@siparis/core';
 import { courierLoginLinks, featureFlags, legalAcceptances, memberships, sessions, subscriptions, tenants, users } from '@siparis/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -41,6 +42,9 @@ describe('POST /auth/signup', () => {
     expect(body.tenant.defaultBranchId).toBeTruthy();
 
     const tenantId = body.tenant.id as string;
+    // Yasal ve tanıtım metinleri bu varsayılanı anlatır (apps/web/lib/site.ts WA_DEFAULT_NOTICE)
+    const [created] = await ctx.db.select({ waMode: tenants.waMode }).from(tenants).where(eq(tenants.id, tenantId));
+    expect(created!.waMode).toBe(DEFAULT_WA_MODE);
     const [sub] = await ctx.db.select().from(subscriptions).where(eq(subscriptions.tenantId, tenantId));
     expect(sub!.status).toBe('trialing');
     const days = (sub!.trialEndsAt!.getTime() - Date.now()) / 86400000;

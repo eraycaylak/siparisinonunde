@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { appendBranchEvent } from '../src/lib/events';
-import { MAX_REPLAY_EVENTS, formatSseEvent, projectEventForRole, stripPrices } from '../src/lib/sse';
+import { MAX_REPLAY_EVENTS, formatSseEvent, pingEvent, projectEventForRole, stripPrices } from '../src/lib/sse';
 import { createTestContext, sleep, type TestContext, type TestTenant } from './helpers';
 
 let ctx: TestContext;
@@ -227,5 +227,26 @@ describe('SSE /panel/stream', () => {
   it('yardımcılar', () => {
     expect(formatSseEvent({ id: 5, type: 'order.updated', data: { a: 1 } })).toBe('id: 5\nevent: order.updated\ndata: {"a":1}\n\n');
     expect(stripPrices({ totalKurus: 1, nested: [{ priceKurus: 2, name: 'x' }] })).toEqual({ nested: [{ name: 'x' }] });
+  });
+});
+
+describe('ping', () => {
+  it('çalışan sürümü taşır; bilinmiyorsa alan hiç yoktur', () => {
+    const saved = { image: process.env.IMAGE_VERSION, app: process.env.APP_VERSION };
+    const read = () => JSON.parse(pingEvent().split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { at: string; version?: string };
+    try {
+      delete process.env.IMAGE_VERSION;
+      delete process.env.APP_VERSION;
+      expect(read()).toEqual({ at: expect.any(String) });
+      process.env.APP_VERSION = 'etiket';
+      expect(read().version).toBe('etiket');
+      process.env.IMAGE_VERSION = 'imaj';
+      expect(read().version).toBe('imaj');
+    } finally {
+      for (const [k, v] of [['IMAGE_VERSION', saved.image], ['APP_VERSION', saved.app]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 });

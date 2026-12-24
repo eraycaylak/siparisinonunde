@@ -31,6 +31,13 @@ const EXT: Record<ImageType, VariantExtension> = { 'image/jpeg': 'jpg', 'image/p
  */
 export const MAX_INPUT_PIXELS = 50_000_000;
 
+/**
+ * Aşamalı (progressive) JPEG ve geçmeli (interlaced) PNG satır satır çözülemez, karenin tamamı bellekte tutulur: 24.12.2026
+ * ölçümünde 562 KB'lık 7000×7000 aşamalı JPEG süreci 1,2 GB'a çıkardı (aynı ölçüde düz JPEG 110 MB). Telefon ve WhatsApp
+ * fotoğrafları 12 MP'nin altındadır.
+ */
+export const MAX_PROGRESSIVE_PIXELS = 12_000_000;
+
 const WEBP_QUALITY = 78;
 const JPEG_QUALITY = 80;
 
@@ -43,6 +50,14 @@ export class ImageProcessingError extends Error {
   ) {
     super(message, options);
     this.name = 'ImageProcessingError';
+  }
+}
+
+/** Görsel okunabilir ama çözülmesi container belleği için fazla pahalı (kullanıcı küçültüp yeniden yükleyebilir). */
+export class ImageTooLargeError extends Error {
+  constructor() {
+    super('Görsel çok büyük.');
+    this.name = 'ImageTooLargeError';
   }
 }
 
@@ -116,12 +131,19 @@ interface EncodedSet {
  * `rotate()` argümansız = EXIF yönünü uygula. Metaveri varsayılan olarak çıktıya KOPYALANMAZ (sharp davranışı):
  * `withMetadata()` çağrılmadığı için EXIF/GPS, XMP, IPTC ve ICC düşer. Testte doğrulanır.
  */
-async function encodeVariants(open: () => Sharp, token: string, sourceWidth: number, type: ImageType): Promise<EncodedSet> {
+async function encodeVariants(sharp: SharpFactory, open: () => Sharp, token: string, sourceWidth: number, type: ImageType): Promise<EncodedSet> {
   const widths = variantWidths(sourceWidth);
   const maxWidth = widths[widths.length - 1]!;
-  const resize = (w: number) => open().rotate().resize({ width: w, withoutEnlargement: true, fit: 'inside' });
 
-  // En büyük varyant önce: gerçek yüksekliği (en-boy oranı) buradan okunur ve TÜM adlara yazılır.
+  // Kaynak YALNIZ BİR KEZ çözülür: en büyük varyant ham piksele iner, diğerleri ondan türer (her varyant için yeniden
+  // çözmek tepe belleği varyant sayısıyla çarpıyordu). Gerçek yükseklik (en-boy oranı) da buradan okunur.
+  const base = await open()
+    .rotate()
+    .resize({ width: maxWidth, withoutEnlargement: true, fit: 'inside' })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const raw = { width: base.info.width, height: base.info.height, channels: base.info.channels };
+  const resize = (w: number) => sharp(base.data, { raw }).resize({ width: w, withoutEnlargement: true, fit: 'inside' });
   const largest = await resize(maxWidth).webp({ quality: WEBP_QUALITY }).toBuffer({ resolveWithObject: true });
   const maxHeight = largest.info.height;
 
@@ -160,20 +182,24 @@ export async function saveImage(uploadDirAbs: string, buf: Buffer, type: ImageTy
   // engellenmez"). Tür zaten imzadan doğrulandı, keyfi veri buraya gelmiyor.
   let width: number;
   let height: number;
+  let progressive: boolean;
   try {
-    const meta = await open().metadata();
+    // Yalnız başlık okunur (kare çözülmez): sınırı aşan görsel "okunamadı" değil "çok büyük" yanıtı alsın
+    const meta = await sharp(buf, { failOn: 'none', limitInputPixels: false }).metadata();
     // `autoOrient`: EXIF yönü uygulandıktan SONRAKİ ölçü (dikey çekilmiş fotoğrafta w/h yer değiştirir).
     width = meta.autoOrient?.width ?? meta.width ?? 0;
     height = meta.autoOrient?.height ?? meta.height ?? 0;
+    progressive = meta.isProgressive === true;
   } catch (err) {
     throw new ImageProcessingError('Görsel okunamadı.', false, { cause: err });
   }
   if (!width || !height) throw new ImageProcessingError('Görsel okunamadı.');
+  if (width * height > (progressive ? MAX_PROGRESSIVE_PIXELS : MAX_INPUT_PIXELS)) throw new ImageTooLargeError();
 
   const token = randomToken(18);
   let encoded: EncodedSet;
   try {
-    encoded = await encodeVariants(open, token, width, type);
+    encoded = await encodeVariants(sharp, open, token, width, type);
   } catch (err) {
     throw new ImageProcessingError('Görsel işlenemedi.', false, { cause: err });
   }

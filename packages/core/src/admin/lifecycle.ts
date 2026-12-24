@@ -1,7 +1,7 @@
 // İşletme yaşam döngüsü geçiş kuralları (05 §A.2.1; 00 §7). Admin aksiyonları: deneme uzatma, pilot atama,
 // askıya alma, geri açma ve abonelik akışının elle yönetimi (Faz 1 manuel).
 
-import type { LifecycleStage, SubscriptionStatus } from '../enums';
+import type { LifecycleStage, SubscriptionStatus, SuspensionReason } from '../enums';
 import type { AdminPermission } from './permissions';
 
 /**
@@ -13,13 +13,15 @@ export const LIFECYCLE_TRANSITIONS: Record<LifecycleStage, readonly LifecycleSta
   onboarding: ['pilot', 'trial', 'suspended'],
   pilot: ['active', 'suspended'],
   // trial → read_only: deneme bitişi (00 §9; uyarı bandı dolunca online sipariş alma durur)
-  trial: ['active', 'pilot', 'read_only', 'suspended'],
+  // trial/past_due/read_only → churned: işletmenin iptali (gönüllü ayrılış, 05 §A.2.1). Bu kenarlar olmadan ayrılmak
+  // isteyen işletme ancak "askıya alınıp" kapatılabiliyordu.
+  trial: ['active', 'pilot', 'read_only', 'suspended', 'churned'],
   active: ['past_due', 'suspended', 'churned'],
-  past_due: ['active', 'read_only', 'suspended'],
+  past_due: ['active', 'read_only', 'suspended', 'churned'],
   // read_only → trial: deneme bitişi uygulandıktan sonra denemenin elle uzatılması (05 §A.2.1). Bu kenar
   // olmazsa `cron.trial_watch`'ın düşürdüğü işletmenin tek çıkışı `active` olur, yani hiç ödeme almadan
   // "ödedi" sayılır (MRR'a sızar; 05 §MRR). `suspended → trial` ile aynı mantık.
-  read_only: ['active', 'trial', 'suspended'],
+  read_only: ['active', 'trial', 'suspended', 'churned'],
   suspended: ['active', 'trial', 'pilot', 'onboarding', 'churned'],
   churned: ['onboarding'],
 };
@@ -125,4 +127,94 @@ export function lifecycleTransitionPermission(from: LifecycleStage, to: Lifecycl
   if (from === 'suspended') return 'tenants:unsuspend';
   if (to === 'pilot') return 'tenants:assign_pilot';
   return 'tenants:lifecycle';
+}
+
+// ---------------------------------------------------------------------------
+// Abonelik takvimi (00 §9 kanonik; 08 §6.3): ödeme gecikmesi, dönem sonunda iptal ve ayrılan işletmenin verisi.
+// Hepsi saf karardır; günlük iş (services/admin/billing.ts, services/admin/offboarding.ts) satır kilidi altında uygular.
+
+const DAY_MS = 86_400_000;
+const addDays = (d: Date, days: number): Date => new Date(d.getTime() + days * DAY_MS);
+
+/** Gün sayısı ödenmiş dönemin BİTİŞİNDEN (G0) sayılır. */
+export const DUNNING_READ_ONLY_DAYS = 10;
+export const DUNNING_SUSPEND_DAYS = 21;
+
+export interface DunningInput {
+  lifecycleStage: LifecycleStage;
+  suspensionReason: SuspensionReason | null;
+  /** Ödenmiş dönemin bitişi; BOŞSA hiçbir şey yapılmaz (ödemesi hiç kaydedilmemiş işletme cezalandırılmaz) */
+  currentPeriodEnd: Date | null;
+  now: Date;
+}
+
+/**
+ * Ödenmiş dönemi biten işletmenin geçeceği aşama; gerekmiyorsa null. Her çağrı EN ÇOK BİR basamak ilerletir
+ * (active → past_due → read_only → suspended): iş günlerce durmuş olsa bile işletme bir gecede askıya düşmez.
+ * Pilot, deneme, kurulum ve başka sebeple askıdaki işletmeye dokunulmaz.
+ */
+export function dunningTarget({ lifecycleStage, currentPeriodEnd, now }: DunningInput): LifecycleStage | null {
+  if (!currentPeriodEnd || now < currentPeriodEnd) return null;
+  switch (lifecycleStage) {
+    case 'active':
+      return 'past_due';
+    case 'past_due':
+      return now >= addDays(currentPeriodEnd, DUNNING_READ_ONLY_DAYS) ? 'read_only' : null;
+    case 'read_only':
+      return now >= addDays(currentPeriodEnd, DUNNING_SUSPEND_DAYS) ? 'suspended' : null;
+    default:
+      return null;
+  }
+}
+
+/** Online siparişin duracağı gün (past_due bandı ve e-postası). */
+export const dunningReadOnlyAt = (currentPeriodEnd: Date): Date => addDays(currentPeriodEnd, DUNNING_READ_ONLY_DAYS);
+
+/** İşletme sahibinin kendi başına iptal edebildiği aşamalar; pilotta ücretli abonelik yoktur. */
+export const CANCELLABLE_STAGES: readonly LifecycleStage[] = ['trial', 'active', 'past_due', 'read_only', 'suspended'];
+
+/** İptalin geçerli olacağı an: ödenmiş dönemin, yoksa denemenin sonu; ikisi de geçtiyse hemen. */
+export function defaultCancelAt(t: { currentPeriodEnd: Date | null; trialEndsAt: Date | null }, now: Date): Date {
+  const end = t.currentPeriodEnd ?? t.trialEndsAt;
+  return end && end > now ? end : now;
+}
+
+/** İptali vadesi gelen işletme kapanır mı (geçiş tablosu izin veriyorsa). */
+export function cancellationDue(t: { lifecycleStage: LifecycleStage; cancelAt: Date | null }, now: Date): boolean {
+  return t.cancelAt !== null && now >= t.cancelAt && t.lifecycleStage !== 'churned' && canTransitionLifecycle(t.lifecycleStage, 'churned');
+}
+
+/** Ayrılan işletmenin verisi bu kadar gün sonra silinir (08 §2.8 satır 12). */
+export const DATA_DELETION_AFTER_DAYS = { trialEnd: 90, unpaidPeriodEnd: 75, cancellation: 30 } as const;
+/** Silmeden önce en az bu kadar gün dışa aktarma penceresi ve bildirim (DPA). */
+export const DATA_EXPORT_WINDOW_DAYS = 30;
+
+export interface DataDeletionInput {
+  lifecycleStage: LifecycleStage;
+  suspensionReason: SuspensionReason | null;
+  isDemo: boolean;
+  trialEndsAt: Date | null;
+  currentPeriodEnd: Date | null;
+  cancelAt: Date | null;
+  now: Date;
+}
+
+/**
+ * İşletmenin verisinin silineceği an ya da null (silinmeyecek). Yalnız hizmeti kesin biten işletmede dolar:
+ * denemesi bitip paket seçmeyen, ödemesi alınamadığı için askıya alınan ve ayrılan. Deneme, aktif, pilot, gecikmiş ve
+ * politika/kötüye kullanım/hukuk askısındaki işletmede HER ZAMAN null (askıdaki kayıt delil olabilir).
+ * Geçmişte kalan tarih yazılmaz: en erken bugün + 30 gün.
+ */
+export function dataDeletionAt(input: DataDeletionInput): Date | null {
+  const { lifecycleStage, suspensionReason, isDemo, trialEndsAt, currentPeriodEnd, cancelAt, now } = input;
+  if (isDemo) return null;
+  const { trialEnd, unpaidPeriodEnd, cancellation } = DATA_DELETION_AFTER_DAYS;
+  let due: Date | null = null;
+  if (lifecycleStage === 'churned') due = addDays(cancelAt && cancelAt < now ? cancelAt : now, cancellation);
+  else if (lifecycleStage === 'suspended' && suspensionReason === 'payment') {
+    due = currentPeriodEnd ? addDays(currentPeriodEnd, unpaidPeriodEnd) : trialEndsAt ? addDays(trialEndsAt, trialEnd) : null;
+  } else if (lifecycleStage === 'suspended' && suspensionReason === 'trial_ended') due = trialEndsAt ? addDays(trialEndsAt, trialEnd) : null;
+  else if (lifecycleStage === 'read_only' && !currentPeriodEnd && trialEndsAt) due = addDays(trialEndsAt, trialEnd);
+  if (!due) return null;
+  return new Date(Math.max(due.getTime(), addDays(now, DATA_EXPORT_WINDOW_DAYS).getTime()));
 }

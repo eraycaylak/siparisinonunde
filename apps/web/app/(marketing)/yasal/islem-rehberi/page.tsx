@@ -8,7 +8,7 @@ import { LEGAL_ENTITY, SITE_NAME } from '@/lib/site';
 // adımlarla kurulduğu, sözleşmenin saklanıp saklanmadığı ve nasıl erişildiği, veri girişi hatalarının sözleşme
 // kurulmadan önce nasıl düzeltileceği. Kayıt formu (`components/auth/signup-form.tsx`) bu sayfaya bağlanır.
 // Anlatılan adımlar kayıt akışının bugünkü davranışıdır (apps/api/src/routes/auth.ts: 14 günlük deneme, kabul kaydı;
-// signup-form.tsx: üç onay kutusu; signup-done.tsx: parola; publish-step.tsx: yayın onayı). Panelde paket seçme ve iptal ekranı yoktur; ikisi de e-postayla yapılır (00 §9 madde 2).
+// signup-form.tsx: üç onay kutusu; signup-done.tsx: parola; publish-step.tsx: yayın onayı). Paket seçme ve iptal: Ayarlar > Abonelik ya da kayıtlı e-posta (00 §9 madde 2).
 
 export const metadata: Metadata = pageMetadata({
   title: 'İşlem rehberi',
@@ -58,9 +58,10 @@ export default function TransactionGuidePage() {
                 yayına çıkar.
               </li>
               <li>
-                Ücretli pakete geçiş ayrı bir adımdır ve bugün panelden değil, {LEGAL_ENTITY.email} adresine yazılarak yapılır: seçtiğiniz
-                paket, ücret ve yenileme kuralı onayınızdan önce size yazılı olarak bildirilir. Paket seçilmezse deneme sonunda kullanım
-                koşullarındaki kural uygulanır. Aboneliğin iptali de aynı adrese kayıtlı e-postanızdan yazılarak yapılır.
+                Ücretli pakete geçiş ayrı bir adımdır: panelde Ayarlar &gt; Abonelik ekranından ya da {LEGAL_ENTITY.email} adresine yazarak
+                paketinizi seçersiniz. Paket, KDV dahil tutar ve yenileme kuralı onayınızdan önce gösterilir, seçiminiz e-postayla da
+                gönderilir. Ödeme bilgisi size yazılı bildirilir; paket ödemeniz ulaşınca başlar. Paket seçilmezse deneme sonunda kullanım
+                koşullarındaki kural uygulanır. Aboneliği de aynı ekrandan ya da aynı adrese kayıtlı e-postanızdan yazarak iptal edersiniz.
               </li>
             </ul>
           ),
@@ -72,8 +73,9 @@ export default function TransactionGuidePage() {
               <p>
                 Kabul ettiğiniz her sözleşme ayrı kayda geçer: işletme, kabul eden kullanıcı, metnin sürümü ve içerik özeti, zaman, IP
                 adresi ve tarayıcı bilgisi. İçerik özeti, kabul edilen metnin değiştirilmediğini gösteren parmak izidir (SHA-256). Yayımlanmış
-                bir sürümün metni değiştirilmez: metin değişirse yeni bir sürüm yayımlanır ve eski sürümün özeti silinmez. Yasal metinlerin
-                yeni sürümünde veri işleme sözleşmesi (DPA) panelde işletme sahibine yeniden sorulur.
+                bir sürümün metni değiştirilmez: metin değişirse yeni bir sürüm yayımlanır ve eski sürümün özeti silinmez. Yeni sürüm
+                yürürlüğe girmeden önce neyin değiştiği panelde ve e-postayla bildirilir; kullanım koşulları ve veri işleme sözleşmesi (DPA)
+                panelde işletme sahibine yeniden sorulur.
               </p>
               <p>
                 Yürürlükteki metinler bu sitenin “Yasal” bölümünde her zaman açıktır. Kabul ettiğiniz sürümün metnini ve kabul kaydını{' '}

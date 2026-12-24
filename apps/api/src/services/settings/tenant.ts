@@ -2,10 +2,10 @@
 
 import { isValidSlug, normalizePhone, RESERVED_SLUGS, SLUG_PATTERN, type TenantRole } from '@siparis/core';
 import type { TenantPatch, TenantSettings } from '@siparis/core/settings/contracts';
-import { tenantImprintMissing } from '@siparis/core/settings/imprint';
-import { tenants, type Database } from '@siparis/db';
-import { and, eq, ne } from 'drizzle-orm';
-import { conflict, forbidden, notFound } from '../../lib/errors';
+import { IMPRINT_FIELD_LABELS, tenantImprintMissing } from '@siparis/core/settings/imprint';
+import { branches, tenants, type Database } from '@siparis/db';
+import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { AppError, conflict, forbidden, notFound } from '../../lib/errors';
 import { isoOrNull, isUniqueViolation, validationError } from './common';
 
 export type TenantRow = typeof tenants.$inferSelect;
@@ -24,16 +24,50 @@ export function imprintMissing(t: TenantImprintRow, branchAddress?: string | nul
       email: t.email ?? null,
       address: t.address ?? null,
       mersisNo: t.mersisNo ?? null,
-      kepAddress: t.kepAddress ?? null,
       professionalChamber: t.professionalChamber ?? null,
     },
     branchAddress,
   );
 }
 
+/** Künye etiketinden form alanı (unvan etiketi işletme türüne göre değişir, alan aynıdır). */
+const IMPRINT_LABEL_FIELD = new Map<string, string>(
+  Object.entries(IMPRINT_FIELD_LABELS).map(([key, label]) => [label, key === 'merchantName' || key === 'tradesmanName' ? 'legalName' : key]),
+);
+
+/**
+ * Vitrin YAYINDAYKEN zorunlu künye alanı boşaltılamaz: müşteri satıcı kimliği olmayan ön bilgilendirme ve sözleşme
+ * onaylardı (6563 m.3, Mesafeli Sözleşmeler Yön. m.5). Yalnız bu düzenlemeyle DOĞAN eksik engellenir; eskiden eksik olan
+ * alan diğer düzenlemeleri durdurmaz. KEP yalnız uyarıdır (`tenantImprintWarnings`), bu denetime girmez.
+ */
+export function assertImprintStaysComplete(
+  before: { tenant: TenantRow; branchAddress: string | null },
+  after: { tenant: TenantRow; branchAddress: string | null },
+  addressPath = 'address',
+): void {
+  if (!before.tenant.webLiveAt) return;
+  const fields = (x: typeof before) => new Set(imprintMissing(x.tenant, x.branchAddress).map((l) => IMPRINT_LABEL_FIELD.get(l) ?? l));
+  const had = fields(before);
+  const issues = [...fields(after)]
+    .filter((f) => !had.has(f))
+    .map((f) => ({ path: f === 'address' ? addressPath : f, message: 'Sipariş sayfanız yayındayken bu alan boş bırakılamaz.' }));
+  if (issues.length) throw new AppError(422, 'imprint_required', issues[0]!.message, { issues });
+}
+
+/** Künyede adres yerine geçen varsayılan şube adresi. */
+export async function defaultBranchAddress(db: Database, tenantId: string): Promise<string | null> {
+  const [b] = await db
+    .select({ addressLine: branches.addressLine })
+    .from(branches)
+    .where(eq(branches.tenantId, tenantId))
+    .orderBy(desc(branches.isDefault), asc(branches.createdAt))
+    .limit(1);
+  return b?.addressLine ?? null;
+}
+
 export type TenantImprintRow = Pick<
   TenantRow,
-  'legalEntityKind' | 'legalName' | 'taxNo' | 'phone' | 'email' | 'address' | 'mersisNo' | 'kepAddress' | 'professionalChamber'
+  'legalEntityKind' | 'legalName' | 'taxNo' | 'phone' | 'email' | 'address' | 'mersisNo' | 'professionalChamber'
 >;
 
 export function toTenantSettings(t: TenantRow, branchAddress?: string | null): TenantSettings {
@@ -137,6 +171,10 @@ export async function patchTenant(tx: Database, tenantId: string, role: TenantRo
     if (before !== v) changed[k] = { from: before ?? null, to: v ?? null };
   }
   if (Object.keys(changed).length === 0) return { row: current, changed };
+  if (current.webLiveAt) {
+    const branchAddress = await defaultBranchAddress(tx, tenantId);
+    assertImprintStaysComplete({ tenant: current, branchAddress }, { tenant: { ...current, ...patch } as TenantRow, branchAddress });
+  }
 
   try {
     const [row] = await tx

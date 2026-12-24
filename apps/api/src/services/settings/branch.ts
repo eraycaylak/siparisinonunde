@@ -30,10 +30,11 @@ import {
   type ReceiptSettings,
   type StatusMessagesSetting,
 } from '@siparis/db';
-import { and, asc, eq, gte } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, isNull } from 'drizzle-orm';
 import { appendBranchEvent } from '../../lib/events';
 import { conflict, notFound } from '../../lib/errors';
 import { assertNoIssues, isoOrNull, isUniqueViolation, validationError } from './common';
+import { assertImprintStaysComplete, loadTenant } from './tenant';
 
 export type BranchRow = typeof branches.$inferSelect;
 export type SpecialDayRow = typeof specialDays.$inferSelect;
@@ -70,6 +71,7 @@ export async function scheduleInputFor(db: Database, branch: BranchRow, now = ne
     specialDays: days.map((d) => ({ date: d.date, isClosed: d.isClosed, opensAt: d.opensAt, closesAt: d.closesAt })),
     pausedUntil: branch.pausedUntil,
     busyExtraMinutes: branch.busyExtraMinutes,
+    busyUntil: branch.busyUntil,
   };
 }
 
@@ -131,6 +133,7 @@ export async function loadBranchSettings(db: Database, branch: BranchRow, now = 
       specialDays: days.map((d) => ({ date: d.date, isClosed: d.isClosed, opensAt: d.opensAt, closesAt: d.closesAt })),
       pausedUntil: branch.pausedUntil,
       busyExtraMinutes: branch.busyExtraMinutes,
+      busyUntil: branch.busyUntil,
     },
     now,
   );
@@ -149,6 +152,7 @@ export async function loadBranchSettings(db: Database, branch: BranchRow, now = 
     acceptsPickup: branch.acceptsPickup,
     pickupMinOrderKurus: branch.pickupMinOrderKurus,
     defaultPrepMinutes: branch.defaultPrepMinutes,
+    businessDayCutoff: branch.businessDayCutoff,
     usePreparingStep: branch.usePreparingStep,
     paymentMethods: branch.paymentMethods,
     mealCardBrands: branch.mealCardBrands,
@@ -185,6 +189,7 @@ export async function patchBranch(tx: Database, current: BranchRow, body: Branch
     'acceptsPickup',
     'pickupMinOrderKurus',
     'defaultPrepMinutes',
+    'businessDayCutoff',
     'usePreparingStep',
   ] as const;
   for (const k of simple) {
@@ -250,6 +255,11 @@ export async function patchBranch(tx: Database, current: BranchRow, body: Branch
     (k) => JSON.stringify((current as Record<string, unknown>)[k] ?? null) !== JSON.stringify((patch as Record<string, unknown>)[k] ?? null),
   );
   if (changedKeys.length === 0) return { row: current, changedKeys };
+  // Künyede ayrı adres yoksa varsayılan şubenin adresi satıcı adresidir; yayındayken boşaltılamaz (6563 m.3)
+  if (changedKeys.includes('addressLine') && current.isDefault) {
+    const tenant = await loadTenant(tx, current.tenantId);
+    assertImprintStaysComplete({ tenant, branchAddress: current.addressLine }, { tenant, branchAddress: patch.addressLine ?? null }, 'addressLine');
+  }
   const [row] = await tx
     .update(branches)
     .set({ ...patch, version: current.version + 1 })
@@ -348,6 +358,13 @@ export async function updateSpecialDay(
   return row!;
 }
 
+/** Bu açık aralığın kapanışı; şu an kapalıysa yerel gün sonu, 7/24 açık şubede en çok 24 saat. */
+async function untilClose(tx: Database, branch: BranchRow, now: Date): Promise<Date> {
+  const r = computeOrderingState({ ...(await scheduleInputFor(tx, branch, now)), pausedUntil: null }, now);
+  const cap = new Date(now.getTime() + 24 * 3_600_000);
+  return r.closesAt ? (r.closesAt < cap ? r.closesAt : cap) : endOfLocalDay(now, branch.timezone);
+}
+
 /** Duraklatma: dakika | null (yeniden aç) | 'until_close' (mevcut aralığın kapanışı) | 'end_of_day'. */
 export async function pauseBranch(
   tx: Database,
@@ -360,10 +377,7 @@ export async function pauseBranch(
   if (typeof minutes === 'number') {
     pausedUntil = new Date(now.getTime() + minutes * 60_000);
   } else if (minutes === 'until_close') {
-    const r = computeOrderingState({ ...(await scheduleInputFor(tx, branch, now)), pausedUntil: null }, now);
-    // Kapanış yoksa (şu an kapalı) gün sonuna kadar; 7/24 açık şubede en çok 24 saat.
-    const cap = new Date(now.getTime() + 24 * 3_600_000);
-    pausedUntil = r.closesAt ? (r.closesAt < cap ? r.closesAt : cap) : endOfLocalDay(now, branch.timezone);
+    pausedUntil = await untilClose(tx, branch, now);
   } else if (minutes === 'end_of_day') {
     pausedUntil = endOfLocalDay(now, branch.timezone);
   }
@@ -375,11 +389,20 @@ export async function pauseBranch(
   return row!;
 }
 
-export async function setBusy(tx: Database, branch: BranchRow, extraMinutes: number): Promise<BranchRow> {
+/** "Yoğunum" (04 §4.10): ek süre kapanışa kadar geçerlidir, ertesi güne taşmaz. 0 = kapat. */
+export async function setBusy(tx: Database, branch: BranchRow, extraMinutes: number, now = new Date()): Promise<BranchRow> {
   const [row] = await tx
     .update(branches)
-    .set({ busyExtraMinutes: extraMinutes, version: branch.version + 1 })
+    .set({ busyExtraMinutes: extraMinutes, busyUntil: extraMinutes > 0 ? await untilClose(tx, branch, now) : null, version: branch.version + 1 })
     .where(eq(branches.id, branch.id))
     .returning();
   return row!;
+}
+
+/** Bitişi yazılmamış yoğunluk (0935 öncesi ya da eski sürümün yazdığı satır): bugünün kapanışı bitiş olur. */
+export async function backfillBusyUntil(tx: Database, branch: BranchRow, now = new Date()): Promise<void> {
+  await tx
+    .update(branches)
+    .set({ busyUntil: await untilClose(tx, branch, now) })
+    .where(and(eq(branches.id, branch.id), isNull(branches.busyUntil), gt(branches.busyExtraMinutes, 0)));
 }

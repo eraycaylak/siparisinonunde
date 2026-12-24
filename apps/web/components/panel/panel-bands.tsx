@@ -18,16 +18,11 @@ import { SupportAccessBand } from './support-access-band';
 
 const LINK = 'inline-flex min-h-hit items-center rounded-md px-2 font-semibold underline underline-offset-4';
 
-/**
- * Üst bantlar: salt-okunur destek oturumu, işletmeye destek erişimi bildirimi, veri işleme sözleşmesi (DPA; yalnız
- * owner, kapatılamaz), vitrini açık işletmede eksik künye (owner/manager, kırmızı), abonelik durumu ve deneme bitişi
- * (lib/panel-bands), parolası olmayan hesap, henüz yayında olmayan sayfa (UI-09).
- */
-export function PanelBands({ me }: { me: Me }) {
+/** Salt-okunur destek oturumu: üst barla birlikte yapışkan durur, hangi hesabın içinde olunduğu hiç gözden kaybolmaz. */
+export function SupportSessionBand({ me }: { me: Me }) {
   const router = useRouter();
-  const pathname = usePathname() ?? '/panel';
   const qc = useQueryClient();
-
+  if (!me.readOnly) return null;
   const endImpersonation = async () => {
     try {
       await apiFetch('/admin/impersonation/end', { method: 'POST', body: {} });
@@ -37,29 +32,38 @@ export function PanelBands({ me }: { me: Me }) {
       toast.error(errorMessage(err));
     }
   };
+  return (
+    <Banner
+      tone="alarm"
+      icon={ShieldAlert}
+      action={
+        me.impersonating ? (
+          <Button variant="secondary" size="sm" onClick={endImpersonation}>
+            Oturumu bitir
+          </Button>
+        ) : undefined
+      }
+    >
+      Destek oturumu: salt-okunur, değişiklik yapılamaz.
+      {me.impersonating?.expiresAt ? ` Bitiş ${formatTime(me.impersonating.expiresAt)}.` : ''}
+    </Banner>
+  );
+}
 
-  const band = accountBand(me.tenant, new Date());
+/**
+ * Hesap bantları: işletmeye destek erişimi bildirimi, veri işleme sözleşmesi (DPA; yalnız
+ * owner, kapatılamaz), vitrini açık işletmede eksik künye (owner/manager), abonelik durumu ve deneme bitişi
+ * (lib/panel-bands), parolası olmayan hesap, henüz yayında olmayan sayfa (UI-09). Sayfa akışındadır, YAPIŞKAN DEĞİLDİR:
+ * telefonda birkaç bant üst üste gelince sipariş kartına yer kalmıyordu (04 §2.2).
+ */
+export function PanelBands({ me }: { me: Me }) {
+  const pathname = usePathname() ?? '/panel';
+  const band = accountBand(me.tenant, currentRole(me), new Date());
 
   return (
     <>
       {/* İşletmenin kendi gözüyle destek erişimi kaydı (destek oturumunda kendini gizler) */}
       <SupportAccessBand me={me} />
-      {me.readOnly ? (
-        <Banner
-          tone="alarm"
-          icon={ShieldAlert}
-          action={
-            me.impersonating ? (
-              <Button variant="secondary" size="sm" onClick={endImpersonation}>
-                Oturumu bitir
-              </Button>
-            ) : undefined
-          }
-        >
-          Destek oturumu: salt-okunur, değişiklik yapılamaz.
-          {me.impersonating?.expiresAt ? ` Bitiş ${formatTime(me.impersonating.expiresAt)}.` : ''}
-        </Banner>
-      ) : null}
       <DpaBand me={me} />
       <ImprintBand me={me} />
       {band ? (
@@ -68,9 +72,11 @@ export function PanelBands({ me }: { me: Me }) {
           icon={band.tone === 'alarm' ? Lock : Clock}
           live="polite"
           action={
-            <a href={band.action.href} className={LINK}>
-              {band.action.label}
-            </a>
+            band.action && !pathname.startsWith(band.action.href) ? (
+              <Link href={band.action.href} className={LINK}>
+                {band.action.label}
+              </Link>
+            ) : undefined
           }
         >
           {band.text}

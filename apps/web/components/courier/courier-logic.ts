@@ -2,7 +2,7 @@
 // "teslim edilemedi" metinleri. Ekrandan ayrı tutulur ki birim testi olsun (apps/web test kuralı).
 
 import type { CourierOrder } from '@siparis/core/orders/contracts';
-import { COURIER_COLLECTED_PAYMENT_METHODS, type CourierCollectedPaymentMethod, type MealCardBrand } from '@siparis/core/enums';
+import { COURIER_COLLECTED_PAYMENT_METHODS, MEAL_CARD_BRAND_LABELS, type CourierCollectedPaymentMethod, type MealCardBrand } from '@siparis/core/enums';
 import { DELIVERY_FAILURE_REASON_LABELS, type DeliveryFailureReason } from '@siparis/core/orders/delivery';
 
 /** Durum geçişlerindeki "Geri al" penceresi (04 §4.8 ile aynı): 5 sn. */
@@ -29,6 +29,13 @@ export function deliverOptions(order: CourierPaymentFields): { value: DeliverMod
     (m) => m !== order.paymentMethod && order.allowedPaymentMethods.includes(m),
   );
   return others.map((m) => ({ value: m as DeliverMode, label: OTHER_METHOD_LABELS[m] }));
+}
+
+/** Marka listesi: yalnız işletmenin kabul ettikleri (sunucu ötekileri reddeder); işletme kısıt tanımlamadıysa hepsi. */
+export function mealCardBrandOptions(order: Pick<CourierOrder, 'acceptedMealCardBrands'>): { value: MealCardBrand; label: string }[] {
+  const all = Object.keys(MEAL_CARD_BRAND_LABELS) as MealCardBrand[];
+  const accepted = order.acceptedMealCardBrands ?? [];
+  return (accepted.length ? all.filter((b) => accepted.includes(b)) : all).map((b) => ({ value: b, label: MEAL_CARD_BRAND_LABELS[b] }));
 }
 
 /** Yemek kartı seçildiyse marka zorunlu (sunucu da zorunlu tutar). */

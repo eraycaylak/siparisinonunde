@@ -113,6 +113,7 @@ export async function loadPricingProducts(db: Database, tenantId: string, produc
             name: o.name,
             priceDeltaKurus: o.priceDeltaKurus,
             isActive: o.isActive,
+            waRestricted: o.waRestricted,
           })),
         })),
     });

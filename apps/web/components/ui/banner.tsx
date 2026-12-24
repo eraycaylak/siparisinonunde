@@ -35,7 +35,8 @@ export function Banner({ tone, icon: Icon, children, action, className, live }: 
       <div className="mx-auto flex min-h-hit max-w-screen-2xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
         {Icon ? <Icon aria-hidden className="size-5 shrink-0" /> : null}
         <div className="min-w-0 flex-1 text-sm font-semibold sm:text-base">{children}</div>
-        {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
+        {/* Telefonda eylem alta iner, yazı dar bir sütuna sıkışmaz; alarm bandı tek satırda kalır (düğme elin altında) */}
+        {action ? <div className={cn('flex shrink-0 items-center gap-2', tone !== 'alarm' && 'max-sm:shrink max-sm:basis-full max-sm:flex-wrap')}>{action}</div> : null}
       </div>
     </div>
   );

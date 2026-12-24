@@ -80,7 +80,11 @@ describe('karşılama ve sıklık (12 sa / 30 dk)', () => {
     expect(still!.exchangedAt).toBeNull();
     expectError(await ctx.request({ method: 'GET', url: '/api/v1/public/menu-link/bilinmeyen-bag-0000' }), 404, 'not_found');
     await ctx.db.insert(storefrontLinkTokens).values({ tenantId: t.tenantId, tokenHash: sha256Hex('suresi-dolmus-0001'), expiresAt: new Date(now.getTime() - 1000) });
-    expectError(await ctx.request({ method: 'GET', url: '/api/v1/public/menu-link/suresi-dolmus-0001' }), 404, 'not_found');
+    // Süresi dolmuş bağlantı da dükkanı bulur (vitrin bağlamsız açılır, K1); oturum kimlik vermez
+    const old = await ctx.request({ method: 'GET', url: '/api/v1/public/menu-link/suresi-dolmus-0001' });
+    expect(old.json()).toEqual({ slug: t.slug });
+    const session = await ctx.request({ method: 'POST', url: `/api/v1/store/${t.slug}/session`, body: { linkToken: 'suresi-dolmus-0001' } });
+    expect(session.json()).toMatchObject({ linkStatus: 'expired', customer: null, lastOrder: null });
     const [cust] = await ctx.db.select().from(customers).where(eq(customers.id, conv!.customerId));
     expect(cust!.name).toBe('Ayşe Yılmaz');
     // SSE: gelen + giden mesaj olayları

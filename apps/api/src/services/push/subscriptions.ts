@@ -117,6 +117,38 @@ export async function listPushRecipients(
   return rows;
 }
 
+/** Siparişe atanan kuryenin bu işletmedeki etkin cihazları (kurye bağlantısı ya da kişisel oturum); başka hiç kimse. */
+export async function listCourierPushRecipients(
+  db: Database,
+  input: { tenantId: string; courierUserId: string; subscriptionId?: string | null; now?: Date },
+): Promise<PushRecipient[]> {
+  return db
+    .select({
+      id: pushSubscriptions.id,
+      endpoint: pushSubscriptions.endpoint,
+      p256dh: pushSubscriptions.p256dh,
+      auth: pushSubscriptions.auth,
+      role: memberships.role,
+    })
+    .from(pushSubscriptions)
+    .innerJoin(memberships, and(eq(memberships.tenantId, pushSubscriptions.tenantId), eq(memberships.userId, pushSubscriptions.userId)))
+    .innerJoin(users, eq(users.id, pushSubscriptions.userId))
+    .innerJoin(sessions, eq(sessions.id, pushSubscriptions.sessionId))
+    .where(
+      and(
+        eq(pushSubscriptions.tenantId, input.tenantId),
+        eq(pushSubscriptions.userId, input.courierUserId),
+        input.subscriptionId ? eq(pushSubscriptions.id, input.subscriptionId) : undefined,
+        isNull(pushSubscriptions.disabledAt),
+        isNull(memberships.disabledAt),
+        isNull(users.disabledAt),
+        eq(memberships.role, 'courier'),
+        inArray(sessions.kind, ['user', 'courier']),
+        gt(sessions.expiresAt, input.now ?? new Date()),
+      ),
+    );
+}
+
 /** Gönderim sonucunu aboneliğe işler: başarı zamanı, hata ya da (404/410) kapatma. */
 export async function recordPushResult(db: Database, tenantId: string, subscriptionId: string, result: PushSendResult): Promise<void> {
   const where = and(eq(pushSubscriptions.id, subscriptionId), eq(pushSubscriptions.tenantId, tenantId));

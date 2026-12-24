@@ -32,12 +32,13 @@ import {
   type TenantRole,
   type VerificationMethod,
 } from '@siparis/core';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import { pathToFileURL } from 'node:url';
 import { FLAG_DESCRIPTIONS, countDemoTenants, ensureProductionFlags, flagOutcomeNote, isSmsConfigured, type FlagOutcome } from './bootstrap';
 import { createDb, type Database } from './client';
 import { nextOrderNumber } from './helpers';
 import {
+  auditLog,
   branches,
   categories,
   customers,
@@ -55,6 +56,7 @@ import {
   productOptionGroups,
   products,
   reviews,
+  sessions,
   subscriptions,
   tenants,
   users,
@@ -967,8 +969,19 @@ export async function seedAdminOnly(db: Database, opts: AdminSeedOptions): Promi
       adminUserId = existing.id;
       if (!(await seedPasswordMatches(password, existing.passwordHash))) {
         await tx.update(users).set({ passwordHash: await hashPasswordForSeed(password) }).where(eq(users.id, existing.id));
+        // Parola çoğu zaman sızdığı için değişir: eski oturumlar (yöneticinin destek erişimiyle açtıkları dahil) kapanır
+        const closed = await tx
+          .delete(sessions)
+          .where(or(eq(sessions.userId, existing.id), eq(sessions.impersonatorUserId, existing.id)))
+          .returning({ id: sessions.id });
+        await tx.insert(auditLog).values({
+          action: 'admin.password_synced',
+          entityType: 'user',
+          entityId: existing.id,
+          data: { source: 'seed', closedSessions: closed.length },
+        });
         passwordSynced = true;
-        log('Platform yöneticisinin parolası SEED_PASSWORD ile eşitlendi.');
+        log(`Platform yöneticisinin parolası SEED_PASSWORD ile eşitlendi; ${closed.length} açık oturum kapatıldı.`);
       }
     } else {
       const [row] = await tx

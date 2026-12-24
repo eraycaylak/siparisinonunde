@@ -5,6 +5,7 @@ import { Save } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { AdminTenantDetail, AdminTenantPatch } from '@siparis/core/admin/contracts';
+import { trialDeadline } from '@siparis/core/admin/lifecycle';
 import { PLAN_CODES, type LifecycleStage, type PlanCode, type SubscriptionStatus, type SuspensionReason } from '@siparis/core/enums';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -83,6 +84,11 @@ export function TenantManageForm({ detail }: { detail: AdminTenantDetail }) {
 
   const patch = buildPatch();
   const dirty = Object.keys(patch).length > 0;
+
+  // Denemesi bittiği için duran işletmede denemeyi uzatmak sipariş almayı da açar (sunucu kuralı: routes/admin/tenants.ts)
+  const reopens =
+    initial.stage === 'read_only' && s.stage === 'read_only' && !patch.subscription?.status && !detail.subscription?.currentPeriodEnd && Boolean(patch.trialEndsAt) &&
+    trialDeadline(new Date(patch.trialEndsAt!)) > new Date();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -186,6 +192,7 @@ export function TenantManageForm({ detail }: { detail: AdminTenantDetail }) {
           {s.stage === 'suspended' && initial.stage !== 'suspended' ? (
             <Alert variant="warning">Askıdaki işletmede yeni online sipariş alınmaz; storefront ve bot “lütfen arayın” gösterir.</Alert>
           ) : null}
+          {reopens ? <Alert variant="info">Bu işletme denemesi bittiği için duruyorsa sipariş alma yeniden açılacak ve aşaması “Deneme” olacak.</Alert> : null}
           <div className="flex flex-wrap gap-3">
             <Button type="submit" loading={saving} disabled={!dirty}>
               <Save aria-hidden />

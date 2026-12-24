@@ -7,7 +7,9 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { registerCron, registerJobHandler } from '../../lib/jobs';
 import { safeErrorText } from '../../lib/log';
+import { JOB_PII_KEY_RE, JOB_PII_MASK, MASKED_JOB_ERROR, MASKED_JOB_PAYLOAD, PHONE_IN_TEXT } from '../../lib/job-pii';
 import {
+  ANONYMOUS_ORDER_NAME,
   CUSTOMER_INACTIVE_MONTHS,
   eraseInactiveCustomer,
   inactiveCustomerIds,
@@ -27,6 +29,8 @@ export const RETENTION_DAYS = {
   /** İşletme bildirimi (panel, web push, platform WA, SMS, log): silinir (07 §9, 08 §2.8 satır 22) */
   notifications: 90,
   finishedJobs: 30,
+  /** Bitmiş zamanlanmış iş (`cron` kuyruğu): günde binlerce satır, teşhis değeri yok; dilim tekilliği yalnız o gün gerekir */
+  finishedCronJobs: 2,
   /** Kalıcı hata (DLQ) işi: satır teşhis için kalır, yükteki kişisel veri ve hata metni maskelenir (08 §2.8 satır 22) */
   failedJobsMask: 30,
   /** Kalıcı hata (DLQ) işi: maskelenmiş satır bu süreden sonra silinir */
@@ -75,22 +79,6 @@ const WA_MESSAGE_TEXT_KEYS = ['title', 'profileName', 'username', 'referral', 'r
 
 /** Konum/medya mesajından silinen yük anahtarları. */
 const LOCATION_MEDIA_KEYS = sql.raw(`array['lat', 'lng', 'address', 'name', 'mediaId', 'raw']`);
-
-/**
- * Kalıcı hata (DLQ) işinin yükünde kişisel veri ya da sır taşıyan anahtar DESENİ. Admin yük maskesinin üç deseni
- * (`services/admin/util.ts` PHONE/ADDRESS/SECRET_KEYS, 05 A-11) birebir buraya taşınır: orada da anahtar DESENLE
- * eşleşir, tam liste `toPhone`, `phoneE164`, `secret`, `password`, `apiKey` gibi yazım farklarını kaçırırdı. Buna ek
- * olarak serbest metin alanları (`body`: düz metin OTP kodu, `text`: uyarı metni) ve `customerName` de boşaltılır.
- * Kısa adlar çapalanır: `^to$` `totalKurus`'u, `^text$` `test`'i, `^lat$` `translatedAt`'i tutmasın. Değer silinmez,
- * `"***"` olur: iş türü ve yükün şekli DLQ teşhisi için kalsın. Yalnız ÜST DÜZEY anahtarlar taranır (bugünkü iş
- * yükleri düz; iç içe yük gelirse bu adım onu kaçırır).
- */
-const JOB_PII_KEY_RE = sql.raw(
-  `'(phone|^to$|msisdn|wa_?id|bsuid|address|directions|^lat$|^lng$|location|token|secret|password|api_?key|code_?hash|^code$|^body$|^text$|^customerName$)'`,
-);
-const JOB_PII_MASK = sql.raw(`'"***"'::jsonb`);
-/** Hata metnindeki telefon benzeri rakam dizisi (safeError ile aynı desen). */
-const PHONE_IN_TEXT = sql.raw(`'\\+?\\d[\\d\\s-]{6,}\\d'`);
 
 const FINAL_STATUSES = sql.raw(`('delivered', 'rejected', 'cancelled')`);
 
@@ -214,14 +202,17 @@ export async function runRetention(db: Database, log: FastifyBaseLogger): Promis
     'retention.technical.jobs',
     sql`delete from jobs where status in ('done', 'cancelled') and finished_at < now() - make_interval(days => ${r.finishedJobs}) returning id`,
   );
+  // Dakikalık zamanlanmış işler tablonun ve yedeğin çoğunu oluşturuyordu; kişisel veri taşımazlar. `failed` olana dokunulmaz
+  await step(
+    'retention.technical.jobs.cron',
+    sql`delete from jobs where queue = 'cron' and status in ('done', 'cancelled') and finished_at < now() - make_interval(days => ${r.finishedCronJobs}) returning id`,
+  );
   // Kalıcı hata (DLQ): satır teşhis için kalır, 30 gün sonra yükteki kişisel veri ve hata metnindeki telefon maskelenir
   await step(
     'retention.technical.jobs.failed_payload',
     sql`update jobs j
-           set payload = (
-                 select coalesce(jsonb_object_agg(e.k, case when e.k ~* ${JOB_PII_KEY_RE} then ${JOB_PII_MASK} else e.v end), '{}'::jsonb)
-                   from jsonb_each(j.payload) as e(k, v)),
-               last_error = case when j.last_error is null then null else regexp_replace(j.last_error, ${PHONE_IN_TEXT}, '***', 'g') end
+           set payload = ${MASKED_JOB_PAYLOAD},
+               last_error = ${MASKED_JOB_ERROR}
          where j.status = 'failed'
            and coalesce(j.finished_at, j.updated_at) < now() - make_interval(days => ${r.failedJobsMask})
            and (exists (select 1 from jsonb_each(j.payload) as e(k, v) where e.k ~* ${JOB_PII_KEY_RE} and e.v <> ${JOB_PII_MASK})
@@ -285,12 +276,12 @@ export async function runRetention(db: Database, log: FastifyBaseLogger): Promis
        returning id`,
   );
 
-  // Satır 1: sipariş notu (serbest metin, sağlık bilgisi içerebilir) final durumdan 30 gün sonra kalıcı olarak boşaltılır
+  // Satır 1: sipariş notu ve işletmenin iç notu (serbest metin, sağlık bilgisi içerebilir) final durumdan 30 gün sonra kalıcı olarak boşaltılır
   await step(
     'retention.order_notes',
     sql`update orders
-           set note = null
-         where note is not null
+           set note = null, internal_note = null
+         where (note is not null or internal_note is not null)
            and status in ${FINAL_STATUSES}
            and coalesce(delivered_at, rejected_at, cancelled_at, updated_at) < now() - make_interval(days => ${r.orderNotes})
        returning id`,
@@ -344,6 +335,20 @@ export async function runRetention(db: Database, log: FastifyBaseLogger): Promis
   for (const tenantId of tenantIds) {
     await record('retention.customer_inactive', tenantId, () => eraseInactiveCustomersOfTenant(db, tenantId));
   }
+
+  // Aynı süre, müşteri kaydına hiç bağlanmamış siparişler: doğrulanmayan Akış B siparişi müşterisiz kalır, yukarıdaki
+  // adım onu görmez. Ad, telefon ve adres süresiz kalmasın.
+  await step(
+    'retention.customer_inactive.unlinked_orders',
+    sql`update orders
+           set customer_name = ${ANONYMOUS_ORDER_NAME}, customer_phone = null, address_line = null, directions = null,
+               lat = null, lng = null, note = null, internal_note = null, cancel_note = null, confirmation_ip = null, confirmation_user_agent = null
+         where customer_id is null
+           and status in ${FINAL_STATUSES}
+           and placed_at < now() - make_interval(months => ${m.customerInactive})
+           and (customer_phone is not null or address_line is not null or directions is not null)
+       returning id`,
+  );
 
   // Ortak numara yönlendirme kaydı (kişinin konuştuğu dükkanlar): son gelen mesajdan 24 ay hareketsizlikte silinir
   await step(

@@ -1,10 +1,10 @@
 // Siparişe bağlı olmayan telefon doğrulaması (docs/18 §2): SMS ile 6 haneli kod. Tekrar kullanılabilir küçük servis.
 //
-// KULLANIM (işletme kaydı; HENÜZ EKRANA BAĞLI DEĞİL):
+// KULLANIM: kayıttan sonra işletme sahibinin kendi numarası (routes/account.ts /auth/phone/verification, amaç `signup`):
 //   1. startPhoneVerification({ purpose: 'signup', phone, ip })            → { verificationId, phoneMasked, … }
 //   2. confirmPhoneVerification({ purpose: 'signup', verificationId, code }) → { phone }
-//   3. Kaydı yazan transaction içinde: consumePhoneVerification(tx, { purpose: 'signup', verificationId, phone })
-//      → true ise numara doğrulanmıştır (tek kullanımlık, 30 dk geçerli); false ise kayıt reddedilir.
+//   3. Sonucu yazan transaction içinde: consumePhoneVerification(tx, { purpose: 'signup', verificationId, phone })
+//      → true ise numara doğrulanmıştır (tek kullanımlık, 30 dk geçerli); false ise doğrulama yazılmaz.
 //
 // Kurallar: yalnız Türkiye cep numarası; kod yalnız HMAC özeti olarak durur, SMS kaydında (`sms_messages`) maskelidir ve loglanmaz; 5 dk geçerli, 5 deneme, 60 sn'de bir
 // yeniden gönderim; numara başına 10 dk'da 3 ve günde 5, IP başına saatte 10, platform genelinde saatte 100 kod (SMS

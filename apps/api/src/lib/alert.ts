@@ -3,7 +3,10 @@
 // Üretimde hiçbir otomatik uyarı kanalı yoktu: veritabanı düşmesi, worker çökme döngüsü, kalıcı iş hatası ve DLQ
 // birikmesi yalnız bir log satırıydı. Bu dosya o satırın yanına tek bir dış kanal koyar:
 //   - `ALERT_WEBHOOK_URL` tanımlıysa JSON gövdeli POST atılır (Slack/Telegram köprüsü, Better Stack, kendi uç noktamız).
-//   - Tanımsızsa yalnız `log.error` ile yetinilir — uyarı kanalı yokluğu uygulamayı DURDURMAZ.
+//   - Tanımsızsa (ya da kanal yanıt vermezse) KRİTİK uyarı Worker'ın iç ucuna verilir (EMAIL_GATEWAY_URL/v1/uyari);
+//     Worker platform sahibine e-posta atar, sel koruması ordadır (deploy/cloudflare/src/uyari-eposta.ts; 18 §5).
+//   - İkisi de yoksa yalnız `log.error` ile yetinilir — uyarı kanalı yokluğu uygulamayı DURDURMAZ.
+//   - Gövdede tek satırlık `text` ve `content` da vardır: Slack, Telegram (`text`) ve Discord (`content`) köprüsüz okur.
 // Kurallar:
 //   - Ateşle-ve-unut: `alert()` hiçbir zaman beklenmez, hiçbir zaman hata atmaz (çağıran iş yolu uyarı yüzünden
 //     başarısız olmaz). Zaman aşımlı (ALERT_TIMEOUT_MS); hata yutulur, yalnız `log.warn` ile görünür.
@@ -23,6 +26,9 @@ const SEVERITY_RANK: Record<AlertSeverity, number> = { info: 0, warning: 1, crit
 
 /** Webhook'a verilen süre: kuyruk şeridini bekletmemek için kısa. */
 export const ALERT_TIMEOUT_MS = 5_000;
+/** Kritik uyarının e-posta ucu (deploy/cloudflare/src/uyari-eposta.ts UYARI_YOLU) ve süresi (Worker 12 sn verir). */
+export const ALERT_EMAIL_PATH = '/v1/uyari';
+const ALERT_EMAIL_TIMEOUT_MS = 20_000;
 /** Aynı soğuma anahtarıyla gelen uyarılar bu süre boyunca tek kez gönderilir. */
 export const ALERT_COOLDOWN_MS = 10 * 60_000;
 /** `ALERT_MIN_SEVERITY` verilmezse gönderilen en düşük ağırlık. */
@@ -38,6 +44,7 @@ const MAX_TEXT = 500;
 export interface AlertConfig {
   ALERT_WEBHOOK_URL?: string | undefined;
   ALERT_MIN_SEVERITY?: string | undefined;
+  EMAIL_GATEWAY_URL?: string | undefined;
   NODE_ENV?: string | undefined;
   DEPLOY_ENV?: string | undefined;
 }
@@ -61,7 +68,7 @@ export interface AlertInput {
   cooldownMs?: number;
 }
 
-export type AlertOutcome = 'sent' | 'no_channel' | 'cooldown' | 'below_min_severity' | 'failed';
+export type AlertOutcome = 'sent' | 'emailed' | 'no_channel' | 'cooldown' | 'below_min_severity' | 'failed';
 
 export interface AlertResult {
   outcome: AlertOutcome;
@@ -97,13 +104,16 @@ function isWebhookUrl(v: string): boolean {
  */
 export function resolveAlertConfig(config?: AlertConfig, env: Record<string, string | undefined> = process.env): {
   webhookUrl: string | null;
+  emailGatewayUrl: string | null;
   minSeverity: AlertSeverity;
   deployEnv: string;
 } {
   const rawUrl = (config?.ALERT_WEBHOOK_URL ?? env.ALERT_WEBHOOK_URL ?? '').trim();
   const rawMin = (config?.ALERT_MIN_SEVERITY ?? env.ALERT_MIN_SEVERITY ?? '').trim();
+  const gateway = (config?.EMAIL_GATEWAY_URL ?? env.EMAIL_GATEWAY_URL ?? '').trim();
   return {
     webhookUrl: rawUrl && isWebhookUrl(rawUrl) ? rawUrl : null,
+    emailGatewayUrl: gateway && isWebhookUrl(gateway) ? gateway.replace(/\/+$/, '') : null,
     minSeverity: isSeverity(rawMin) ? rawMin : ALERT_DEFAULT_MIN_SEVERITY,
     deployEnv: (config?.DEPLOY_ENV ?? env.DEPLOY_ENV ?? 'production').trim() || 'production',
   };
@@ -148,8 +158,9 @@ export async function sendAlert(ctx: AlertContext, input: AlertInput): Promise<A
   if (severity === 'critical' || severity === 'warning') ctx.log.error(line, message);
   else ctx.log.info(line, message);
 
-  const { webhookUrl, minSeverity, deployEnv } = resolveAlertConfig(ctx.config);
-  if (!webhookUrl) return { outcome: 'no_channel' };
+  const { webhookUrl, emailGatewayUrl, minSeverity, deployEnv } = resolveAlertConfig(ctx.config);
+  const mailable = severity === 'critical' && emailGatewayUrl !== null;
+  if (!webhookUrl && !mailable) return { outcome: 'no_channel' };
   if (SEVERITY_RANK[severity] < SEVERITY_RANK[minSeverity]) return { outcome: 'below_min_severity' };
 
   const cooldownMs = input.cooldownMs ?? ALERT_COOLDOWN_MS;
@@ -160,34 +171,39 @@ export async function sendAlert(ctx: AlertContext, input: AlertInput): Promise<A
   // Soğumayı gönderimden ÖNCE işaretle: yavaş/başarısız webhook aynı uyarıyı peş peşe tekrarlatmasın
   if (cooldownMs > 0) lastSentAt.set(key, now);
 
-  try {
-    const res = await fetchWithTimeout(
-      webhookUrl,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          service: 'yemekgelsin-api',
-          env: deployEnv,
-          kind: input.kind,
-          severity,
-          message,
-          data,
-          at: new Date(now).toISOString(),
-        }),
-      },
-      ALERT_TIMEOUT_MS,
-    );
-    if (!res.ok) {
-      ctx.log.warn({ alert: input.kind, status: res.status }, 'uyarı webhook\'u hata döndü');
+  const text = `Yemek Gelsin: ${message} (${input.kind})`;
+  const body = JSON.stringify({
+    service: 'yemekgelsin-api',
+    env: deployEnv,
+    kind: input.kind,
+    severity,
+    message,
+    data,
+    at: new Date(now).toISOString(),
+    text,
+    content: text,
+  });
+  const post = async (url: string, timeoutMs: number, failed: string): Promise<AlertResult> => {
+    try {
+      const res = await fetchWithTimeout(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body }, timeoutMs);
+      if (res.ok) return { outcome: 'sent', status: res.status };
+      ctx.log.warn({ alert: input.kind, status: res.status }, failed);
       return { outcome: 'failed', status: res.status };
+    } catch (err) {
+      // Uyarı gönderilemedi: yalnız günlüğe düşer, çağıran iş etkilenmez
+      ctx.log.warn({ err, alert: input.kind }, failed);
+      return { outcome: 'failed' };
     }
-    return { outcome: 'sent', status: res.status };
-  } catch (err) {
-    // Uyarı gönderilemedi: yalnız günlüğe düşer, çağıran iş etkilenmez
-    ctx.log.warn({ err, alert: input.kind }, 'uyarı webhook\'una ulaşılamadı');
-    return { outcome: 'failed' };
+  };
+
+  let result: AlertResult = { outcome: 'failed' };
+  if (webhookUrl) {
+    result = await post(webhookUrl, ALERT_TIMEOUT_MS, 'uyarı webhook’una gönderilemedi');
+    if (result.outcome === 'sent') return result;
   }
+  if (!mailable) return result;
+  const mailed = await post(`${emailGatewayUrl}${ALERT_EMAIL_PATH}`, ALERT_EMAIL_TIMEOUT_MS, 'uyarı e-postası gönderilemedi');
+  return mailed.outcome === 'sent' ? { ...mailed, outcome: 'emailed' } : mailed;
 }
 
 /**

@@ -82,18 +82,18 @@ describe('adımları tamamla → test siparişi → canlıya geç', () => {
     expect(
       (await req('PATCH', '/tenant', owner, { legalName: 'Eray Çaylak', taxNo: '12345678901', address: 'Yozgat Merkez' })).statusCode,
     ).toBe(200);
-    // Künye tamlığı Kapı 1 ölçütüdür (00 §9 "İşletme künyesi" madde 2): tür, e-posta, KEP ve meslek odası da gerekir
+    // Künye tamlığı Kapı 1 ölçütüdür (00 §9 "İşletme künyesi" madde 2): tür, e-posta ve meslek odası da gerekir; KEP yalnız uyarıdır
     const partial = (await req('GET', '/onboarding', owner)).json();
     expect(stepOf(partial, 'business_info').done).toBe(false);
     expect(stepOf(partial, 'business_info').missing).toEqual(
-      expect.arrayContaining(['İşletme türü (tacir ya da esnaf)', 'KEP adresi', 'Meslek odası']),
+      expect.arrayContaining(['İşletme türü (tacir ya da esnaf)', 'Meslek odası']),
     );
+    expect(stepOf(partial, 'business_info').missing).not.toContain('KEP adresi');
     expect(
       (
         await req('PATCH', '/tenant', owner, {
           legalEntityKind: 'tradesman',
           email: 'iletisim@kurulum.test',
-          kepAddress: 'Eray.Caylak@hs01.kep.tr',
           professionalChamber: 'Yozgat Esnaf ve Sanatkârlar Odası',
         })
       ).statusCode,

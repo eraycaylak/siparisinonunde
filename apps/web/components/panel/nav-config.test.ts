@@ -23,6 +23,10 @@ describe('panel rol görünürlüğü', () => {
     // Yönetici diğer ayarları görmeye devam eder
     expect(isPathAllowed('/panel/ayarlar/personel', 'manager')).toBe(true);
   });
+  it('Ayarlar › Abonelik yalnız sahip', () => {
+    for (const role of ['manager', 'cashier', 'kitchen', 'courier'] as const) expect(isPathAllowed('/panel/ayarlar/abonelik', role), role).toBe(false);
+    expect(settingsForRole('owner').map((i) => i.href)).toContain('/panel/ayarlar/abonelik');
+  });
   it('Ayarlar › Güvenlik (iki adımlı doğrulama) kişisel hesabı olan tüm rollerde; kurye hariç', () => {
     for (const role of ['owner', 'manager', 'cashier', 'kitchen'] as const) {
       expect(isPathAllowed('/panel/ayarlar/guvenlik', role)).toBe(true);

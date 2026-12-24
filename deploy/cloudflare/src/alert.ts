@@ -17,7 +17,7 @@ export type UyariOlayi =
   | 'webhook_tampon_yazilamadi'
   /** Tamponu boşaltırken geçici hata (container hâlâ hasta); kayıtlar R2'de duruyor */
   | 'webhook_drain_hatasi'
-  /** Container kaydı kalıcı reddetti (4xx) ya da kayıt okunamadı: elle bakılmalı */
+  /** Container kaydı kalıcı reddetti (4xx) ya da kayıt okunamadı; karantinaya taşındı (30 gün): elle bakılmalı */
   | 'webhook_drain_reddedildi'
   /** Container başlatılamadı */
   | 'container_baslatilamadi'
@@ -57,7 +57,32 @@ export type UyariOlayi =
    * Başlatma bekçisi takılma gördü ama sel/döngü sınırı doldu (6 saatte en çok 3 iyileştirme): kendiliğinden
    * düzelmeyecek, ACİL elle bakın (17 §2.9). Saatte en çok bir kez.
    */
-  | 'container_kendini_iyilestiremedi';
+  | 'container_kendini_iyilestiremedi'
+  /** Site açık ama arka plan işçisi ilerlemiyor: `/health/worker` üst üste iki turda `ok:false` (17 §2; saatte bir) */
+  | 'worker_takildi'
+  /** Yeni sürüm açılırken önceki yedek sürüm adıyla ayrılamadı (src/yedek.ts): geri dönüş için gun-<0-6> kopyası kalır */
+  | 'acilis_yedegi_alinamadi';
+
+/**
+ * Uyarının tek satırlık Türkçe metni (Slack `text`, Discord `content`, Telegram `text`) ve ağırlığı. `kritik` olanlar
+ * webhook kanalı yoksa e-postayla da gider (src/uyari-eposta.ts); kendiliğinden düzelen ya da bilgi olanlar gitmez.
+ */
+export const UYARI_METNI: Record<UyariOlayi, { metin: string; kritik: boolean }> = {
+  webhook_tamponlandi: { metin: 'Site yanıt vermediği için gelen WhatsApp mesajı bekletiliyor; site açılınca kendiliğinden işlenecek', kritik: false },
+  webhook_tampon_yazilamadi: { metin: 'Gelen WhatsApp mesajı bekletilemedi, sipariş kaybı olabilir', kritik: true },
+  webhook_drain_hatasi: { metin: 'Bekleyen WhatsApp mesajları henüz işlenemedi, yeniden denenecek', kritik: true },
+  webhook_drain_reddedildi: { metin: 'Bekleyen WhatsApp mesajları reddedildi ve ayrıldı, elle bakılmalı', kritik: true },
+  container_baslatilamadi: { metin: 'Site başlatılamadı, müşteriler siteye ulaşamıyor olabilir', kritik: true },
+  uyanik_tutma_hatasi: { metin: 'Site sağlık yoklamasına yanıt vermiyor', kritik: true },
+  yedek_eskidi: { metin: 'Veritabanı yedeği alınamıyor', kritik: true },
+  erisim_kaydi_temizlenemedi: { metin: 'Süresi dolan erişim kayıtları silinemedi, yarın yeniden denenecek', kritik: false },
+  container_surum_yenilendi: { metin: 'Site yeni sürümle açıldı', kritik: false },
+  container_surum_yenilenemedi: { metin: 'Site yeni sürüme geçirilemedi, elle bakılmalı', kritik: true },
+  container_kendini_iyilestirdi: { metin: 'Site takıldı ve kendiliğinden düzeltildi', kritik: false },
+  container_kendini_iyilestiremedi: { metin: 'Site takıldı ve kendiliğinden düzelmiyor, hemen bakın', kritik: true },
+  worker_takildi: { metin: 'Arka plan işleri durdu: mesajlar, bildirimler ve zamanlı işler gecikiyor', kritik: true },
+  acilis_yedegi_alinamadi: { metin: 'Yeni sürümden önceki yedek ayrılamadı', kritik: false },
+};
 
 export type UyariAyrinti = Record<string, string | number | boolean>;
 
@@ -66,11 +91,16 @@ export interface Uyari {
   olay: UyariOlayi;
   zaman: string;
   ayrinti: UyariAyrinti;
+  /** Aynı tek satır iki adla: Slack ve Telegram `text`, Discord `content` okur (köprüsüz çalışsın; 18 §5) */
+  text: string;
+  content: string;
 }
 
 /** Uyarı gövdesi (saf; gönderimden ayrı denenebilir). */
 export function uyariGovdesi(olay: UyariOlayi, ayrinti: UyariAyrinti = {}, now: number = Date.now()): Uyari {
-  return { kaynak: 'worker', olay, zaman: new Date(now).toISOString(), ayrinti };
+  const ek = Object.entries(ayrinti).map(([k, v]) => `${k}=${v}`).join(', ');
+  const text = `Yemek Gelsin: ${UYARI_METNI[olay].metin} (${olay}${ek ? `; ${ek}` : ''})`.slice(0, 1_000);
+  return { kaynak: 'worker', olay, zaman: new Date(now).toISOString(), ayrinti, text, content: text };
 }
 
 /**
@@ -180,4 +210,45 @@ export function yedekUyariAyrinti(okuma: YedekOkumasi): UyariAyrinti {
   if (okuma.yasSn !== null) ayrinti.yasSn = okuma.yasSn;
   if (okuma.esikSn !== null) ayrinti.esikSn = okuma.esikSn;
   return ayrinti;
+}
+
+// --- Worker gözcüsü (ISL-04) ---------------------------------------------------------------------------
+//
+// Arka plan işçisi asılırsa (süreç ölmeden) `/api/v1/health` 200 kalır; bunu yalnız `/health/worker` `ok:false` gösterir.
+// Tek kötü tur uyarı DEĞİLDİR (açılışta kuyruk birkaç dakika gecikebilir): üst üste iki tur (10 dk) aranır.
+
+export const WORKER_UYARI_TURU = 2;
+
+/** Depodaki sayaç: üst üste kötü tur ve son uyarı anı. */
+export interface WorkerGozcuKaydi {
+  tur: number;
+  uyariMs: number | null;
+}
+
+/** `/health/worker` gövdesi → işçi sağlıklı mı; gövde okunamadıysa null (sayaç değişmez). */
+export function workerSaglikliMi(govde: unknown): boolean | null {
+  const ok = govde !== null && typeof govde === 'object' ? (govde as { ok?: unknown }).ok : undefined;
+  return typeof ok === 'boolean' ? ok : null;
+}
+
+/** Yeni sayaç ve bu turda uyarı gidecek mi (soğuma: yedek gözcüsüyle aynı, saatte bir). */
+export function workerGozcuTuru(ham: unknown, saglikli: boolean, simdiMs: number): { kayit: WorkerGozcuKaydi; uyar: boolean } {
+  const o = (ham !== null && typeof ham === 'object' ? ham : {}) as { tur?: unknown; uyariMs?: unknown };
+  const uyariMs = typeof o.uyariMs === 'number' && o.uyariMs <= simdiMs ? o.uyariMs : null;
+  if (saglikli) return { kayit: { tur: 0, uyariMs }, uyar: false };
+  const tur = (typeof o.tur === 'number' && o.tur > 0 ? Math.floor(o.tur) : 0) + 1;
+  const uyar = tur >= WORKER_UYARI_TURU && (uyariMs === null || simdiMs - uyariMs >= YEDEK_UYARI_SOGUMA_MS);
+  return { kayit: { tur, uyariMs: uyar ? simdiMs : uyariMs }, uyar };
+}
+
+/** Uyarı gövdesine girecek ölçümler (yalnız sayı ve durum). */
+export function workerUyariAyrinti(govde: unknown): UyariAyrinti {
+  const o = (govde !== null && typeof govde === 'object' ? govde : {}) as Record<string, unknown>;
+  const out: UyariAyrinti = {};
+  if (typeof o.db === 'string') out.db = o.db.slice(0, 20);
+  const gecikme = sayiOku(o.jobLagSec);
+  if (gecikme !== null) out.gecikmeSn = gecikme;
+  const takili = sayiOku(o.stuckJobs);
+  if (takili !== null) out.takiliIs = takili;
+  return out;
 }

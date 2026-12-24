@@ -18,6 +18,8 @@ export interface RateLimitResult {
 
 export interface RateLimiter {
   take(key: string, cost?: number): RateLimitResult;
+  /** Alınan jetonu geri verir (yalnız BAŞARISIZ denemeyi saymak için: önce al, başarılıysa iade et). */
+  refund(key: string, cost?: number): void;
   reset(key?: string): void;
 }
 
@@ -48,6 +50,10 @@ export function createRateLimiter(opts: RateLimiterOptions): RateLimiter {
       }
       buckets.set(key, b);
       return { ok: false, remaining: 0, retryAfterSec: Math.max(1, Math.ceil((cost - b.tokens) / refillPerMs / 1000)) };
+    },
+    refund(key, cost = 1) {
+      const b = buckets.get(key);
+      if (b) b.tokens = Math.min(opts.limit, b.tokens + cost);
     },
     reset(key) {
       if (key) buckets.delete(key);
@@ -104,6 +110,12 @@ export function rateLimitIp(request: FastifyRequest): string {
 /** 14 §5 sınırları. */
 export const RATE_LIMITS = {
   login: { limit: 10, windowMs: 60_000 },
+  /**
+   * Yalnız YANLIŞ parola sayılır. Hesap + IP dar; tek başına hesap geniştir: e-postayı bilen biri işletme sahibini servis
+   * saatinde panelden kilitleyemesin, dağıtık deneme yine de sınırsız olmasın.
+   */
+  loginFailedPerAccountIp: { limit: 10, windowMs: 15 * 60_000 },
+  loginFailedPerAccount: { limit: 100, windowMs: 60 * 60_000 },
   signup: { limit: 5, windowMs: 60_000 },
   /** "Parolamı unuttum" (14 §12.5): IP aşımı 429; adres aşımında yanıt değişmez, yalnız e-posta gitmez */
   passwordForgotPerIp: { limit: 5, windowMs: 60 * 60_000 },
@@ -118,6 +130,9 @@ export const RATE_LIMITS = {
   storeOrderPerIp: { limit: 5, windowMs: 60_000 },
   storeOrderPerPhone: { limit: 3, windowMs: 10 * 60_000 },
   otpPerPhone: { limit: 3, windowMs: 10 * 60_000 },
+  /** Görsel yükleme (sharp + disk; services/menu/upload-guard.ts'te günlük kota da vardır) */
+  uploadPerUser: { limit: 60, windowMs: 10 * 60_000 },
+  uploadPerTenant: { limit: 90, windowMs: 10 * 60_000 },
   /** İki adımlı doğrulama kodu denemesi (giriş + TOTP yönetimi), kullanıcı başına */
   totpPerUser: { limit: 5, windowMs: 10 * 60_000 },
 } as const;

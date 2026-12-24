@@ -8,6 +8,7 @@ import {
   platformRoleSchema,
   tenantRoleSchema,
 } from '../enums';
+import { containsLink } from '../sms-text';
 import { idSchema, isoDateTimeSchema } from './common';
 
 export const userDtoSchema = z.object({
@@ -45,6 +46,15 @@ export const membershipDtoSchema = z.object({
 });
 export type MembershipDto = z.infer<typeof membershipDtoSchema>;
 
+/** Kabul bekleyen personel daveti: kişi kabul edene kadar davet eden işletmede hiçbir yetkisi yoktur. */
+export const invitationDtoSchema = z.object({
+  tenantId: idSchema,
+  tenantName: z.string(),
+  role: tenantRoleSchema,
+  invitedAt: z.string(),
+});
+export type InvitationDto = z.infer<typeof invitationDtoSchema>;
+
 /** Yeni parola kuralı (kayıt, ilk belirleme, sıfırlama). */
 export const newPasswordSchema = z.string().min(8).max(200);
 
@@ -52,15 +62,19 @@ export const newPasswordSchema = z.string().min(8).max(200);
  * Kayıttaki işletme ve yetkili adı (14 §12.2): bağlantı, "@" ve satır sonu içeremez. Bu alanlar henüz doğrulanmamış bir
  * adrese giden e-postada görünür; saldırgan bizim alan adımızdan üçüncü kişiye bağlantı göndertememelidir.
  */
+const NAME_FORBIDDEN = /https?:\/\/|www\.|@|[\p{Cc}\u2028\u2029]/iu;
 const signupNameSchema = z
   .string()
   .trim()
   .min(2)
   .max(80)
-  .refine((v) => !/https?:\/\/|www\.|@|[\p{Cc}\u2028\u2029]/iu.test(v), 'Bağlantı, "@" işareti ve satır sonu içeremez.');
+  .refine((v) => !NAME_FORBIDDEN.test(v) && !containsLink(v), 'Bağlantı, "@" işareti ve satır sonu içeremez.');
+
+/** İşletme adı (kayıt + ayarlar ortak): her SMS bu adla başlar, bağlantı taşıyamaz (sms-text `containsLink`). */
+export const businessNameSchema = signupNameSchema;
 
 export const signupRequestSchema = z.object({
-  businessName: signupNameSchema,
+  businessName: businessNameSchema,
   ownerName: signupNameSchema,
   phone: z.string().trim().min(10).max(20),
   email: z.email().trim().max(254),
@@ -200,6 +214,8 @@ export const meResponseSchema = z.object({
   role: tenantRoleSchema.nullable(),
   branchId: idSchema.nullable(),
   memberships: z.array(membershipDtoSchema),
+  /** Kabul bekleyen personel davetleri (yoksa alan gelmez) */
+  invitations: z.array(invitationDtoSchema).optional(),
   isPlatformAdmin: z.boolean(),
   /** Kullanıcının iki adımlı doğrulaması (TOTP) açık mı. */
   totpEnabled: z.boolean(),

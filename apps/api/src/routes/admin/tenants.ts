@@ -13,6 +13,7 @@ import {
   canTransitionLifecycle,
   deriveLifecycleStage,
   lifecycleTransitionPermission,
+  trialDeadline,
 } from '@siparis/core/admin/lifecycle';
 import { SALES_REP_MAX_TRIAL_EXTENSION_DAYS, adminCan, type AdminPermission } from '@siparis/core/admin/permissions';
 import {
@@ -25,11 +26,12 @@ import {
   type SuspensionReason,
   type WaMode,
 } from '@siparis/core';
-import { auditLog, retiredWaCodes, subscriptions, tenants } from '@siparis/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { auditLog, retiredWaCodes, subscriptions, tenants, type Database } from '@siparis/db';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../lib/errors';
+import { syncDataDeletionDate } from '../../services/admin/offboarding';
 import { currentSubscription, listTenantOrders, listTenants, loadTenantDetail } from '../../services/admin/tenants';
 import { adminActor, adminAudit, auditSensitiveRead, requireAdmin } from '../../services/admin/util';
 import { applyWaMode, waCodeOwner } from '../../services/messaging/shared';
@@ -43,6 +45,25 @@ const waCodeTaken = (retired = false) =>
       : 'Bu dükkan kodu başka bir işletmede kullanılıyor.',
   );
 const DAY_MS = 86400000;
+
+/** İşletmenin son aşama değişikliği denemenin bitmesi miydi (yönetici ya da ödeme gecikmesi değil)? */
+async function pausedByTrialEnd(tx: Database, tenantId: string): Promise<boolean> {
+  const [last] = await tx
+    .select({ action: auditLog.action })
+    .from(auditLog)
+    .where(
+      and(
+        eq(auditLog.tenantId, tenantId),
+        or(
+          inArray(auditLog.action, ['tenant.trial_ended', 'tenant.payment_overdue']),
+          and(eq(auditLog.action, 'admin.tenant_update'), sql`${auditLog.data}->'changes' ? 'lifecycleStage'`),
+        ),
+      ),
+    )
+    .orderBy(desc(auditLog.createdAt), desc(auditLog.id))
+    .limit(1);
+  return last?.action === 'tenant.trial_ended';
+}
 
 type Change = { from: unknown; to: unknown };
 
@@ -66,7 +87,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request) => {
       const actor = adminActor(request);
-      const detail = await loadTenantDetail(app.db, request.params.id, actor.role, app.config.APP_BASE_URL);
+      const detail = await loadTenantDetail(app.db, request.params.id, actor.role, app.config);
       if (!detail) throw notFound('İşletme bulunamadı.');
       await auditSensitiveRead(app.db, actor, detail.tenant.id, 'admin.tenant_view');
       return detail;
@@ -109,6 +130,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       const saved = app.db.transaction(async (tx) => {
         const [t] = await tx.select().from(tenants).where(eq(tenants.id, tenantId)).for('update');
         if (!t) throw notFound('İşletme bulunamadı.');
+        if (t.dataDeletedAt) throw conflict('tenant_data_deleted', 'Bu işletmenin verisi silindi; kaydı yalnız arşiv içindir ve değiştirilemez.');
         const sub = await currentSubscription(tx, tenantId);
         const now = new Date();
 
@@ -156,6 +178,26 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             if (mapped && targetStage !== t.lifecycleStage) targetSubStatus = mapped;
           }
         }
+        // Denemesi bittiği için duran işletmenin denemesi uzatılınca sipariş alma da açılır (AD-01): yalnız tarihi ilerletmek
+        // işletmeyi kapalı bırakıyordu. Aşama istekte yazılmışsa ona uyulur.
+        const nextTrialEnd = body.trialEndsAt === undefined ? (t.trialEndsAt ?? null) : body.trialEndsAt ? new Date(body.trialEndsAt) : null;
+        const reopensTrial =
+          body.lifecycleStage === undefined &&
+          reqSubStatus === undefined &&
+          t.lifecycleStage === 'read_only' &&
+          !sub?.currentPeriodEnd &&
+          nextTrialEnd !== null &&
+          nextTrialEnd.getTime() !== t.trialEndsAt?.getTime() &&
+          trialDeadline(nextTrialEnd) > now &&
+          (await pausedByTrialEnd(tx, tenantId));
+        if (reopensTrial) {
+          targetStage = 'trial';
+          targetSubStatus = 'trialing';
+        }
+        if (t.lifecycleStage === 'read_only' && targetStage === 'trial' && nextTrialEnd && trialDeadline(nextTrialEnd) <= now) {
+          const message = 'Deneme bitişi geçmişte kalıyor; işletme ertesi sabah yeniden durur. İleri bir deneme bitişi yazın.';
+          throw new AppError(400, 'trial_end_required', message, { issues: [{ path: '/trialEndsAt', message }] });
+        }
         if (targetStage !== t.lifecycleStage) {
           if (!canTransitionLifecycle(t.lifecycleStage, targetStage)) {
             throw conflict(
@@ -165,7 +207,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             );
           }
           const perm = lifecycleTransitionPermission(t.lifecycleStage, targetStage);
-          need(perm);
+          // Uzatmayla açılışta deneme uzatma yetkisi yeter (aşağıda denetlenir)
+          if (!reopensTrial) need(perm);
           if (perm === 'tenants:unsuspend' && role === 'finance' && t.suspensionReason !== 'payment') {
             throw forbidden('Finans ekibi yalnız ödeme kaynaklı askıyı kaldırabilir.');
           }
@@ -277,6 +320,23 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           throw badRequest('Değişiklik yok: gönderilen değerler zaten güncel.', undefined, 'no_changes');
         }
 
+        // Kapanmış işletme yeniden alınınca YENİ abonelik satırı açılır: kapanan aboneliğin iptali ve dönem sonu geçmişte
+        // kalır, yeni denemeyi ne kapatır ne de "ödeme gecikmesi" saydırır. Kalan ödenmiş gün varsa yanmaz.
+        let current = sub;
+        if (t.lifecycleStage === 'churned' && targetStage !== 'churned') {
+          [current] = await tx
+            .insert(subscriptions)
+            .values({
+              tenantId,
+              planCode: tenantPatch.planCode ?? t.planCode,
+              status: 'trialing',
+              trialEndsAt: t.trialEndsAt,
+              founderDiscountBp: sub?.founderDiscountBp ?? null,
+              currentPeriodEnd: sub?.currentPeriodEnd && sub.currentPeriodEnd > now ? sub.currentPeriodEnd : null,
+            })
+            .returning();
+        }
+
         if (tenantChanged) {
           await tx
             .update(tenants)
@@ -305,12 +365,12 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         }
 
         if (subChanged) {
-          let subId = sub?.id ?? null;
-          if (sub) {
+          let subId = current?.id ?? null;
+          if (current) {
             await tx
               .update(subscriptions)
               .set({ ...subPatch, version: sql`${subscriptions.version} + 1` })
-              .where(eq(subscriptions.id, sub.id));
+              .where(eq(subscriptions.id, current.id));
           } else if (subPatch.status !== undefined || subPatch.founderDiscountBp !== undefined) {
             const [created] = await tx
               .insert(subscriptions)
@@ -334,6 +394,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             });
           }
         }
+        await syncDataDeletionDate(tx, tenantId, now);
       });
       await saved.catch((err: unknown) => {
         // Eşzamanlı aynı kod: benzersiz indeks (tenants_wa_code_uk / retired_wa_codes_code_uk)
@@ -341,7 +402,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         throw err;
       });
 
-      const detail = await loadTenantDetail(app.db, tenantId, role, app.config.APP_BASE_URL);
+      const detail = await loadTenantDetail(app.db, tenantId, role, app.config);
       if (!detail) throw notFound('İşletme bulunamadı.');
       return detail;
     },

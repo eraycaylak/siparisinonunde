@@ -13,7 +13,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { BellOff, BellRing, Volume2, VolumeX } from 'lucide-react';
+import { BellOff, BellRing, Check, TriangleAlert, Volume2, VolumeX } from 'lucide-react';
 import { toast } from 'sonner';
 import { SAFETY_POLL_INTERVAL_MS, type OrderAlarmPayload } from '@siparis/core/contracts/events';
 import type { ActiveOrdersResponse, OrderCard } from '@siparis/core/orders/contracts';
@@ -26,10 +26,14 @@ import { useApiQuery } from '@/lib/api';
 import { useMe } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { alarmSound, ScreenWake } from './alarm-sound';
+import { orderNotices, ownCancels, pruneSeen, unseenNotices, type OrderNotice } from './attention';
 import { alarmingOrdersOf, bandOrdersOf, isHighLevel, newOrdersOf, orderAnchorHref, withNewOrderCount } from './alarm-state';
 import { NewOrderAnnouncement, NewOrderBandLabel } from './new-order-band-text';
 import { ShiftStart } from './shift-start';
 import { useNow } from './use-now';
+
+/** Bu değişikliklerde kartın yalnız listede olan alanları da değişir (iptal talebi kimliği, teslim denemesi, kurye adı, para üstü): liste tazelenir. */
+const CARD_ONLY_CHANGES: ReadonlySet<string> = new Set(['cancel_request', 'cancel_request_rejected', 'delivery_failed', 'courier', 'edited']);
 
 const DEVICE_LABEL_KEY = 'siparisinonunde:device-label';
 /** Vardiya başlatmadaki bildirim uyarısı (izin engelli / iOS ana ekran) cihaz başına günde en çok bir kez. */
@@ -44,6 +48,17 @@ function takePushHint(): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+const SEEN_NOTICES_KEY = 'siparisinonunde:gorulen-uyarilar';
+
+function readSeenNotices(): ReadonlySet<string> {
+  try {
+    const v: unknown = JSON.parse(window.sessionStorage.getItem(SEEN_NOTICES_KEY) ?? '[]');
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
   }
 }
 
@@ -71,6 +86,13 @@ interface NewOrderAlarmValue {
   /** "Sesi aç" bandı (kullanıcı jesti içinde). */
   enableSound: () => void;
   minimal: boolean;
+  /** Görülmemiş iptal / iptal talebi / teslim edilemedi uyarıları. */
+  notices: OrderNotice[];
+  markNoticeSeen: (keys: readonly string[]) => void;
+  /** Siparişi canlı ekranda aç: kart bir sütundaysa sekmesine geçilip gösterilir, değilse ayrıntısı açılır. */
+  focusOrder: (orderId: string) => void;
+  focusRequest: { orderId: string } | null;
+  clearFocus: () => void;
 }
 
 const Ctx = createContext<NewOrderAlarmValue | null>(null);
@@ -162,7 +184,7 @@ export function NewOrderAlarmProvider({
       const found = applySummary(qc, summary);
       void qc.invalidateQueries({ queryKey: orderDetailKey(summary.id) });
       // Yeni kartın kalemleri ve rozetleri için listeyi tazele
-      if (!found || e.type === 'order.created' || e.data.change === 'cancel_request') refetchSoon();
+      if (!found || e.type === 'order.created' || CARD_ONLY_CHANGES.has(e.data.change)) refetchSoon();
       if (kitchen && e.data.to === 'accepted' && alarmSound.unlocked) alarmSound.ding(0.5);
       return;
     }
@@ -180,6 +202,55 @@ export function NewOrderAlarmProvider({
   const bandOrders = useMemo(() => bandOrdersOf(items ?? [], kitchen), [items, kitchen]);
   const alarming = useMemo(() => alarmingOrdersOf(items ?? [], silenced, kitchen), [items, silenced, kitchen]);
   const alarmingIds = useMemo(() => new Set(alarming.map((c) => c.id)), [alarming]);
+
+  // İptal talebi, iptal ve "teslim edilemedi" uyarıları: veriden türetilir, "Gördüm" denene kadar durur
+  const completed = q.data?.completed;
+  const minute = Math.floor(useNow(30_000) / 60_000);
+  const [seenNotices, setSeenNotices] = useState<ReadonlySet<string>>(readSeenNotices);
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(SEEN_NOTICES_KEY, JSON.stringify([...seenNotices]));
+    } catch {
+      /* yok say */
+    }
+  }, [seenNotices]);
+  const allNotices = useMemo(
+    () => orderNotices({ items: items ?? [], completed: completed ?? [], now: minute * 60_000, own: ownCancels(), kitchen }),
+    [items, completed, minute, kitchen],
+  );
+  const notices = useMemo(() => unseenNotices(allNotices, seenNotices), [allNotices, seenNotices]);
+  const loaded = Boolean(q.data);
+  useEffect(() => {
+    if (loaded) setSeenNotices((s) => pruneSeen(s, allNotices));
+  }, [loaded, allNotices]);
+  const markNoticeSeen = useCallback((keys: readonly string[]) => setSeenNotices((s) => new Set([...s, ...keys])), []);
+  // Yeni uyarıda kendine özgü ses; görülene kadar 30 sn'de bir (yeni sipariş alarmı çalarken araya girmez)
+  const soundedNotices = useRef<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    if (!loaded) return;
+    const known = soundedNotices.current;
+    soundedNotices.current = new Set(notices.map((n) => n.key));
+    if (known && notices.some((n) => !known.has(n.key))) {
+      alarmSound.notice();
+      navigator.vibrate?.([300, 150, 300]);
+    }
+  }, [loaded, notices]);
+  const remindNotices = audioOn && notices.length > 0 && alarming.length === 0;
+  useEffect(() => {
+    if (!remindNotices) return;
+    const t = setInterval(() => alarmSound.notice(0.35), 30_000);
+    return () => clearInterval(t);
+  }, [remindNotices]);
+
+  const [focusRequest, setFocusRequest] = useState<{ orderId: string } | null>(null);
+  const focusOrder = useCallback(
+    (orderId: string) => {
+      setFocusRequest({ orderId });
+      if (!onLive) router.push('/panel');
+    },
+    [onLive, router],
+  );
+  const clearFocus = useCallback(() => setFocusRequest(null), []);
 
   const ack = useCallback(
     (cards: readonly OrderCard[]) => {
@@ -293,8 +364,32 @@ export function NewOrderAlarmProvider({
       silenceAll,
       enableSound,
       minimal,
+      notices,
+      markNoticeSeen,
+      focusOrder,
+      focusRequest,
+      clearFocus,
     }),
-    [kitchen, audioOn, shiftOpen, alarmingIds, markSeen, ack, openShift, newOrders, bandOrders, alarming, silenceAll, enableSound, minimal],
+    [
+      kitchen,
+      audioOn,
+      shiftOpen,
+      alarmingIds,
+      markSeen,
+      ack,
+      openShift,
+      newOrders,
+      bandOrders,
+      alarming,
+      silenceAll,
+      enableSound,
+      minimal,
+      notices,
+      markNoticeSeen,
+      focusOrder,
+      focusRequest,
+      clearFocus,
+    ],
   );
 
   return (
@@ -378,6 +473,10 @@ export function NewOrderBands() {
           <NewOrderAnnouncement orders={announced} />
           <Link
             href={orderAnchorHref(first.id)}
+            onClick={(e) => {
+              e.preventDefault();
+              alarm.focusOrder(first.id);
+            }}
             aria-label="Bu siparişi aç"
             className="inline-flex min-h-hit items-center underline-offset-4 hover:underline"
           >
@@ -385,6 +484,7 @@ export function NewOrderBands() {
           </Link>
         </Banner>
       ) : null}
+      <NoticeBand alarm={alarm} />
       {showSoundOff ? (
         <Banner
           tone="alarm"
@@ -399,6 +499,37 @@ export function NewOrderBands() {
         </Banner>
       ) : null}
     </>
+  );
+}
+
+/**
+ * İptal talebi / iptal / teslim edilemedi bandı: tek satır, en önemlisi + "N uyarı daha". Mutfak canlı ekranda bant yerine
+ * büyük "YAPMAYIN" kartı görür (kitchen-board).
+ */
+function NoticeBand({ alarm }: { alarm: NewOrderAlarmValue }) {
+  const pathname = usePathname() ?? '/panel';
+  const first = alarm.notices[0];
+  if (!first || (alarm.kitchen && pathname === '/panel')) return null;
+  const extra = alarm.notices.length - 1;
+  return (
+    <Banner
+      tone="alarm"
+      icon={TriangleAlert}
+      action={
+        <Button variant="secondary" size="md" onClick={() => alarm.markNoticeSeen([first.key])}>
+          <Check aria-hidden /> Gördüm
+        </Button>
+      }
+    >
+      <button
+        type="button"
+        onClick={() => alarm.focusOrder(first.orderId)}
+        className="inline-flex min-h-hit items-center text-start underline-offset-4 hover:underline"
+      >
+        #{first.number} {first.text}
+        {extra > 0 ? ` · ${extra} uyarı daha` : ''}
+      </button>
+    </Banner>
   );
 }
 

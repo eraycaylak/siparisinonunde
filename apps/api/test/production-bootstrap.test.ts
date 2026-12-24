@@ -6,12 +6,14 @@ import {
   DEMO,
   assertSeedAllowed,
   ensureProductionFlags,
+  auditLog,
   featureFlags,
   isSmsConfigured,
   productionFlagDefaults,
   resolveSeedMode,
   seedAdminOnly,
   seedDemo,
+  sessions,
   tenants,
   users,
 } from '@siparis/db';
@@ -129,6 +131,28 @@ describe('seedAdminOnly (SEED_MODE=admin)', () => {
     expect(rows[0]!.totpSecretEnc).toBe('sifreli-sir');
     expect((await flagMap()).signup_open).toBe(true);
     expect(changed.flags.find((f) => f.key === 'signup_open')).toMatchObject({ enabled: true, action: 'kept' });
+  });
+
+  it('SEED_PASSWORD değişince yöneticinin oturumları (destek erişimi dahil) kapanır ve denetim kaydı yazılır; değişmezse oturum kalır', async () => {
+    const { adminUserId } = await seedAdminOnly(ctx.db, { password: 'dev-parola-1' });
+    const other = await ctx.createUser({ email: 'baska@ornek.test', password: 'baska-parola-1' });
+    const expiresAt = new Date(Date.now() + 3_600_000);
+    await ctx.db.insert(sessions).values([
+      { userId: adminUserId, tokenHash: 'yonetici-oturumu', expiresAt },
+      { userId: other.id, impersonatorUserId: adminUserId, tokenHash: 'destek-oturumu', expiresAt },
+      { userId: other.id, tokenHash: 'baskasinin-oturumu', expiresAt },
+    ]);
+    const hashes = async () => (await ctx.db.select({ h: sessions.tokenHash }).from(sessions)).map((x) => x.h).sort();
+
+    await seedAdminOnly(ctx.db, { password: 'dev-parola-1' });
+    expect(await hashes()).toEqual(['baskasinin-oturumu', 'destek-oturumu', 'yonetici-oturumu']);
+
+    await seedAdminOnly(ctx.db, { password: 'dev-parola-2' });
+    expect(await hashes()).toEqual(['baskasinin-oturumu']);
+    const audit = await ctx.db.select().from(auditLog).where(eq(auditLog.action, 'admin.password_synced'));
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ entityId: adminUserId, data: { source: 'seed', closedSessions: 2 } });
+    expect(JSON.stringify(audit[0])).not.toContain('dev-parola');
   });
 
   it('SEED_PASSWORD zorunlu; aynı e-posta platform yöneticisi olmayan hesaptaysa yetki verilmez', async () => {

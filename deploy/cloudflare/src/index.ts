@@ -66,12 +66,28 @@ import {
   requiresAuth,
 } from './access';
 import {
+  UYARI_METNI,
   YEDEK_UYARI_SOGUMA_MS,
   uyariGonder,
+  workerGozcuTuru,
+  workerSaglikliMi,
+  workerUyariAyrinti,
   yedekDurumunuOku,
   yedekUyariAyrinti,
   yedekUyarisiGerekir,
+  type UyariAyrinti,
+  type UyariOlayi,
 } from './alert';
+import {
+  UYARI_ALICISI_YOLU,
+  UYARI_ALICI_ANAHTARI,
+  UYARI_YOLU,
+  uyariAdresiGecerli,
+  uyariEpostasiGonder,
+  uyariIstegiCoz,
+  type UyariEpostaSonucu,
+  type UyariEpostasi,
+} from './uyari-eposta';
 import {
   BOSALTMA_ARALIGI_MS,
   TAMPON_ADI,
@@ -84,6 +100,7 @@ import {
   type TamponDeposu,
 } from './erisim-kaydi';
 import { epostaGonder, epostaIsaretleriniTemizle } from './eposta';
+import { acilisKopyalariniTemizle, acilisKopyasiAl, yedekYaz } from './yedek';
 import { EPOSTA_HOST, containerEnv, modeSettings, netgsmProblems, type ModeSettings } from './mode';
 import { applySecurityHeaders, type SecurityHeaderOptions } from './security-headers';
 import {
@@ -123,8 +140,11 @@ import {
   DRAIN_HEADER,
   DRAIN_PATH,
   bosOzet,
+  karantinayiTemizle,
   runDrain,
   shouldSpool,
+  sinirliGovde,
+  tamponKarari,
   tamponaAlVeOnayla,
   type DrainOzeti,
   type UyariKancasi,
@@ -249,7 +269,7 @@ const API_YOKLAMA_YOLU = '/__yg-bekci-yoklama';
 
 /**
  * Container → http://yedek.internal/[e<dönem>/]{db|uploads}: GET son yedek, PUT yeni yedek (+ haftanın günü kopyası,
- * 7 gün). Dönem yoldan okunur (container açılışta aldığı DATA_EPOCH'u yazar; src/access.ts parseBackupPath), Worker'ın
+ * 7 gün; src/yedek.ts, gövde belleğe alınmadan akıtılır). Dönem yoldan okunur (container açılışta aldığı DATA_EPOCH'u yazar; src/access.ts parseBackupPath), Worker'ın
  * o anki DATA_EPOCH'undan değil: yeniden dağıtımda kapanan eski container'ın son yedeği yeni döneme düşmez.
  */
 async function handleBackup(request: Request, env: Env): Promise<Response> {
@@ -260,21 +280,37 @@ async function handleBackup(request: Request, env: Env): Promise<Response> {
   const latestKey = backupLatestKey(prefix, kind);
 
   if (request.method === 'GET') {
+    // Açılış: container migration çalıştırmadan önceki son yedek bu sürümün adıyla ayrılır (src/yedek.ts, docs/17 §4).
+    // Hata ya da yavaşlık geri yüklemeyi DURDURMAZ: site açılır, uyarı gider.
+    if (kind === 'db') {
+      try {
+        const r = await sinirli(acilisKopyasiAl(env.BACKUPS, prefix, latestKey, env.APP_VERSION), 60_000);
+        if (!r.bitti) throw new Error('60 sn içinde bitmedi');
+        if (r.deger) console.log(`açılış yedeği ayrıldı: ${r.deger}`);
+      } catch (err) {
+        await uyariVer(env, 'acilis_yedegi_alinamadi', { hata: String(err).slice(0, 200) });
+      }
+    }
     const obj = await env.BACKUPS.get(latestKey);
     if (!obj) return new Response('yedek yok', { status: 404 });
     return new Response(obj.body, { headers: { 'content-type': 'application/octet-stream' } });
   }
   if (request.method === 'PUT') {
-    const body = await request.arrayBuffer();
-    if (body.byteLength === 0) return new Response('boş yedek', { status: 400 });
     const day = new Date().getUTCDay();
     // Yedeğin türü (kapanış/döngü) nesnenin üst verisine yazılır: sürüm eşitlemenin kapanış yedeği kanıtı buna bakar
     // (src/access.ts BACKUP_TUR_HEADER). Başlıksız eski entrypoint'in yedeği işaretsiz kalır.
     const tur = parseBackupTur(request.headers.get(BACKUP_TUR_HEADER));
     const options: R2PutOptions = tur ? { customMetadata: { tur } } : {};
-    await env.BACKUPS.put(latestKey, body, options);
-    await env.BACKUPS.put(`${prefix}${kind}/gun-${day}.${ext}`, body, options);
-    return new Response(null, { status: 204 });
+    const durum = await yedekYaz(request, {
+      kova: env.BACKUPS,
+      anahtar: latestKey,
+      gunAnahtari: `${prefix}${kind}/gun-${day}.${ext}`,
+      secenek: options,
+      kapanis: tur === 'kapanis',
+      sabitAkis: (bayt) => new FixedLengthStream(bayt),
+      simdi: Date.now(),
+    });
+    return new Response(durum === 204 ? null : durum === 400 ? 'boş yedek' : 'yedek yazılamadı', { status: durum });
   }
   return new Response('yöntem desteklenmiyor', { status: 405 });
 }
@@ -350,7 +386,7 @@ export class AppContainer extends Container<Env> {
         if (typeof this.ctx.abort === 'function') this.ctx.abort(neden);
         else console.error(`başlatma bekçisi: ctx.abort yok; DO sıfırlanamadı (${neden})`);
       },
-      uyar: (olay, ayrinti) => uyariGonder(this.env.ALERT_WEBHOOK_URL, olay, ayrinti),
+      uyar: (olay, ayrinti) => this.#uyar(olay, ayrinti),
       simdi: () => Date.now(),
     });
   }
@@ -541,6 +577,44 @@ export class AppContainer extends Container<Env> {
   // olarak güvenilmez. Damga bu Durable Object'in deposunda tutulur (tek container örneği "main" olduğu için tek
   // kapı) — Worker yeniden dağıtılsa bile kaybolmaz.
   static readonly YEDEK_UYARI_ANAHTARI = 'yedekUyariAnMs';
+  static readonly WORKER_GOZCU_ANAHTARI = 'workerGozcusu';
+
+  /** Worker gözcüsü turu: sayacı işler, bu turda `worker_takildi` uyarısı gidecekse true (src/alert.ts). */
+  async workerUyarisiSirasiMi(saglikli: boolean, simdiMs: number): Promise<boolean> {
+    const anahtar = AppContainer.WORKER_GOZCU_ANAHTARI;
+    const r = workerGozcuTuru(await this.ctx.storage.get(anahtar), saglikli, simdiMs);
+    await this.ctx.storage.put(anahtar, r.kayit);
+    return r.uyar;
+  }
+
+  // --- Kritik uyarının e-posta yolu (src/uyari-eposta.ts) -------------------------------------------------------
+  // Alıcı ve sel koruması bu depodadır: container ölüyken de okunur, Worker yeniden dağıtılsa da kaybolmaz.
+
+  /** DO'nun kendi uyarıları: önce webhook, gitmediyse ve kritikse e-posta. */
+  async #uyar(olay: UyariOlayi, ayrinti: UyariAyrinti = {}): Promise<boolean> {
+    if (await uyariGonder(this.env.ALERT_WEBHOOK_URL, olay, ayrinti)) return true;
+    const { metin, kritik } = UYARI_METNI[olay];
+    return kritik && (await this.uyariEpostasi({ kaynak: 'worker', olay, mesaj: metin, ayrinti })) === 'gonderildi';
+  }
+
+  async uyariEpostasi(u: UyariEpostasi): Promise<UyariEpostaSonucu> {
+    return uyariEpostasiGonder(u, {
+      depo: this.ctx.storage,
+      // Gizli staging'de gerçek e-posta gitmez (handleEposta ile aynı kural)
+      baglama: modeSettings(normalizeDeployMode(this.env.DEPLOY_MODE)).emailProvider === 'cloudflare' ? this.env.EPOSTA : undefined,
+      gonderen: epostaGonderen(this.env),
+      simdi: () => Date.now(),
+    });
+  }
+
+  /** Alıcı adresi (container bildirir); null = uygun yönetici yok, eski adres silinir. */
+  async uyariAlicisiYaz(eposta: string | null): Promise<void> {
+    if (eposta === null) await this.ctx.storage.delete(UYARI_ALICI_ANAHTARI);
+    else if (uyariAdresiGecerli(eposta) && (await this.ctx.storage.get(UYARI_ALICI_ANAHTARI)) !== eposta) {
+      await this.ctx.storage.put(UYARI_ALICI_ANAHTARI, eposta);
+      console.log('uyarı e-postası alıcısı güncellendi');
+    }
+  }
 
   /**
    * Soğuma dolduysa damgayı `simdiMs` ile tazeler ve `true` döner; dolmadıysa `false`. Damga gönderimden ÖNCE
@@ -577,7 +651,7 @@ export class AppContainer extends Container<Env> {
       console.error(`sürüm eşitleme: önceki tur ${dk} dk'dır bitmedi (takılı); yeni tur açılmıyor, uyanık tutma sürüyor (başlatma bekçisi DO'yu sıfırlar: surum_turu_takildi)`);
       if (!suren.uyarildi) {
         suren.uyarildi = true;
-        await uyariGonder(this.env.ALERT_WEBHOOK_URL, 'container_surum_yenilenemedi', { neden: 'tur_takildi', dk });
+        await this.#uyar('container_surum_yenilenemedi', { neden: 'tur_takildi', dk });
       }
       return { eylem: 'tur_takildi', neden: 'onceki_tur_takildi' };
     }
@@ -664,7 +738,7 @@ export class AppContainer extends Container<Env> {
           return 'bilinmiyor';
         }
       },
-      uyar: (olay, ayrinti) => uyariGonder(this.env.ALERT_WEBHOOK_URL, olay, ayrinti),
+      uyar: (olay, ayrinti) => this.#uyar(olay, ayrinti),
       bekle: (ms: number) =>
         new Promise<void>((r) => {
           setTimeout(r, ms);
@@ -680,7 +754,7 @@ export class AppContainer extends Container<Env> {
       bucket: this.env.BACKUPS,
       epoch: safeEpoch(this.env.DATA_EPOCH),
       limit,
-      uyar: (olay, ayrinti) => uyariGonder(this.env.ALERT_WEBHOOK_URL, olay, ayrinti),
+      uyar: (olay, ayrinti) => this.#uyar(olay, ayrinti),
       drainSecret: this.env.WEBHOOK_DRAIN_SECRET,
       baseUrl: this.env.APP_BASE_URL,
       // Her kayıt sınırlı: yanıt gelmezse kayıt R2'de kalır (tur durur), kilit (#drain) süresiz tutulmaz.
@@ -694,17 +768,60 @@ export class AppContainer extends Container<Env> {
   }
 }
 
+const epostaGonderen = (env: Env) => ({
+  email: (env.EMAIL_FROM_ADDRESS ?? '').trim(),
+  name: (env.EMAIL_FROM_NAME ?? '').trim() || 'Yemek Gelsin',
+});
+
+/** Worker'ın uyarıları: önce webhook, gitmediyse ve kritikse e-posta (container'a dokunmaz). ASLA hata atmaz. */
+async function uyariVer(env: Env, olay: UyariOlayi, ayrinti: UyariAyrinti = {}): Promise<boolean> {
+  if (await uyariGonder(env.ALERT_WEBHOOK_URL, olay, ayrinti)) return true;
+  const { metin, kritik } = UYARI_METNI[olay];
+  if (!kritik) return false;
+  try {
+    const r = await sinirli(getContainer(env.APP, INSTANCE).uyariEpostasi({ kaynak: 'worker', olay, mesaj: metin, ayrinti }), 20_000);
+    return r.bitti && r.deger === 'gonderildi';
+  } catch (err) {
+    console.error(`uyarı e-postası istenemedi (${olay})`, err);
+    return false;
+  }
+}
+
+/** Container → kritik uyarı (`/v1/uyari`) ve alıcı bildirimi (`/v1/uyari-alicisi`). Yanıt yalnız sonuç kodu taşır. */
+async function uyariUcu(yol: string, request: Request, env: Env): Promise<Response> {
+  const govde = (await request.text()).slice(0, 16_384);
+  const app = getContainer(env.APP, INSTANCE);
+  if (yol === UYARI_YOLU) {
+    const u = uyariIstegiCoz(govde);
+    if (!u) return Response.json({ ok: false, sonuc: 'gecersiz_istek' }, { status: 400 });
+    const sonuc = await app.uyariEpostasi(u);
+    // Soğuma ve günlük sınır hata değildir: çağıran yeniden denemesin
+    return Response.json({ ok: sonuc === 'gonderildi', sonuc }, { status: sonuc === 'gonderilemedi' || sonuc === 'kanal_yok' || sonuc === 'alici_yok' ? 503 : 200 });
+  }
+  let eposta: unknown;
+  try {
+    eposta = (JSON.parse(govde) as { eposta?: unknown }).eposta;
+  } catch {
+    eposta = undefined;
+  }
+  if (eposta !== null && !uyariAdresiGecerli(eposta)) return Response.json({ ok: false, sonuc: 'gecersiz_istek' }, { status: 400 });
+  await app.uyariAlicisiYaz(eposta);
+  return Response.json({ ok: true });
+}
+
 /**
  * Container → http://eposta.internal/v1/gonder (src/eposta.ts). Kip burada yeniden denetlenir: gizli staging'de bağlama
  * yanlışlıkla dağıtılsa bile gerçek e-posta gitmez.
  */
-function handleEposta(request: Request, env: Env): Promise<Response> {
+async function handleEposta(request: Request, env: Env): Promise<Response> {
+  const yol = new URL(request.url).pathname;
+  if (request.method === 'POST' && (yol === UYARI_YOLU || yol === UYARI_ALICISI_YOLU)) return uyariUcu(yol, request, env);
   return epostaGonder(request, {
     baglama: env.EPOSTA,
     gonderimAcik: modeSettings(normalizeDeployMode(env.DEPLOY_MODE)).emailProvider === 'cloudflare',
     kova: env.BACKUPS,
     donemOneki: epochPrefix(safeEpoch(env.DATA_EPOCH)),
-    gonderen: { email: (env.EMAIL_FROM_ADDRESS ?? '').trim(), name: (env.EMAIL_FROM_NAME ?? '').trim() || 'Yemek Gelsin' },
+    gonderen: epostaGonderen(env),
     yanitAdresi: (env.EMAIL_REPLY_TO ?? '').trim() || undefined,
     simdi: () => Date.now(),
     gunluk: (satir) => console.log(satir),
@@ -880,8 +997,10 @@ function withEnvHeaders(res: Response, settings: ModeSettings, guvenlik: Securit
  * Gelen webhook'u R2 tamponuna yazıp sağlayıcıya 200 döner (ayrıntı: src/webhook-spool.ts tamponaAlVeOnayla).
  * Uyarı gönderimi yanıtı bekletmez: ctx.waitUntil ile istekten sonra sürer.
  */
-const tamponaAl = (env: Env, ctx: ExecutionContext, request: Request, url: URL, govde: ArrayBuffer, neden: string) => {
-  const uyar: UyariKancasi = (olay, ayrinti) => ctx.waitUntil(uyariGonder(env.ALERT_WEBHOOK_URL, olay, ayrinti));
+const tamponaAl = async (env: Env, ctx: ExecutionContext, request: Request, url: URL, govde: ArrayBuffer, neden: string) => {
+  // Uydurma adres ya da yanlış ortak belirteç tampona yazılmaz: container da 404 derdi (src/webhook-spool.ts tamponKarari)
+  if (tamponKarari(url.pathname, env.PLATFORM_WA_WEBHOOK_TOKEN, timingSafeEqual) !== 'yaz') return devToolsNotFound();
+  const uyar: UyariKancasi = (olay, ayrinti) => ctx.waitUntil(uyariVer(env, olay, ayrinti));
   return tamponaAlVeOnayla(
     { bucket: env.BACKUPS, epoch: safeEpoch(env.DATA_EPOCH), uyar },
     { yontem: request.method, yol: `${url.pathname}${url.search}`, basliklar: request.headers, govde },
@@ -960,7 +1079,14 @@ async function istegiIsle(request: Request, env: Env, ctx: ExecutionContext): Pr
   // Gelen webhook (POST): gövde belleğe alınır ki container alamazsa R2 tamponuna yazılabilsin (denetim 1.7).
   // Yalnız webhook yolları; GET /webhooks/* (Meta doğrulaması) canlı yanıt ister, tamponlanmaz.
   const webhookPost = request.method === 'POST' && isWebhookPath(url.pathname);
-  const govde = webhookPost ? await request.arrayBuffer() : null;
+  const govde = webhookPost ? await sinirliGovde(request) : null;
+  if (webhookPost && !govde) {
+    return withEnvHeaders(
+      new Response('Gövde çok büyük.', { status: 413, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } }),
+      settings,
+      guvenlik,
+    );
+  }
 
   const app = getContainer(env.APP, INSTANCE);
   // Hazır mı: çalışıyor + `healthy` + sürüm eşitleme kapatmıyor. RPC'nin kendisi de sınırlı (DO asılırsa hazır değil).
@@ -980,6 +1106,7 @@ async function istegiIsle(request: Request, env: Env, ctx: ExecutionContext): Pr
     // (sohbet durumu sıraya duyarlı). Container arka planda uyandırılır, hemen ardından tampon sırayla boşaltılır.
     if (govde && !navigation) {
       const yanit = await tamponaAl(env, ctx, request, url, govde, 'container_hazir_degil');
+      if (yanit.status === 404) return withEnvHeaders(yanit, settings, guvenlik);
       if (yanit.ok) {
         ctx.waitUntil(uyandirVeBosalt(app));
         return withEnvHeaders(yanit, settings, guvenlik);
@@ -1098,6 +1225,7 @@ export default {
    *   1. `/api/v1/health` — canlılık; 200 değilse `uyanik_tutma_hatasi`.
    *   2. `/api/v1/health/worker` — yedek gözcüsü; yedek eşikten eskiyse `yedek_eskidi` (soğuma: saatte bir,
    *      damga Durable Object deposunda). Yedek yaşını başka hiçbir yoklama görmüyordu (denetim 2026-10-05 bulgu B).
+   *      Aynı gövdede işçi üst üste iki turda sağlıksızsa `worker_takildi` (saatte bir).
    *      Varsa `HEALTH_METRICS_TOKEN` başlığıyla sorar: uyarı gövdesine yaş ve eşik de girsin (bulgu A-2).
    *   3. Webhook tamponunu boşaltma (denetim 1.7).
    */
@@ -1113,7 +1241,7 @@ export default {
           (ozet) => console.log(`erişim kaydı saklama: ${ozet.gun} gün, ${ozet.nesne} nesne silindi${ozet.yarim ? ' (kalan yarın)' : ''}`),
           async (err) => {
             console.error('erişim kaydı saklama temizliği başarısız', err);
-            await uyariGonder(env.ALERT_WEBHOOK_URL, 'erisim_kaydi_temizlenemedi', { hata: String(err).slice(0, 200) });
+            await uyariVer(env, 'erisim_kaydi_temizlenemedi', { hata: String(err).slice(0, 200) });
           },
         ),
       );
@@ -1122,6 +1250,19 @@ export default {
         epostaIsaretleriniTemizle(env.BACKUPS, controller.scheduledTime).then(
           (n) => console.log(`e-posta işaretleri: ${n} eski nesne silindi`),
           (err) => console.error(`e-posta işaretleri temizlenemedi (${String(err).slice(0, 200)})`),
+        ),
+      );
+      ctx.waitUntil(
+        acilisKopyalariniTemizle(env.BACKUPS, controller.scheduledTime).then(
+          (n) => console.log(`açılış yedekleri: ${n} eski kopya silindi`),
+          (err) => console.error(`açılış yedekleri temizlenemedi (${String(err).slice(0, 200)})`),
+        ),
+      );
+      // Reddedilen webhook kayıtları (30 gün; ham gövde kişisel veri taşır). Hatası ertesi gün telafi edilir.
+      ctx.waitUntil(
+        karantinayiTemizle(env.BACKUPS, controller.scheduledTime).then(
+          (n) => console.log(`webhook karantinası: ${n} eski kayıt silindi`),
+          (err) => console.error(`webhook karantinası temizlenemedi (${String(err).slice(0, 200)})`),
         ),
       );
     }
@@ -1161,7 +1302,7 @@ export default {
           }
           if (hazirlik !== 'hazir') {
             console.error(`uyanık tutma: container başlatılamadı (${hazirlik})`);
-            await uyariGonder(env.ALERT_WEBHOOK_URL, 'container_baslatilamadi', { kaynak: 'uyanik_tutma', sonuc: hazirlik });
+            await uyariVer(env, 'container_baslatilamadi', { kaynak: 'uyanik_tutma', sonuc: hazirlik });
             return;
           }
           // Sağlık yoklaması kendi try'ındadır: yoklama patlasa bile AŞAĞIDAKİ tampon boşaltma çalışmalı — yoksa
@@ -1175,22 +1316,18 @@ export default {
             const res = r.deger;
             if (!res.ok) {
               console.error(`uyanık tutma: sağlık ucu ${res.status}`);
-              await uyariGonder(env.ALERT_WEBHOOK_URL, 'uyanik_tutma_hatasi', { durum: res.status });
+              await uyariVer(env, 'uyanik_tutma_hatasi', { durum: res.status });
             }
           } catch (err) {
             console.error('uyanık tutma: sağlık yoklaması başarısız', err);
-            await uyariGonder(env.ALERT_WEBHOOK_URL, 'uyanik_tutma_hatasi', { hata: String(err).slice(0, 200) });
+            await uyariVer(env, 'uyanik_tutma_hatasi', { hata: String(err).slice(0, 200) });
           }
           // Yedek gözcüsü (denetim 2026-10-05 bulgu B): yedek yaşını YALNIZ `/health/worker` görür, yukarıdaki
           // canlılık yoklaması ise sade `/health`'e gider. Bu ikinci yoklama olmadan "günlerce yazılamayan yedek"in
           // hiçbir haber yolu yoktu. Kendi try'ındadır: patlasa bile aşağıdaki tampon boşaltma çalışır.
-          // Durum kodu BİLEREK sorgulanmaz: bu yoklamanın işi yalnız yedek yaşıdır, gövde 503'te de aynı alanları
-          // taşır. `ok:false` (veritabanı düştü, kuyruk gecikti, iş takıldı) burada uyarıya ÇEVRİLMEZ; o sinyalin
-          // haber yolu dış izlemedir (docs/17 §1 E-2).
-          // AÇIK KÖR NOKTA (denetim 2026-10-04, "uyanık tutma cron'u yalnız /health'i çağırıyor"; E-2 kurulana
-          // kadar açık): worker DÖNGÜSÜ asılırsa süreç ölmediği için `/health` 200 kalır ve yukarıdaki canlılık
-          // uyarısı üretilmez, `/health/worker` 503 döner ama bu tur onu okumaz. Süreç gerçekten ölürse
-          // entrypoint.sh `wait -n` container'ı düşürür ve hâl U-13/U-14'e düşer; asılma o ağa takılmaz.
+          // Durum kodu sorgulanmaz: gövde 503'te de aynı alanları taşır. `ok:false` (veritabanı düştü, kuyruk gecikti,
+          // iş takıldı) üst üste iki turda görülürse `worker_takildi` gider: işçi asılırsa süreç ölmediği için `/health`
+          // 200 kalır ve bunu başka hiçbir yoklama görmez (ISL-04).
           try {
             // Belirteç varsa gönderilir: `lastBackupAgeSec`/`maxBackupAgeSec` yalnız o zaman gövdede olur (denetim
             // 2026-10-05 bulgu A-2). Yoksa başlık hiç yazılmaz ve karar `warnings` dizisinden verilir — uyarı
@@ -1201,10 +1338,15 @@ export default {
             });
             const r = await sinirli(app.fetch(switchPort(istek, API_PORT)), 30_000);
             if (!r.bitti) throw zamanAsimi('/api/v1/health/worker');
-            const okuma = yedekDurumunuOku(await r.deger.json().catch(() => null));
+            const govde: unknown = await r.deger.json().catch(() => null);
+            const saglikli = workerSaglikliMi(govde);
+            if (saglikli !== null && (await app.workerUyarisiSirasiMi(saglikli, Date.now()))) {
+              await uyariVer(env, 'worker_takildi', workerUyariAyrinti(govde));
+            }
+            const okuma = yedekDurumunuOku(govde);
             // Soğuma Durable Object deposundadır: aynı uyarı her 5 dakikada bir değil, en çok saatte bir gider.
             if (okuma.eskidi && (await app.yedekUyarisiSirasiMi(Date.now()))) {
-              await uyariGonder(env.ALERT_WEBHOOK_URL, 'yedek_eskidi', yedekUyariAyrinti(okuma));
+              await uyariVer(env, 'yedek_eskidi', yedekUyariAyrinti(okuma));
             }
           } catch (err) {
             // Yedek yaşı okunamadı: uyarı ÜRETİLMEZ (bilinmeyen durum alarm değildir), yalnız günlüğe düşer
@@ -1215,7 +1357,7 @@ export default {
           if (!(await sinirli(app.drainWebhooks(), 5 * 60_000)).bitti) throw zamanAsimi('webhook tamponu boşaltma');
         } catch (err) {
           console.error('uyanık tutma hatası', err);
-          await uyariGonder(env.ALERT_WEBHOOK_URL, 'uyanik_tutma_hatasi', { hata: String(err).slice(0, 200) });
+          await uyariVer(env, 'uyanik_tutma_hatasi', { hata: String(err).slice(0, 200) });
         }
       })(),
     );

@@ -11,5 +11,7 @@ export * from './text';
 export * from './shared-wa';
 export * from './sms-text';
 export * from './calculator';
+export * from './plans';
+export * from './legal/versions';
 export * from './messages/tr';
 export * from './contracts';

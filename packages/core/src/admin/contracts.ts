@@ -2,6 +2,7 @@
 // Yanıtlarda son müşteri adı/telefonu/adresi yoktur (05 §A.1 #9); sır/anahtar alanı yoktur (05 §A.1 #8).
 
 import { z } from 'zod';
+import { BILLING_PERIODS } from '../plans';
 import {
   CANCEL_REASONS,
   CANCELLED_BY,
@@ -22,6 +23,7 @@ import {
   PLAN_CODES,
   QUEUES,
   REJECTION_REASONS,
+  SUBSCRIPTION_PAYMENT_METHODS,
   SUBSCRIPTION_STATUSES,
   SUSPENSION_REASONS,
   TENANT_ROLES,
@@ -91,6 +93,28 @@ export const adminOverviewSchema = z.object({
     sent24h: int,
     failed24h: int,
     lastErrorCode: z.string().nullable(),
+  }),
+  /** Abonelik işleri (A-08): para bekleyen ve süresi dolan işletmeler. Telefon ve adres yok */
+  billing: z.object({
+    planRequests: z.array(
+      z.object({
+        tenantId: id,
+        tenantName: z.string(),
+        planCode: z.enum(PLAN_CODES),
+        billingPeriod: z.enum(BILLING_PERIODS),
+        grossKurus: int,
+        createdAt: iso,
+      }),
+    ),
+    /** Denemesi 7 gün içinde bitecek ya da biten (ödemesiz) işletmeler */
+    trialsEnding: z.array(z.object({ tenantId: id, tenantName: z.string(), stage: z.enum(LIFECYCLE_STAGES), endsAt: iso })),
+    /** Ödenmiş dönemi 7 gün içinde bitecek ya da biten işletmeler */
+    periodsEnding: z.array(z.object({ tenantId: id, tenantName: z.string(), stage: z.enum(LIFECYCLE_STAGES), endsAt: iso })),
+    /** İptal isteyenler */
+    cancellations: z.array(z.object({ tenantId: id, tenantName: z.string(), cancelAt: iso })),
+    /** Verisi 30 gün içinde silinecek işletmeler; `deletionEnabled` false iken silme yalnız denenir (kuru çalışma) */
+    dataDeletions: z.array(z.object({ tenantId: id, tenantName: z.string(), deletionAt: iso })),
+    deletionEnabled: z.boolean(),
   }),
   alerts: z.object({
     missedOrders: z.array(
@@ -468,9 +492,31 @@ export const adminSubscriptionSchema = z.object({
   trialEndsAt: isoOrNull,
   currentPeriodEnd: isoOrNull,
   founderDiscountBp: int.nullable(),
+  billingPeriod: z.enum(BILLING_PERIODS).nullable(),
+  cancelRequestedAt: isoOrNull,
+  cancelAt: isoOrNull,
+  cancelReason: z.string().nullable(),
   notes: z.string().nullable(),
   updatedAt: iso,
 });
+
+export const adminPaymentSchema = z.object({
+  id,
+  planCode: z.enum(PLAN_CODES),
+  billingPeriod: z.enum(BILLING_PERIODS),
+  amountKurus: int,
+  method: z.enum(SUBSCRIPTION_PAYMENT_METHODS),
+  paidAt: iso,
+  periodStart: iso,
+  periodEnd: iso,
+  invoiceNo: z.string().nullable(),
+  recordedByName: z.string().nullable(),
+  voidedAt: isoOrNull,
+  voidReason: z.string().nullable(),
+  /** Yalnız son geçerli kayıt geri alınabilir */
+  canVoid: z.boolean(),
+});
+export type AdminPayment = z.infer<typeof adminPaymentSchema>;
 
 export const adminTenantDetailSchema = z.object({
   tenant: z.object({
@@ -515,6 +561,30 @@ export const adminTenantDetailSchema = z.object({
     updatedAt: iso,
   }),
   subscription: adminSubscriptionSchema.nullable(),
+  billing: z.object({
+    /** Sahibin panelden verdiği, bekleyen paket talebi */
+    pendingRequest: z
+      .object({
+        id,
+        planCode: z.enum(PLAN_CODES),
+        billingPeriod: z.enum(BILLING_PERIODS),
+        netKurus: int,
+        grossKurus: int,
+        documentVersion: z.string(),
+        requestedByName: z.string().nullable(),
+        createdAt: iso,
+      })
+      .nullable(),
+    payments: z.array(adminPaymentSchema),
+  }),
+  /** Ayrılan işletmenin verisinin silinmesi (08 §2.8 satır 12) */
+  dataDeletion: z.object({
+    at: isoOrNull,
+    postponed: z.boolean(),
+    deletedAt: isoOrNull,
+    /** false: silme kapalı, iş yalnız ne yapacağını yazar (TENANT_DELETION_ENABLED) */
+    enabled: z.boolean(),
+  }),
   branches: z.array(
     z.object({
       id,
@@ -541,6 +611,8 @@ export const adminTenantDetailSchema = z.object({
       branchId: id.nullable(),
       lastLoginAt: isoOrNull,
       disabled: z.boolean(),
+      /** Kişi işletmenin davetini henüz kabul etmedi (yetkisi yok) */
+      invitePending: z.boolean().optional(),
       hasTotp: z.boolean(),
     }),
   ),
@@ -595,6 +667,37 @@ export const adminTenantPatchSchema = z.object({
     .optional(),
 });
 export type AdminTenantPatch = z.input<typeof adminTenantPatchSchema>;
+
+// ---------------------------------------------------------------------------
+// Elle ödeme kaydı, iptal ve veri silme tarihi (A-08). Yanıt her uçta güncel işletme detayıdır.
+
+/** POST /admin/tenants/:id/payments — alınmış ödemeyi kaydeder; dönem sonunu ilerletir ve hizmeti açar */
+export const adminPaymentCreateSchema = z.object({
+  planCode: z.enum(PLAN_CODES),
+  billingPeriod: z.enum(BILLING_PERIODS),
+  /** Hesaba geçen tutar, KDV dahil */
+  amountKurus: z.number().int().min(1, 'Tutar 0’dan büyük olmalı.').max(100_000_000),
+  method: z.enum(SUBSCRIPTION_PAYMENT_METHODS),
+  paidAt: isoInput,
+  periodStart: isoInput,
+  periodEnd: isoInput,
+  invoiceNo: z.string().trim().min(1).max(60).nullable().optional(),
+  reason: adminReasonSchema,
+});
+export type AdminPaymentCreate = z.input<typeof adminPaymentCreateSchema>;
+
+/** POST /admin/tenants/:id/payments/:paymentId/void — hatalı kaydı geri alır (dönem sonu önceki hâline döner) */
+export const adminPaymentVoidSchema = z.object({ reason: adminReasonSchema });
+
+/** POST /admin/tenants/:id/cancellation — e-postayla gelen iptal talebi ya da vazgeçme */
+export const adminCancellationSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('schedule'), cancelAt: isoInput.optional(), reason: adminReasonSchema }),
+  z.object({ action: z.literal('undo'), reason: adminReasonSchema }),
+]);
+export type AdminCancellation = z.input<typeof adminCancellationSchema>;
+
+/** POST /admin/tenants/:id/data-deletion/postpone — silme tarihini ileri alır (öne çekilemez) */
+export const adminDeletionPostponeSchema = z.object({ until: isoInput, reason: adminReasonSchema });
 
 // ---------------------------------------------------------------------------
 // Impersonation (A-09; 00 §4)

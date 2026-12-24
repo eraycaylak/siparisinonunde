@@ -9,7 +9,7 @@
 
 import { normalizeWaCode } from '@siparis/core';
 import { tenants, type Database } from '@siparis/db';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { waCodeOwner } from '../messaging/shared';
 
 export async function findSlugByQrCode(db: Database, raw: string): Promise<string | null> {
@@ -17,6 +17,6 @@ export async function findSlugByQrCode(db: Database, raw: string): Promise<strin
   if (!code) return null;
   const owner = await waCodeOwner(db, code);
   if (!owner) return null;
-  const [t] = await db.select({ slug: tenants.slug }).from(tenants).where(eq(tenants.id, owner.tenantId)).limit(1);
+  const [t] = await db.select({ slug: tenants.slug }).from(tenants).where(and(eq(tenants.id, owner.tenantId), isNull(tenants.dataDeletedAt))).limit(1);
   return t?.slug ?? null;
 }

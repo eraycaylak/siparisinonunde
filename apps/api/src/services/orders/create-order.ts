@@ -13,6 +13,7 @@ import type {
 } from '@siparis/core';
 import { customerAddresses, customers, orderItemOptions, orderItems, orders, type Database } from '@siparis/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
+import { AppError } from '../../lib/errors';
 import type { OrderRow } from './summary';
 import { createOrderNumber, recordOrderCreated, type TransitionActor } from './transition';
 
@@ -31,36 +32,61 @@ export async function upsertCustomerByPhone(tx: Database, tenantId: string, phon
   return c!;
 }
 
+/** Kara listedeki müşteriye nötr yanıt (03 §10 G7): sebep söylenmez. */
+export function orderingUnavailable(): AppError {
+  return new AppError(403, 'ordering_unavailable', 'Şu an çevrimiçi sipariş alamıyoruz, lütfen işletmeyi arayın.');
+}
+
+/** Numaranın müşteri kaydı kara listede mi. Yalnız okur: doğrulanmamış numara için kayıt AÇILMAZ. */
+export async function isPhoneBlocked(db: Database, tenantId: string, phoneE164: string): Promise<boolean> {
+  const [c] = await db
+    .select({ isBlocked: customers.isBlocked })
+    .from(customers)
+    .where(and(eq(customers.tenantId, tenantId), eq(customers.phoneE164, phoneE164)));
+  return c?.isBlocked ?? false;
+}
+
 /**
- * Akış A: token'daki müşteriyi kullanır. Telefonu yoksa ve numara başka bir kayıtta değilse telefonu işler;
- * adı boşsa doldurur. Numara başka kayıttaysa o kayda dokunulmaz (birleştirme dilim 3'ün işi).
+ * Akış A: token'daki (WhatsApp'tan tanınan) müşteri; adı boşsa doldurulur. Formda yazılan telefon KAYDA YAZILMAZ:
+ * doğrulanmamıştır, başkasının olabilir (02 §8.3 kural 3); siparişin kendi `customer_phone` alanında durur.
  */
-export async function attachCustomerFromLink(
-  tx: Database,
-  tenantId: string,
-  customerId: string,
-  phoneE164: string,
-  name: string | null,
-): Promise<CustomerRow | undefined> {
+export async function attachCustomerFromLink(tx: Database, tenantId: string, customerId: string, name: string | null): Promise<CustomerRow | undefined> {
   const [c] = await tx
     .select()
     .from(customers)
     .where(and(eq(customers.id, customerId), eq(customers.tenantId, tenantId)));
   if (!c) return undefined;
-  const patch: Partial<typeof customers.$inferInsert> = {};
-  if (!c.name && name) patch.name = name;
-  if (!c.phoneE164) {
-    const [other] = await tx
-      .select({ id: customers.id })
-      .from(customers)
-      .where(and(eq(customers.tenantId, tenantId), eq(customers.phoneE164, phoneE164)));
-    if (!other) patch.phoneE164 = phoneE164;
-  }
-  if (Object.keys(patch).length) {
-    const [u] = await tx.update(customers).set(patch).where(eq(customers.id, c.id)).returning();
+  if (!c.name && name) {
+    const [u] = await tx.update(customers).set({ name }).where(eq(customers.id, c.id)).returning();
     return u;
   }
   return c;
+}
+
+/** Siparişin teslimat adresini DOĞRULANMIŞ müşterinin defterine yazar (gel-al ve test siparişinde yazmaz). */
+export async function rememberOrderAddress(tx: Database, order: OrderRow, customerId: string): Promise<void> {
+  if (order.fulfillmentType !== 'delivery' || order.testKind) return;
+  await rememberAddress(tx, {
+    tenantId: order.tenantId,
+    customerId,
+    neighborhood: order.neighborhood,
+    addressLine: order.addressLine,
+    directions: order.directions,
+    lat: order.lat,
+    lng: order.lng,
+  });
+}
+
+/**
+ * Akış B doğrulaması (SMS kodu ya da personelin "Telefonla doğruladım"ı): numaranın müşteri kaydını bulur ya da açar, ad
+ * ve adresi İLK KEZ burada yazar. Sipariş oluşurken hiçbir müşteri kaydına dokunulmaz: numarayı bilen herkes
+ * başkasının adres defterine yazabilirdi. `awaiting_customer → new` geçişinden ÖNCE çağrılır, dönen kimlik geçişin
+ * `extra`sına yazılır (sipariş sayacı doğru kişide artsın).
+ */
+export async function attachVerifiedCustomer(tx: Database, order: OrderRow, phoneE164: string): Promise<CustomerRow> {
+  const customer = await upsertCustomerByPhone(tx, order.tenantId, phoneE164, order.customerName);
+  await rememberOrderAddress(tx, order, customer.id);
+  return customer;
 }
 
 /** Adres kaydı: aynı mahalle + adres satırı varsa son kullanım güncellenir, yoksa eklenir (en çok 5 tutulur). */

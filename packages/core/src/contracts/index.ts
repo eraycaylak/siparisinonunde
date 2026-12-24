@@ -5,3 +5,4 @@ export * from './store';
 export * from './events';
 export * from './whatsapp';
 export * from './legal';
+export * from './subscription';

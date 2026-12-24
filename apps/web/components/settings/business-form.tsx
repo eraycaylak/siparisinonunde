@@ -160,7 +160,7 @@ export function BusinessForm({ embedded = false, onSaved }: { embedded?: boolean
           <Field label="Vergi dairesi" error={errors.taxOffice}>
             <Input value={form.taxOffice} onChange={(e) => set('taxOffice', e.target.value)} maxLength={80} />
           </Field>
-          <Field label="KEP adresi" required hint="Kayıtlı elektronik posta, ör. ad.soyad@hs01.kep.tr" error={errors.kepAddress}>
+          <Field label="KEP adresi" hint="Yasal olarak zorunlu, yayını bekletmez. Ör. ad.soyad@hs01.kep.tr" error={errors.kepAddress}>
             <Input type="email" value={form.kepAddress} onChange={(e) => set('kepAddress', e.target.value)} maxLength={254} spellCheck={false} />
           </Field>
           <Field label="Meslek odası" required hint="Kayıtlı olduğunuz oda, ör. Yozgat Ticaret ve Sanayi Odası" error={errors.professionalChamber}>

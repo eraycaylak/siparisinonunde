@@ -17,6 +17,8 @@ import {
   REPLAY_HEADER,
   STORED_HEADERS,
   drainSpool,
+  karantinaAnahtari,
+  karantinayiTemizle,
   markerKey,
   maskWebhookPath,
   parseRecord,
@@ -25,6 +27,8 @@ import {
   replayRequest,
   runDrain,
   shouldSpool,
+  sinirliGovde,
+  tamponKarari,
   spoolDir,
   spoolPrefix,
   spoolWebhook,
@@ -147,7 +151,7 @@ test('hangi yanıt tamponlanır: yalnız sunucu ve ağ hatası (401/404 geçerli
   for (const s of [200, 204, 400, 401, 403, 404, 429]) assert.equal(shouldSpool(s), false, String(s));
 });
 
-test('bozuk ya da eski biçimli kayıt ayrıştırılmaz (silinmez, bırakılır)', () => {
+test('bozuk ya da eski biçimli kayıt ayrıştırılmaz (silinmez, karantinaya taşınır)', () => {
   assert.equal(parseRecord('{bozuk'), null);
   assert.equal(parseRecord('[]'), null);
   assert.equal(parseRecord(JSON.stringify({ surum: 2, yol: '/x', yontem: 'POST', govdeB64: '', alindi: 'x' })), null);
@@ -200,7 +204,7 @@ test('geçici hata (5xx): tur durur, kayıt kalır, sıra bozulmaz', async () =>
   assert.equal(bucket.store.size, 4);
 });
 
-test('kalıcı ret (4xx) ve bozuk kayıt: bırakılır, bildirilir, kuyruk tıkanmaz', async () => {
+test('kalıcı ret (4xx) ve bozuk kayıt: karantinaya taşınır, bildirilir, kuyruk tıkanmaz', async () => {
   const bucket = fakeBucket();
   await spoolWebhook({ bucket, epoch: EPOCH, now: 1_700_000_000_000 }, twilioIstek('Body=red'));
   await spoolWebhook({ bucket, epoch: EPOCH, now: 1_700_000_002_000 }, twilioIstek('Body=iyi'));
@@ -218,6 +222,138 @@ test('kalıcı ret (4xx) ve bozuk kayıt: bırakılır, bildirilir, kuyruk tıka
   assert.equal(ozet.bozuk, 1);
   assert.equal(ozet.gonderildi, 1, 'tek bir kalıcı ret sıradakini engellememeli');
   assert.deepEqual(bildirimler.sort(), ['bozuk', 'reddedildi']);
+  // Kuyruk boş; iki kayıt içerikleriyle karantinada, mühürler silinmiş
+  const kalan = [...bucket.store.keys()].sort();
+  assert.equal(kalan.length, 2);
+  assert.ok(kalan.every((k) => k.startsWith('e3/webhook-tampon-red/')), kalan.join());
+  assert.equal(bucket.store.get(karantinaAnahtari(EPOCH, recordKey(EPOCH, 1_700_000_001_000, 'f'.repeat(64)))).value, '{bozuk');
+  const red = parseRecord(await (await bucket.get(kalan[0])).text());
+  assert.equal(new TextDecoder().decode(recordBody(red)), 'Body=red');
+});
+
+test('kuyruğun başındaki 30 kalıcı ret arkadaki gerçek mesajı bekletmez: aynı turda teslim edilir (G2-03)', async () => {
+  const bucket = fakeBucket();
+  for (let i = 0; i < 30; i++) {
+    await spoolWebhook({ bucket, epoch: EPOCH, now: 1_700_000_000_000 + i }, twilioIstek(`Body=cop${i}`, '/api/v1/webhooks/wa/uydurma-belirtec'));
+  }
+  await spoolWebhook({ bucket, epoch: EPOCH, now: 1_700_000_100_000 }, twilioIstek('Body=siparis'));
+  const uyarilar = [];
+  const teslim = [];
+  const ozet = await runDrain({
+    bucket,
+    epoch: EPOCH,
+    uyar: (olay, ayrinti) => uyarilar.push([olay, ayrinti]),
+    gonder: async (istek) => {
+      if (istek.url.includes('uydurma')) return new Response(null, { status: 404 });
+      teslim.push(await istek.text());
+      return new Response(null, { status: 200 });
+    },
+  });
+  assert.deepEqual(teslim, ['Body=siparis']);
+  assert.equal(ozet.reddedildi, 30);
+  assert.equal(ozet.gonderildi, 1);
+  assert.equal(ozet.kalan, 0);
+  assert.equal(ozet.dahaVar, false);
+  assert.equal([...bucket.store.keys()].filter((k) => k.startsWith(spoolDir(EPOCH))).length, 0);
+  // 30 ret tek uyarı üretir ve belirteç sızmaz
+  assert.equal(uyarilar.length, 1);
+  assert.equal(uyarilar[0][0], 'webhook_drain_reddedildi');
+  assert.equal(uyarilar[0][1].reddedildi, 30);
+  assert.equal(JSON.stringify(uyarilar).includes('uydurma'), false);
+});
+
+test('429 ve 408 geçicidir: kayıt karantinaya ALINMAZ, tur durur', async () => {
+  for (const status of [408, 429]) {
+    const bucket = fakeBucket();
+    await spoolWebhook({ bucket, epoch: EPOCH, now: 1_700_000_000_000 }, twilioIstek());
+    const ozet = await drainSpool({ bucket, epoch: EPOCH, teslim: async () => ({ ok: false, status }) });
+    assert.equal(ozet.durdu, true);
+    assert.equal(ozet.kalan, 1);
+    assert.equal(bucket.store.size, 2);
+  }
+});
+
+test('tur süresi dolunca yeni kayda başlanmaz, kalan sonraki tura bırakılır', async () => {
+  const bucket = fakeBucket();
+  for (let i = 0; i < 5; i++) await spoolWebhook({ bucket, epoch: EPOCH, now: 1_700_000_000_000 + i }, twilioIstek(`Body=${i}`));
+  let saat = 0;
+  const ozet = await drainSpool({
+    bucket,
+    epoch: EPOCH,
+    sureMs: 1_000,
+    simdi: () => saat,
+    teslim: async () => {
+      saat += 600;
+      return { ok: true, status: 200 };
+    },
+  });
+  assert.equal(ozet.gonderildi, 2);
+  assert.equal(ozet.kalan, 3);
+  assert.equal(ozet.dahaVar, true);
+});
+
+test('karantina kaydı yazılamazsa asıl kayıt silinmez', async () => {
+  const bucket = fakeBucket();
+  await spoolWebhook({ bucket, epoch: EPOCH, now: 1_700_000_000_000 }, twilioIstek());
+  bucket.put = async () => {
+    throw new Error('R2 yazılamıyor');
+  };
+  await assert.rejects(() => drainSpool({ bucket, epoch: EPOCH, teslim: async () => ({ ok: false, status: 404 }) }));
+  assert.equal(bucket.store.size, 2);
+});
+
+test('karantina 30 gün sonra temizlenir; bekleyen kayda, yedeğe ve taze karantinaya dokunulmaz', async () => {
+  const GUN = 86_400_000;
+  const simdi = 100 * GUN;
+  const nesneler = new Map([
+    ['e3/webhook-tampon-red/eski.json', simdi - 31 * GUN],
+    ['e2/webhook-tampon-red/eski.json', simdi - 90 * GUN],
+    ['e3/webhook-tampon-red/taze.json', simdi - GUN],
+    ['e3/webhook-tampon/bekleyen.json', simdi - 90 * GUN],
+    ['e3/db/son.dump', simdi - 90 * GUN],
+  ]);
+  const kova = {
+    async list({ prefix = '', delimiter }) {
+      const keys = [...nesneler.keys()].filter((k) => k.startsWith(prefix));
+      if (delimiter) return { objects: [], delimitedPrefixes: [...new Set(keys.map((k) => `${k.split('/')[0]}/`))], truncated: false };
+      return { objects: keys.map((key) => ({ key, uploaded: new Date(nesneler.get(key)) })), truncated: false };
+    },
+    async delete(keys) {
+      for (const k of keys) nesneler.delete(k);
+    },
+  };
+  assert.equal(await karantinayiTemizle(kova, simdi), 2);
+  assert.deepEqual([...nesneler.keys()], ['e3/webhook-tampon-red/taze.json', 'e3/webhook-tampon/bekleyen.json', 'e3/db/son.dump']);
+});
+
+test('tampona yalnız gerçek webhook uçları alınır; ortak belirteç yanlışsa alınmaz', () => {
+  const esit = (a, b) => a === b;
+  const karar = (yol, ...b) => tamponKarari(yol, b.length ? b[0] : 'gizlibelirtec123', esit);
+  assert.equal(karar(YOL), 'yaz');
+  assert.equal(karar('/api/v1/webhooks/wa/shared/yanlis'), 'yanlis_belirtec');
+  assert.equal(karar('/api/v1/webhooks/wa/shared/yanlis', undefined), 'yaz', 'secret yoksa kararı container verir');
+  assert.equal(karar('/api/v1/webhooks/wa/isletme-belirteci_123'), 'yaz', 'işletmenin kendi numarası');
+  for (const yol of ['/api/v1/webhooks/', '/api/v1/webhooks/baska/x', '/api/v1/webhooks/wa/', '/api/v1/webhooks/wa/shared', '/api/v1/webhooks/wa/kisa', '/api/v1/webhooks/wa/a/b/c', '/api/v1/webhooks/wa/bos%20luklu-belirtec', '/api/v1/webhooks/wa/%E0%A4%A']) {
+    assert.equal(karar(yol), 'bilinmeyen_yol', yol);
+  }
+});
+
+test('gövde sınırı: büyük content-length okunmadan, parçalı büyük gövde sınırda reddedilir', async () => {
+  const url = 'https://ornek.test/api/v1/webhooks/wa/x';
+  const buyuk = new Request(url, { method: 'POST', body: 'x', headers: { 'content-length': String(MAX_SPOOL_BYTES + 1) } });
+  assert.equal(await sinirliGovde(buyuk), null);
+  assert.equal(buyuk.bodyUsed, false, 'gövde hiç okunmamalı');
+  let uretilen = 0;
+  const akis = new ReadableStream({
+    pull(c) {
+      uretilen++;
+      c.enqueue(new Uint8Array(100_000));
+    },
+  });
+  assert.equal(await sinirliGovde(new Request(url, { method: 'POST', body: akis, duplex: 'half' })), null);
+  assert.ok(uretilen < 20, `sınırdan sonra okumaya devam etti (${uretilen})`);
+  const kucuk = await sinirliGovde(new Request(url, { method: 'POST', body: TWILIO_BODY }));
+  assert.equal(new TextDecoder().decode(kucuk), TWILIO_BODY);
 });
 
 test('boşaltma turu batch sınırını aşmaz ve kalanı bildirir', async () => {
@@ -225,10 +361,14 @@ test('boşaltma turu batch sınırını aşmaz ve kalanı bildirir', async () =>
   for (let i = 0; i < 5; i++) {
     await spoolWebhook({ bucket, epoch: EPOCH, now: 1_700_000_000_000 + i * 1000 }, twilioIstek(`Body=${i}`));
   }
-  const ozet = await drainSpool({ bucket, epoch: EPOCH, limit: 2, teslim: async () => ({ ok: true, status: 200 }) });
+  const ozet = await drainSpool({ bucket, epoch: EPOCH, limit: 2, sureMs: 0, teslim: async () => ({ ok: true, status: 200 }) });
   assert.equal(ozet.bulundu, 2);
   assert.equal(ozet.gonderildi, 2);
   assert.equal(ozet.dahaVar, true);
+  // Süre varken aynı tur kalanı da alır
+  const devam = await drainSpool({ bucket, epoch: EPOCH, limit: 2, teslim: async () => ({ ok: true, status: 200 }) });
+  assert.equal(devam.gonderildi, 3);
+  assert.equal(devam.dahaVar, false);
 });
 
 test('geri verilen istek: yol, imza başlığı, istemci IP\'si ve paylaşılan sır taşınır', async () => {
@@ -338,6 +478,8 @@ test('uyarı gövdesi: kaynak/olay/zaman; adres yoksa gönderilmez, hata akış�
     olay: 'container_baslatilamadi',
     zaman: '2023-11-14T22:13:20.000Z',
     ayrinti: { durum: 503 },
+    text: 'Yemek Gelsin: Site başlatılamadı, müşteriler siteye ulaşamıyor olabilir (container_baslatilamadi; durum=503)',
+    content: 'Yemek Gelsin: Site başlatılamadı, müşteriler siteye ulaşamıyor olabilir (container_baslatilamadi; durum=503)',
   });
 });
 
@@ -468,5 +610,7 @@ test('yedek_eskidi uyarısı ayrı bir olay türüdür ve yaşı taşır', async
     olay: 'yedek_eskidi',
     zaman: '2023-11-14T22:13:20.000Z',
     ayrinti: { kaynak: 'yedek_gozcusu', yasSn: 11_000, esikSn: 900 },
+    text: 'Yemek Gelsin: Veritabanı yedeği alınamıyor (yedek_eskidi; kaynak=yedek_gozcusu, yasSn=11000, esikSn=900)',
+    content: 'Yemek Gelsin: Veritabanı yedeği alınamıyor (yedek_eskidi; kaynak=yedek_gozcusu, yasSn=11000, esikSn=900)',
   });
 });

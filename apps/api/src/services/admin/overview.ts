@@ -1,7 +1,7 @@
 // Kontrol paneli (05 A-02): "şu an ne bozuk" ve "iş nasıl gidiyor". Test siparişleri hariç (05 §A.5).
 
 import type { AdminOverview } from '@siparis/core/admin/contracts';
-import { LIFECYCLE_STAGES, type LifecycleStage } from '@siparis/core';
+import { LIFECYCLE_STAGES, type BillingPeriod, type LifecycleStage, type PlanCode } from '@siparis/core';
 import type { Database } from '@siparis/db';
 import type { Config } from '../../config';
 import { emailChannelSummary } from '../account-email/index';
@@ -17,7 +17,7 @@ export const RETENTION_STALE_HOURS = 48;
 
 export async function loadOverview(
   db: Database,
-  config: Pick<Config, 'NODE_ENV' | 'DEPLOY_ENV' | 'EMAIL_PROVIDER'>,
+  config: Pick<Config, 'NODE_ENV' | 'DEPLOY_ENV' | 'EMAIL_PROVIDER' | 'TENANT_DELETION_ENABLED'>,
   now: Date = new Date(),
 ): Promise<AdminOverview> {
   const nowIso = now.toISOString();
@@ -138,6 +138,7 @@ export async function loadOverview(
       alert: retentionStale || retentionError !== null,
     },
     email: await emailChannelSummary(db, config, now),
+    billing: await loadBillingWork(db, config.TENANT_DELETION_ENABLED, nowIso),
     alerts: {
       missedOrders: missed.map((m) => ({
         orderId: m.id,
@@ -173,5 +174,65 @@ export async function loadOverview(
         createdAt: iso(l.created_at),
       })),
     },
+  };
+}
+
+/** Abonelik işleri (A-08): elle yürüyen tahsilatın iş listesi. Demo işletmeler sayılmaz. */
+async function loadBillingWork(db: Database, deletionEnabled: boolean, nowIso: string): Promise<AdminOverview['billing']> {
+  type Row = { id: string; name: string; stage: LifecycleStage; at: string };
+  const requests = await rows<{ id: string; name: string; plan_code: PlanCode; billing_period: BillingPeriod; gross_kurus: number; at: string }>(
+    db,
+    sql`select t.id, t.name, r.plan_code, r.billing_period, r.gross_kurus, r.created_at as at
+          from subscription_requests r join tenants t on t.id = r.tenant_id
+         where r.status = 'pending' order by r.created_at limit 20`,
+  );
+  const trials = await rows<Row>(
+    db,
+    sql`select t.id, t.name, t.lifecycle_stage as stage, t.trial_ends_at as at
+          from tenants t
+         where not t.is_demo and t.data_deleted_at is null
+           and t.trial_ends_at <= ${nowIso}::timestamptz + interval '7 days'
+           and t.lifecycle_stage in ('onboarding', 'trial', 'read_only')
+           and not exists (select 1 from subscriptions s where s.tenant_id = t.id
+                             and (s.current_period_end is not null or s.cancel_at is not null or s.status = 'active'))
+         order by t.trial_ends_at desc limit 20`,
+  );
+  const periods = await rows<Row>(
+    db,
+    sql`select t.id, t.name, t.lifecycle_stage as stage, s.current_period_end as at
+          from subscriptions s join tenants t on t.id = s.tenant_id
+         where not t.is_demo and s.status <> 'cancelled' and s.cancel_at is null
+           and s.current_period_end <= ${nowIso}::timestamptz + interval '7 days'
+         order by s.current_period_end limit 20`,
+  );
+  const cancels = await rows<Row>(
+    db,
+    sql`select t.id, t.name, t.lifecycle_stage as stage, s.cancel_at as at
+          from subscriptions s join tenants t on t.id = s.tenant_id
+         where s.cancel_at is not null and t.lifecycle_stage <> 'churned'
+         order by s.cancel_at limit 20`,
+  );
+  const deletions = await rows<Row>(
+    db,
+    sql`select id, name, lifecycle_stage as stage, data_deletion_at as at
+          from tenants
+         where data_deleted_at is null and data_deletion_at <= ${nowIso}::timestamptz + interval '30 days'
+         order by data_deletion_at limit 20`,
+  );
+  const ends = (r: Row) => ({ tenantId: r.id, tenantName: r.name, stage: r.stage, endsAt: iso(r.at) });
+  return {
+    planRequests: requests.map((r) => ({
+      tenantId: r.id,
+      tenantName: r.name,
+      planCode: r.plan_code,
+      billingPeriod: r.billing_period,
+      grossKurus: Number(r.gross_kurus),
+      createdAt: iso(r.at),
+    })),
+    trialsEnding: trials.map(ends),
+    periodsEnding: periods.map(ends),
+    cancellations: cancels.map((r) => ({ tenantId: r.id, tenantName: r.name, cancelAt: iso(r.at) })),
+    dataDeletions: deletions.map((r) => ({ tenantId: r.id, tenantName: r.name, deletionAt: iso(r.at) })),
+    deletionEnabled,
   };
 }

@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
-import type { BranchPatch, BranchSettings } from '@siparis/core/settings/contracts';
+import { BUSINESS_DAY_CUTOFFS, type BranchPatch, type BranchSettings } from '@siparis/core/settings/contracts';
 import { PREP_MINUTES_LIMITS } from '@siparis/core/settings/validation';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { errorMessage } from '@/lib/api';
@@ -25,6 +26,7 @@ interface FormState {
   acceptsPickup: boolean;
   pickupMinTl: string;
   prep: string;
+  businessDayCutoff: string;
   usePreparingStep: boolean;
 }
 
@@ -41,6 +43,7 @@ function fromBranch(b: BranchSettings): FormState {
     acceptsPickup: b.acceptsPickup,
     pickupMinTl: String(b.pickupMinOrderKurus / 100).replace('.', ','),
     prep: String(b.defaultPrepMinutes),
+    businessDayCutoff: b.businessDayCutoff,
     usePreparingStep: b.usePreparingStep,
   };
 }
@@ -67,6 +70,7 @@ function toPatch(f: FormState, b: BranchSettings): BranchPatch {
   if (Number.isFinite(pickupMin) && pickupMin !== b.pickupMinOrderKurus) p.pickupMinOrderKurus = pickupMin;
   const prep = Number(f.prep);
   if (Number.isInteger(prep) && prep !== b.defaultPrepMinutes) p.defaultPrepMinutes = prep;
+  if (f.businessDayCutoff !== b.businessDayCutoff) p.businessDayCutoff = f.businessDayCutoff as BranchPatch['businessDayCutoff'];
   if (f.usePreparingStep !== b.usePreparingStep) p.usePreparingStep = f.usePreparingStep;
   return p;
 }
@@ -164,6 +168,16 @@ export function BranchForm({ onSaved }: { onSaved?: () => void }) {
           label='"Hazırlanıyor" adımını kullan'
           description="Açıksa siparişler Onaylandı → Hazırlanıyor → Hazır adımlarından geçer."
         />
+      </Section>
+
+      <Section title="Gün sonu" description="Raporlar ve kasa özeti bu saatte kapanır. Bu saatten önceki siparişler bir önceki güne yazılır.">
+        <Field label="Gün sonu saati" hint="Kapanıştan sonra, açılıştan önce bir saat seçin." error={errors.businessDayCutoff} className="max-w-xs">
+          <Select
+            value={form.businessDayCutoff}
+            onChange={(e) => set('businessDayCutoff', e.target.value)}
+            options={BUSINESS_DAY_CUTOFFS.map((c) => ({ value: c, label: c.replace(':', '.') }))}
+          />
+        </Field>
       </Section>
 
       <SaveBar dirty={dirty} saving={update.isPending} onReset={() => setForm(fromBranch(q.data))} />

@@ -8,12 +8,15 @@
 // Burada: registerJobHandler(type, handler), registerCron({...}) ve onOrderTransition/onOrderCreated abonelikleri.
 // Bu fonksiyon hem API hem worker sürecinde çağrılır; kayıtlar ada göre tekildir (tekrar çağrı güvenli).
 
-import { branches, orders, type Database } from '@siparis/db';
-import { and, eq, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { branches, orders, retentionRuns, type Database } from '@siparis/db';
+import { and, eq, gt, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { alert, type AlertContext } from '../../lib/alert';
 import { enqueueJob, generationKey, registerCron, registerJobHandler } from '../../lib/jobs';
 import { EMAIL_OUTBOX_MINUTES, runEmailOutbox } from '../../services/account-email/index';
+import { syncOpsAlertRecipient } from '../../services/admin/ops-alert';
 import { runAccountEmails } from '../../services/account-email/schedule';
+import { runSubscriptionWatch, SUBSCRIPTION_WATCH_AT } from '../../services/admin/billing';
+import { runTenantOffboarding, syncAllDataDeletionDates } from '../../services/admin/offboarding';
 import { enforceTrialEnds, TRIAL_WATCH_AT } from '../../services/admin/trial';
 import { testConnection } from '../../services/admin/wa-setup';
 import { CANARY_RUN_JOB, CANARY_VERIFY_JOB, createCanaryOrder, runCanaryTick, verifyCanaryOrder } from '../../services/canary/index';
@@ -21,12 +24,13 @@ import { checkSmsAccount, probeSmsAccountIfNeeded, syncSmsReports } from '../../
 import { detectWabaQuotaPressure, parseMessagingLimit } from '../../services/messaging/waba-quota';
 import { alarmDedupeKey, normalizeAlarmPolicy, planAlarmSteps } from '../../services/orders/alarm-policy';
 import { runOnboardingPublish } from '../../services/onboarding/index';
+import { cleanupOrphanUploads } from '../../services/menu/uploads-cleanup';
 import { detectOfflinePanels } from '../../services/push/presence';
-import { emitBranchState } from '../../services/settings/branch';
+import { backfillBusyUntil, emitBranchState } from '../../services/settings/branch';
 import { SmsSendError } from '../../sms/errors';
 
 /**
- * Süresi dolan duraklatmalar (14 §7.1 branch.state): `paused_until` geçmiş şubelerde duraklatmayı temizler ve
+ * Süresi dolan duraklatma ve "Yoğunum" (14 §7.1 branch.state): `paused_until` geçmiş şubelerde duraklatmayı temizler ve
  * aynı transaction'da güncel sipariş alma durumunu `branch.state` olarak yayınlar (panel üst çubuğu "Duraklatıldı"da
  * kalmasın). `paused_until` dolu + geçmiş = henüz yayınlanmamış; temizlenince tekrar yayınlanmaz (idempotent).
  * Koşullu güncelleme: bu arada yeniden duraklatılan (gelecek tarihli) şubeye dokunulmaz. Sürüm (`version`)
@@ -51,7 +55,28 @@ export async function publishExpiredPauses(db: Database, now: Date = new Date())
     });
     if (done) published++;
   }
-  return published;
+  return published + (await publishExpiredBusy(db, now));
+}
+
+/** Süresi dolan "Yoğunum" sıfırlanır ve panele duyurulur; bitişi olmayan eski kayda bugünün kapanışı yazılır. */
+async function publishExpiredBusy(db: Database, now: Date): Promise<number> {
+  const open = await db.select().from(branches).where(and(gt(branches.busyExtraMinutes, 0), isNull(branches.busyUntil)));
+  for (const b of open) await backfillBusyUntil(db, b, now);
+  const due = await db.select({ id: branches.id }).from(branches).where(lte(branches.busyUntil, now));
+  let n = 0;
+  for (const { id } of due) {
+    await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(branches)
+        .set({ busyExtraMinutes: 0, busyUntil: null })
+        .where(and(eq(branches.id, id), lte(branches.busyUntil, now)))
+        .returning();
+      if (!row) return;
+      await emitBranchState(tx, row, now);
+      n++;
+    });
+  }
+  return n;
 }
 
 // ---------------------------------------------------------------------------
@@ -312,9 +337,15 @@ export function registerCronJobs(): void {
   // Kurulum hatırlatması ve deneme süresi e-postaları (14 §12.6, §12.8): saatte bir, yalnız 10:00–19:59 İstanbul
   registerJobHandler('cron.account_emails', async (_payload, { db, config, log }) => {
     const r = await runAccountEmails({ db, config, log });
-    if (r.setupReminder || r.trialEnding || r.trialEnded) log.info(r, 'hesap e-postaları kutuya yazıldı');
+    if (Object.values(r).some(Boolean)) log.info(r, 'hesap e-postaları kutuya yazıldı');
   });
   registerCron({ name: 'account_emails', type: 'cron.account_emails', schedule: { everyMinutes: 60 } });
+
+  // Kritik uyarının e-posta alıcısı (18 §5): yönetici adresini doğrular ya da değiştirirse Worker en geç bir saatte öğrenir
+  registerJobHandler('cron.ops_alert_recipient', async (_payload, { db, config, log }) => {
+    await syncOpsAlertRecipient({ db, config, log });
+  });
+  registerCron({ name: 'ops_alert_recipient', type: 'cron.ops_alert_recipient', schedule: { everyMinutes: 60 } });
 
   // Kendiliğinden yayın (14 §12.6; 00 §12a madde 12): sahibi onay vermiş işletme son eksik tamamlanınca yayına çıkar
   registerJobHandler('cron.onboarding_publish', async (_payload, { db, config, log }) => {
@@ -454,6 +485,75 @@ export function registerCronJobs(): void {
     );
   });
   registerCron({ name: 'trial_watch', type: 'cron.trial_watch', schedule: { dailyAt: TRIAL_WATCH_AT } });
+
+  // Abonelik takvimi (00 §9): vadesi gelen iptaller, ödeme gecikmesi basamakları, veri silme tarihleri ve (yalnız
+  // TENANT_DELETION_ENABLED=1 iken) ayrılan işletmenin verisinin silinmesi. Sıra önemlidir: silme en sonda, güncel
+  // aşamaya bakarak. İşletme adı uyarıya yazılmaz.
+  registerJobHandler('cron.subscription_watch', async (_payload, { db, config, log }) => {
+    const r = await runSubscriptionWatch(db);
+    const dated = await syncAllDataDeletionDates(db, new Date());
+    const offboarding = await runTenantOffboarding({ db, log, enabled: config.TENANT_DELETION_ENABLED });
+    const n = (status: string) => offboarding.filter((o) => o.status === status).length;
+    const moved = r.churned.length + r.pastDue.length + r.readOnly.length + r.suspended.length;
+    if (moved || dated || offboarding.length) log.warn({ ...r, dated, offboarding }, 'abonelik takvimi uygulandı');
+    if (moved) {
+      alert(
+        { log, config },
+        {
+          kind: 'subscription_watch',
+          severity: 'warning',
+          message:
+            `Abonelik takvimi: ${r.pastDue.length} işletmenin ödemesi gecikti, ${r.readOnly.length} işletmede sipariş alma durdu, ` +
+            `${r.suspended.length} işletme askıya alındı, ${r.churned.length} işletme iptal ile kapandı.`,
+          data: { tenantIds: [...r.pastDue, ...r.readOnly, ...r.suspended, ...r.churned].slice(0, 10) },
+          dedupeKey: 'subscription_watch',
+        },
+      );
+    }
+    if (n('deleted') || n('dry_run')) {
+      alert(
+        { log, config },
+        {
+          kind: 'tenant_offboarding',
+          severity: 'warning',
+          message: n('deleted')
+            ? `Ayrılan ${n('deleted')} işletmenin verisi silindi (imha tutanağında).`
+            : `Verisinin silinme günü gelen ${n('dry_run')} işletme var. Silme kapalı olduğu için hiçbir şey silinmedi (TENANT_DELETION_ENABLED).`,
+          data: { tenantIds: offboarding.filter((o) => o.status !== 'blocked').map((o) => o.tenantId).slice(0, 10) },
+          dedupeKey: 'tenant_offboarding',
+        },
+      );
+    }
+  });
+  registerCron({ name: 'subscription_watch', type: 'cron.subscription_watch', schedule: { dailyAt: SUBSCRIPTION_WATCH_AT } });
+
+  // -------------------------------------------------------------------------
+  // Kullanılmayan yüklemeler (services/menu/uploads-cleanup.ts): günde bir; sonuç imha tutanağına yazılır.
+  registerJobHandler('cron.uploads_cleanup', async (_payload, { db, config, log }) => {
+    const startedAt = new Date();
+    const res = await cleanupOrphanUploads(db, config.uploadDirAbs);
+    const finishedAt = new Date();
+    await db.insert(retentionRuns).values({
+      jobName: 'retention.uploads',
+      affectedCount: res.deletedFiles,
+      startedAt,
+      finishedAt,
+      durationMs: Math.max(0, finishedAt.getTime() - startedAt.getTime()),
+      error: res.halted ? `durduruldu: ${res.orphanSets}/${res.sets} görsel kümesi kullanılmıyor görünüyor` : null,
+    });
+    log.info(res, 'kullanılmayan yükleme temizliği');
+    if (!res.halted) return;
+    alert(
+      { log, config },
+      {
+        kind: 'uploads_cleanup_halted',
+        severity: 'warning',
+        message: `Görsel temizliği durduruldu: ${res.sets} görselin ${res.orphanSets} tanesi kullanılmıyor görünüyor (beklenenden çok). Hiçbir dosya silinmedi. docs/17 §2.6`,
+        data: { sets: res.sets, orphanSets: res.orphanSets },
+      },
+    );
+  });
+  registerCron({ name: 'uploads_cleanup', type: 'cron.uploads_cleanup', schedule: { dailyAt: '03:40' } });
 
   // -------------------------------------------------------------------------
   // Sentetik canary (06 §7.10; denetim H4 / iş 3.6). Tur dakikada bir koşar ama şube başına dilim 15 dk'dır

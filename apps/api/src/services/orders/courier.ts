@@ -2,7 +2,7 @@
 // olay günlüğüne yazılması ve "teslim edilemedi" bildirimi. Kurallar `@siparis/core/orders/delivery` içinde saftır;
 // burada yalnız veritabanı ve hata kodları var.
 
-import type { CourierCollectedPaymentMethod, MealCardBrand } from '@siparis/core';
+import type { CourierCollectedPaymentMethod, MealCardBrand, PaymentMethod } from '@siparis/core';
 import {
   courierCanChangePayment,
   courierPaymentMethods,
@@ -32,19 +32,27 @@ export async function loadOrderBranch(db: Database, order: OrderRow): Promise<Br
   return b;
 }
 
-/** Siparişlerin şubelerinin ödeme ayarları (liste DTO'su için; tenant süzgeciyle). */
+export type CourierBranch = Pick<BranchRow, 'paymentMethods' | 'mealCardBrands' | 'city' | 'district'>;
+
+/** Siparişlerin şubelerinin ödeme ayarları ve yeri (liste DTO'su için; tenant süzgeciyle). */
 export async function loadBranchPaymentMap(
   db: Database,
   tenantId: string,
   branchIds: string[],
-): Promise<Map<string, Pick<BranchRow, 'paymentMethods' | 'mealCardBrands'>>> {
-  const map = new Map<string, Pick<BranchRow, 'paymentMethods' | 'mealCardBrands'>>();
+): Promise<Map<string, CourierBranch>> {
+  const map = new Map<string, CourierBranch>();
   if (!branchIds.length) return map;
   const rows = await db
-    .select({ id: branches.id, paymentMethods: branches.paymentMethods, mealCardBrands: branches.mealCardBrands })
+    .select({
+      id: branches.id,
+      paymentMethods: branches.paymentMethods,
+      mealCardBrands: branches.mealCardBrands,
+      city: branches.city,
+      district: branches.district,
+    })
     .from(branches)
     .where(and(eq(branches.tenantId, tenantId), inArray(branches.id, branchIds)));
-  for (const r of rows) map.set(r.id, { paymentMethods: r.paymentMethods, mealCardBrands: r.mealCardBrands });
+  for (const { id, ...branch } of rows) map.set(id, branch);
   return map;
 }
 
@@ -80,11 +88,18 @@ export function resolveCourierPayment(
 
 /**
  * Ödeme yöntemi değişikliğini olay günlüğüne yazar (denetim H10: eski değer kaybolmasın). İşletme bunu panel
- * zaman çizelgesinde görür; gün sonu kasa raporundaki kurye kırılımı buradan denetlenebilir.
+ * zaman çizelgesinde görür; gün sonu kasa raporundaki kurye kırılımı buradan denetlenebilir. Panelden yapılan düzeltme
+ * (04 §4.12) aynı olayı `by: 'panel'` ile yazar.
  */
 export async function recordPaymentMethodChange(
   tx: Database,
-  input: { order: OrderRow; patch: CourierPaymentPatch; actorUserId: string; now: Date },
+  input: {
+    order: OrderRow;
+    patch: { paymentMethod: PaymentMethod; mealCardBrand: MealCardBrand | null };
+    actorUserId: string;
+    now: Date;
+    by?: 'courier' | 'panel';
+  },
 ): Promise<void> {
   await tx.insert(orderEvents).values({
     tenantId: input.order.tenantId,
@@ -95,7 +110,7 @@ export async function recordPaymentMethodChange(
     // reason: panel zaman çizelgesinde gösterilen YENİ yöntem; eski değer `data`da (olay DTO'su `data` taşımıyor)
     reason: input.patch.paymentMethod,
     data: {
-      by: 'courier',
+      by: input.by ?? 'courier',
       from: input.order.paymentMethod,
       to: input.patch.paymentMethod,
       fromMealCardBrand: input.order.mealCardBrand ?? null,
@@ -153,6 +168,27 @@ export async function recordDeliveryFailure(
     type: 'order.updated',
     payload: { order: summary, change: 'delivery_failed', from: null, to: null, reason: input.reason, attempts },
   });
+}
+
+/** Bu kuryenin aynı anda bildirdiği kayıt var mı: yanıtı yolda kaybolan bildirim yeniden gönderilince ikinci deneme yazılmaz. */
+export async function deliveryFailureRecorded(
+  tx: Database,
+  input: { order: OrderRow; reason: DeliveryFailureReason; actorUserId: string; at: Date },
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: orderDeliveryAttempts.id })
+    .from(orderDeliveryAttempts)
+    .where(
+      and(
+        eq(orderDeliveryAttempts.tenantId, input.order.tenantId),
+        eq(orderDeliveryAttempts.orderId, input.order.id),
+        eq(orderDeliveryAttempts.courierUserId, input.actorUserId),
+        eq(orderDeliveryAttempts.reason, input.reason),
+        eq(orderDeliveryAttempts.createdAt, input.at),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
 }
 
 export interface DeliveryFailureInfo {

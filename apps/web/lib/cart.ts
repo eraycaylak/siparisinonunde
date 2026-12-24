@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { CartItem } from '@siparis/core/contracts/store';
+import { MAX_ITEM_QUANTITY } from '@siparis/core/pricing';
 
 export interface CartLine extends CartItem {
   /** Aynı ürün + aynı seçenekler + aynı not → aynı satır. */
@@ -18,6 +19,10 @@ export interface CartLine extends CartItem {
   optionLabels: string[];
   imageUrl?: string | null;
 }
+
+/** Satır başına adet sınırı sunucuyla aynıdır (cartItemSchema); aşan satır fiyatlanamaz ve sipariş verilemez. */
+export const QUANTITY_LIMIT_TEXT = `Bir üründen en çok ${MAX_ITEM_QUANTITY} adet eklenebilir. Daha fazlası için işletmeyi arayın.`;
+const capQuantity = (n: number) => Math.max(0, Math.min(MAX_ITEM_QUANTITY, Math.trunc(Number(n) || 0)));
 
 type CartState = { lines: CartLine[]; updatedAt: number };
 
@@ -38,7 +43,7 @@ function read(slug: string): CartState {
     const raw = typeof window !== 'undefined' ? window.localStorage.getItem(storageKey(slug)) : null;
     if (raw) {
       const parsed = JSON.parse(raw) as CartState;
-      if (Array.isArray(parsed?.lines)) state = { lines: parsed.lines, updatedAt: parsed.updatedAt ?? 0 };
+      if (Array.isArray(parsed?.lines)) state = { lines: parsed.lines.map((l) => ({ ...l, quantity: capQuantity(l.quantity) })).filter((l) => l.quantity > 0), updatedAt: parsed.updatedAt ?? 0 };
     }
   } catch {
     state = EMPTY;
@@ -84,7 +89,8 @@ export interface UseCart {
   count: number;
   /** Gösterim amaçlı ara toplam (kuruş). */
   subtotalKurus: number;
-  add(line: Omit<CartLine, 'key'>): void;
+  /** Satırı ekler. Dönüş: adet sınıra takıldı mı (çağıran `QUANTITY_LIMIT_TEXT` gösterir). */
+  add(line: Omit<CartLine, 'key'>): boolean;
   setQuantity(key: string, quantity: number): void;
   remove(key: string): void;
   clear(): void;
@@ -108,11 +114,11 @@ export function useCart(slug: string): UseCart {
   const add = useCallback<UseCart['add']>(
     (line) => {
       const key = lineKey(line);
-      const lines = [...read(slug).lines];
-      const existing = lines.find((l) => l.key === key);
-      if (existing) existing.quantity = Math.min(99, existing.quantity + line.quantity);
-      else lines.push({ ...line, key });
-      write(slug, lines.map((l) => ({ ...l })));
+      const { lines } = read(slug);
+      const wanted = (lines.find((l) => l.key === key)?.quantity ?? 0) + line.quantity;
+      const quantity = capQuantity(wanted);
+      write(slug, lines.some((l) => l.key === key) ? lines.map((l) => (l.key === key ? { ...l, quantity } : l)) : [...lines, { ...line, quantity, key }]);
+      return quantity < wanted;
     },
     [slug],
   );
@@ -120,7 +126,7 @@ export function useCart(slug: string): UseCart {
   const setQuantity = useCallback<UseCart['setQuantity']>(
     (key, quantity) => {
       const lines = read(slug)
-        .lines.map((l) => (l.key === key ? { ...l, quantity: Math.max(0, Math.min(99, quantity)) } : l))
+        .lines.map((l) => (l.key === key ? { ...l, quantity: capQuantity(quantity) } : l))
         .filter((l) => l.quantity > 0);
       write(slug, lines);
     },

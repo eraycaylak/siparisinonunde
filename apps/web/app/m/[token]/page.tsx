@@ -6,7 +6,8 @@ import { buttonVariants } from '@/components/ui/button';
 import { menuLinkTarget, resolveMenuLink } from '@/lib/menu-link';
 
 // Kısa menü bağlantısı (WhatsApp mesajındaki yemekgelsin.net/m/<token>): dükkanın vitrinine yönlendirir; token vitrinde
-// oturuma çevrilir. Süresi dolmuşsa (2 saat) nötr bir bilgi gösterilir. Arama motorlarına kapalı.
+// oturuma çevrilir (süresi dolmuşsa vitrin yine açılır, müşteri siparişini son adımda onaylar). Dükkan bulunamazsa nötr bir bilgi
+// gösterilir. Arama motorlarına kapalı.
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
@@ -24,8 +25,8 @@ export default async function Page({ params }: { params: Promise<{ token: string
       <span className="flex size-16 items-center justify-center rounded-full bg-surface text-fg-muted">
         <Clock aria-hidden className="size-8" />
       </span>
-      <h1 className="text-2xl font-bold text-fg">Bu bağlantının süresi doldu</h1>
-      <p className="max-w-md text-lg text-fg-muted">Menü bağlantısı 2 saat geçerlidir. Yeni bağlantı için işletmeye WhatsApp’tan yeniden yazmanız yeterli.</p>
+      <h1 className="text-2xl font-bold text-fg">Menü bağlantısı açılamadı</h1>
+      <p className="max-w-md text-lg text-fg-muted">Bağlantı geçersiz ya da çok eski. Yeni bağlantı için işletmeye WhatsApp’tan yazmanız yeterli.</p>
       <Link href="/" className={buttonVariants({ variant: 'secondary', size: 'lg' })}>
         Ana sayfa
       </Link>

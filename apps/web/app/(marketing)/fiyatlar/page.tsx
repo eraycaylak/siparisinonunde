@@ -11,7 +11,7 @@ import { PricingCards } from '@/components/marketing/pricing-cards';
 import { Section } from '@/components/marketing/section';
 import { FAQ } from '@/lib/faq';
 import { FOUNDER_DISCOUNT, FOUNDER_MONTHS, FOUNDER_SLOTS, PLANS, TRIAL_DAYS, VAT_RATE } from '@/lib/plans';
-import { SITE_NAME, getSiteUrl } from '@/lib/site';
+import { SITE_NAME, WA_DEFAULT_TEXT, getSiteUrl } from '@/lib/site';
 
 export const metadata: Metadata = pageMetadata({
   title: 'Fiyatlar',
@@ -60,13 +60,12 @@ export default function PricingPage() {
             Fiyatlara KDV (%{VAT_RATE * 100}) dahil değildir; KDV dahil tutar her fiyatın altında yazar.
           </p>
           <p>
-            <strong>WhatsApp hattı:</strong> Varsayılan olarak menü bağlantını ve QR’ını kendi WhatsApp Business uygulamandan paylaşırsın;
-            siparişler senin sipariş sayfana gelir. Numara bağlaman, Meta hesabı açman ya da kart tanımlaman gerekmez. Geçiş döneminde
-            bazı dükkanlar ortak {SITE_NAME} numarasını kullanmaya devam eder; ortak numaradaki WhatsApp (Meta) mesaj ücretlerinin pakete
+            <strong>WhatsApp hattı:</strong> {WA_DEFAULT_TEXT} Menü bağlantını ve QR’ını paylaşırsın; siparişler senin sipariş sayfana gelir. Numara
+            bağlaman, Meta hesabı açman ya da kart tanımlaman gerekmez. Ortak numaradaki WhatsApp (Meta) mesaj ücretlerinin pakete
             yansıtılıp yansıtılmayacağı henüz kesinleşmedi, değişirse önceden bildiririz.
           </p>
           <p>
-            <strong>Kendi numaran (üst paket, isteğe bağlı):</strong> Kendi WhatsApp numaranı resmi API’ye bağlarsan Meta mesaj ücretleri abonelik fiyatına dahil
+            <strong>Kendi numaran (isteğe bağlı):</strong> Kendi WhatsApp numaranı resmi API’ye bağlarsan Meta mesaj ücretleri abonelik fiyatına dahil
             değildir; kendi Meta hesabından tahsil edilir. Her numarada ayda ilk 1.000 servis mesajı ücretsizdir. Günde 30 siparişte tahmini
             tutar ayda yaklaşık 113–152 TL’dir (kura ve Meta tarifesine göre değişir).
           </p>

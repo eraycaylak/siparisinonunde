@@ -10,7 +10,7 @@ import { storeSessionViewSchema, type StoreSessionView } from '@siparis/core/men
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { AppError } from '../../lib/errors';
-import { clientIp, createRateLimiter, enforceRateLimit } from '../../lib/rate-limit';
+import { createRateLimiter, enforceRateLimit, rateLimitIp } from '../../lib/rate-limit';
 import {
   clearStorefrontCookies,
   customerCookieName,
@@ -67,7 +67,7 @@ const storefrontRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request, reply) => {
-      enforceRateLimit(sessionLimiter, `sf_session:${clientIp(request)}`);
+      enforceRateLimit(sessionLimiter, `sf_session:${rateLimitIp(request)}`);
       const tenant = await findTenantBySlug(app.db, request.params.slug);
       if (!tenant) throw storeNotFound();
       const now = new Date();
@@ -79,24 +79,21 @@ const storefrontRoutes: FastifyPluginAsyncZod = async (app) => {
       let linkStatus: StoreSessionView['linkStatus'] = 'none';
       let linkCustomerId: string | null = null;
 
-      if (bodyToken) {
-        const row = await findValidLinkToken(app.db, tenant.id, bodyToken, now);
-        if (row) {
-          await markLinkTokenExchanged(app.db, row, now);
-          setLinkCookie(reply, app.config, slug, bodyToken, row.expiresAt, now);
-          linkStatus = 'active';
-          linkCustomerId = row.customerId;
-        } else {
-          // Süresi dolmuş/geçersiz bağlantı: bağlamsız devam (Akış B); eski bağlantı çerezi de geçersiz sayılır.
-          linkStatus = 'expired';
-          if (cookieToken) reply.clearCookie(linkCookieName(slug), { httpOnly: true, sameSite: 'lax', secure: app.config.cookieSecure, path: '/' });
-        }
-      } else if (cookieToken) {
-        const row = await findValidLinkToken(app.db, tenant.id, cookieToken, now);
+      const bodyRow = bodyToken ? await findValidLinkToken(app.db, tenant.id, bodyToken, now) : null;
+      if (bodyToken && bodyRow) {
+        await markLinkTokenExchanged(app.db, bodyRow, now);
+        setLinkCookie(reply, app.config, slug, bodyToken, bodyRow.expiresAt, now);
+        linkStatus = 'active';
+        linkCustomerId = bodyRow.customerId;
+      } else {
+        // Süresi dolmuş/geçersiz bağlantı kimlik vermez: bağlamsız devam (Akış B). Bu cihazda daha yeni bir bağlantının
+        // geçerli oturumu varsa korunur (sohbetteki eski butona basmak onu düşürmez).
+        if (bodyToken) linkStatus = 'expired';
+        const row = cookieToken ? await findValidLinkToken(app.db, tenant.id, cookieToken, now) : null;
         if (row) {
           linkStatus = 'active';
           linkCustomerId = row.customerId;
-        } else {
+        } else if (cookieToken) {
           linkStatus = 'expired';
           reply.clearCookie(linkCookieName(slug), { httpOnly: true, sameSite: 'lax', secure: app.config.cookieSecure, path: '/' });
         }

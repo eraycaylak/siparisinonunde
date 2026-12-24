@@ -79,11 +79,14 @@ stateDiagram-v2
     read_only --> suspended: G+21
     suspended --> active: Ödeme (≤ 5 dk içinde açılır)
     suspended --> churned: G+75 hesap kapatma / deneme + 90 gün
+    trial --> churned: İptal (deneme sonu)
     active --> churned: İptal (dönem sonu)
+    past_due --> churned: İptal
+    read_only --> churned: İptal
     churned --> onboarding: Geri kazanım (veri silinmediyse aynı tenant)
 ```
 
-- **Dunning takvimi** kanoniktir ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §9): G (ödeme günü) başarısız → G+1/G+3/G+7 yeniden deneme + e-posta/WhatsApp hatırlatma → **G+10 salt-okunur** (`read_only`: online sipariş durur — storefront ve bot "şu an online sipariş alınmıyor, lütfen arayın"; panel ve dışa aktarma açık, ayar değiştirilemez) → **G+21 askı** (`suspended`: panel de kapanır) → **G+75 hesap kapatma ve veri silme süreci** (dışa aktarma hakkı hatırlatılarak). G0–G+9 (`past_due`) boyunca sipariş alma sürer. Bildirim metinleri, salt-okunur modda açık/kapalı işlevler ve sözleşme eki [08](08-mevzuat-kvkk-odeme-fatura.md) §6.3'tedir.
+- **Dunning takvimi** kanoniktir ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §9): G (ödeme günü) başarısız → G+1/G+3/G+7 yeniden deneme + e-posta/WhatsApp hatırlatma → **G+10 salt-okunur** (`read_only`: online sipariş durur — storefront ve bot "şu an online sipariş alınmıyor, lütfen arayın"; panel ve dışa aktarma açık, ayar değiştirilemez) → **G+21 askı** (`suspended`: panel salt-okunur kalır) → **G+75 hesap kapatma ve veri silme süreci** (dışa aktarma hakkı hatırlatılarak). G0–G+9 (`past_due`) boyunca sipariş alma sürer. Bildirim metinleri, salt-okunur modda açık/kapalı işlevler ve sözleşme eki [08](08-mevzuat-kvkk-odeme-fatura.md) §6.3'tedir.
 - **Deneme bitişi ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §9):** 14 gün dolunca (D0) plan seçilmediyse 3 gün uyarı bandı → D+3'te aşama `read_only` olur ve online sipariş alma durur → 90 gün içinde plan seçilirse veriler aynen döner → sonra silme. Uygulayan iş `cron.trial_watch` (`apps/api/src/services/admin/trial.ts` → `enforceTrialEnds`; karar `packages/core/src/admin/lifecycle.ts` → `trialEnforcementTarget`): yalnız `trial` aşamasındaki, `trial_ends_at` + 3 gün dolmuş ve aboneliği `active` olmayan işletmeye dokunur, aşamayla birlikte abonelik durumunu da `read_only` yapar ve `audit_log`'a `tenant.trial_ended` (`data.actorType = 'system'`) yazar. Salt-okunur, askıdan hafiftir: işletme panelini ve geçmişini görmeye devam eder. Deneme bu aşamadan sonra elle uzatılabilir: admin `trial_ends_at`'i ilerletip aşamayı `trial`e çevirir (`read_only → trial` izinlidir) — hiç ödeme almadan `active` yapmak MRR'ı şişirir.
 - **Pilot bitişi [T]:** Pilot bitiminden 14 gün önce admin'de görev açılır (SR + F). Plan seçilmezse aynı takvim (3 gün bant) işler; pilot bitişinde aşama `suspended` olur (`suspension_reason = pilot_ended`) — deneme bitişi `read_only`'ye düşer, pilot bitişi askıya.
 
@@ -94,7 +97,7 @@ stateDiagram-v2
 | Sıra | Kod | Tamamlanma koşulu | Kapı |
 |---|---|---|---|
 | 1 | `account_created` | Owner telefonu OTP ile doğrulandı, sözleşme seti kabul edildi | — |
-| 2 | `profile_done` | Künye zorunlu alanları dolu (`tenantImprintMissing` boş): işletme türü, unvan (tacir) ya da ad-soyad (esnaf), VKN/TCKN, adres, telefon, e-posta, KEP adresi, meslek odası; tacirde MERSİS ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.7; 00 §9 "İşletme künyesi", 12.12.2026). Eksikse Kapı 1 açılmaz | — |
+| 2 | `profile_done` | Künye zorunlu alanları dolu (`tenantImprintMissing` boş): işletme türü, unvan (tacir) ya da ad-soyad (esnaf), VKN/TCKN, adres, telefon, e-posta, meslek odası; tacirde MERSİS (KEP eksikliği yalnız uyarıdır, 24.12.2026) ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.7; 00 §9 "İşletme künyesi", 12.12.2026). Eksikse Kapı 1 açılmaz | — |
 | 3 | `menu_done` | ≥ 1 kategori, ≥ 5 ürün; yasaklı ürün taraması temiz | — |
 | 4 | `ops_done` | Çalışma saatleri, ≥ 1 teslimat bölgesi, ≥ 1 ödeme yöntemi | — |
 | 5 | `web_live` | Storefront yayında; web siparişi WhatsApp'sız modda (SMS OTP doğrulaması) alınabiliyor | **Kapı 1** |
@@ -244,6 +247,14 @@ Tüm numaralar; kırmızılar üstte (A05 §5.5). Sinyallerin kaynağı ve eşik
 - Pilot bitiş takvimi (14 gün kala görev), kurucu üye sayacı.
 - İlk ücretli işletme Faz 2 motorundan önce gelirse manuel akış: havale kaydı (referans kodu `SO-2026-000123` biçimi) + Paraşüt web arayüzünde kesilen faturanın numarasının girilmesi.
 
+**Uygulanan (24.12.2026, elle tahsilat; 00 §9 "Abonelik yaşam döngüsü"):** işletme detayında "Ödeme ve iptal" kartı (`components/admin/tenant-billing.tsx`, izin `tenants:subscription`):
+- **Ödeme kaydet:** paket, dönem, alınan tutar (KDV dahil), ödeme günü, dönem başı/sonu, yöntem, fatura no, gerekçe. Bekleyen talebin tutarı ve dönemi hazır gelir. Kayıt paketi, dönemi ve aşamayı birlikte açar; kurulumdaki işletme aşamasını korur. İptal bekliyorsa 409, dönem ileri değilse 400. **Yalnız son kayıt** gerekçeyle geri alınır; dönem, paket, aşama ve bekleyen talep kayıttan önceki hâline döner. Kayıttan sonra elle değişen aşama ya da pakete dokunulmaz.
+- **Dönem sonunda iptal / İptali geri al:** e-postayla gelen iptal burada işlenir.
+- **Silmeyi ertele** (izin `tenants:lifecycle`): silme günü ve gerekçe; yalnız ileri, en çok 1 yıl. İşletmeye yeni tarihle yeni bildirim gider.
+- **Özet:** "Paket talepleri", "Denemesi ve dönemi bitenler" (7 gün), iptal isteyenler ve verisi silinecekler.
+- **Deneme uzatma:** `read_only`'ye düşmüş denemenin tarihi ilerletilince aşama da `trial` olur ve sipariş alma yeniden açılır; form bunu kaydetmeden önce yazar.
+- Günlük iş `cron.subscription_watch` ([14](14-uygulama-sartnamesi.md) §7.2). Her müdahale gerekçesiyle `audit_log`'dadır.
+
 **[Faz 2] (ticari lansman):**
 - **Faturalar:** durum (`draft`, `issued`, `paid`, `void`, `refunded`), e-Fatura/e-Arşiv durumu (`pending`, `sent`, `formalized`, `failed`), PDF. **e-fatura hata kuyruğu** (VKN hatası, Paraşüt kesintisi) ve yeniden deneme.
 - **Dunning panosu:** aşama sütunları [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §9 takvimiyle birebir (G0, G+1, G+3, G+7 yeniden denemeler, G+10 salt-okunur, G+21 askı, G+75 hesap kapatma ve silme süreci), her işletmenin sonraki otomatik adımı ve tarihi, "bugün aranacaklar" listesi (G+7'de F'ye arama görevi, [08](08-mevzuat-kvkk-odeme-fatura.md) §6.3), "ödeme sözü" notu.
@@ -262,6 +273,7 @@ Kurallar [06](06-teknik-mimari.md) §6.7 ile aynıdır; UI ve süreç burada.
 | Süre | **En fazla 30 dk** ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §4; [07](07-veri-modeli-ve-api.md) `impersonation_sessions.expires_at`). Uzatma yoktur; ihtiyaç sürerse yeni gerekçeyle yeni oturum açılır (yeni audit kaydı ve işletmeye yeni bildirim) |
 | İşletmeye görünürlük | Panelde kırmızı üst bant: **"Destek ekibi hesabınızı görüntülüyor (Can, 14.05–14.35)"**. Başlangıçta owner'a e-posta ve panel bildirimi. Owner kendi audit ekranında kaydı görür |
 | İşletmeye görünürlük — uygulanan (Faz 1) | Başlangıç ve bitiş `notifications`'a yazılır (`support_access_started`, `support_access_ended`, `support_access_password_reset`; alıcı etkin owner'lar, kanal `log`). İşletme kendi oturumuyla **`GET /admin/support-access/notices`**'ten okur: açık oturumlar canlı `sessions` satırından, geçmiş kayıtlar bildirim satırlarından. Panelde `SupportAccessBand` erişim açıkken kırmızı, kapandıktan sonra 24 saat sarı bant basar; destek oturumunun kendi görünümünde bant gizlenir. **Gerekçe işletmeye gösterilmez** (serbest metin müşteri bilgisi içerebilir). 30 dk dolup oturum sunucuda düşerse `end` çağrılmadığı için bitiş satırı yazılmaz; bant "açık mı" sorusunu bu yüzden bildirime değil `sessions`'a sorar. E-posta kanalı yok (denetim madde 23) |
+| PII — uygulanan | Destek oturumunda API, müşteri telefonunu, açık adresini, adres tarifini, koordinatı, kayıtlı adresleri ve takip bağlantısını maskeler ya da boş döner (`maskSupportResponses`; panel sipariş, müşteri, sohbet, ekran akışı ve veri işleme sözleşmesi uçları). Harita, arama ve fiş yazdırma çalışmaz. "Telefonu göster" henüz yoktur. Serbest metinlerin (sohbet, not) içi maskelenemez |
 | PII | Müşteri telefonu ve adresi maskeli. "Telefonu göster" ayrı aksiyondur; gerekçe ister, her açma loglanır |
 | Yasak işlemler | Abonelik ve ödeme işlemleri, WhatsApp bağlantısını değiştirme (Embedded Signup), kullanıcı/rol değişikliği, parola/2FA, müşteri dışa aktarma veya silme, toplu işlemler |
 | Kayıt | Her istek `audit_log`'a `actor_type = admin_impersonation`, `actor_platform_user_id` (impersonation yapan platform kullanıcısı) ile yazılır; oturum `impersonation_sessions` tablosunda tutulur ([07](07-veri-modeli-ve-api.md) §3.7) |

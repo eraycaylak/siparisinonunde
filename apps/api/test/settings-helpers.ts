@@ -101,6 +101,8 @@ export async function insertOrder(db: Database, s: OrderSpec) {
         testKind: s.testKind ?? null,
         placedAt,
         createdAt: placedAt,
+        // Gerçek yollarda doğrulanmış her sipariş verified_at taşır; bekleyen taşımaz
+        verifiedAt: status === 'awaiting_customer' ? null : placedAt,
         ...extra,
         ...s.extra,
       })

@@ -1,6 +1,7 @@
 // Platform, kiracı, kullanıcı, oturum, abonelik, admin tabloları (14 §4).
 
 import {
+  BILLING_PERIODS,
   FEATURE_FLAG_KINDS,
   LEAD_STATUSES,
   LEGAL_DOCUMENTS,
@@ -14,6 +15,7 @@ import {
   SUSPENSION_REASONS,
   TENANT_ROLES,
   WA_MODES,
+  type BillingPeriod,
   type FeatureFlagKind,
   type LeadStatus,
   type LegalDocument,
@@ -146,6 +148,12 @@ export const tenants = pgTable(
     waMode: text('wa_mode').$type<WaMode>().notNull().default('shared'),
     /** Sipariş numarası sayacı; ilk sipariş 1001 */
     orderSeq: integer('order_seq').notNull().default(1000),
+    /** Verinin silineceği an; boş = silinmeyecek (0954; core/admin/lifecycle dataDeletionAt) */
+    dataDeletionAt: tstz('data_deletion_at'),
+    /** Yönetici silme tarihini elle değiştirdi: günlük iş tarihi öne çekmez */
+    dataDeletionPostponedAt: tstz('data_deletion_postponed_at'),
+    /** Veri silindi; satır yalnız anonim iskelettir */
+    dataDeletedAt: tstz('data_deleted_at'),
     version: integer('version').notNull().default(1),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -157,6 +165,7 @@ export const tenants = pgTable(
     // 0901: en az bir harf (yalnız rakam "#1047" sipariş numarasıyla karışır)
     check('tenants_wa_code_ck', sql`${t.waCode} is null or (${t.waCode} ~ '^[A-Z0-9]{3,12}$' and ${t.waCode} ~ '[A-Z]')`),
     index('tenants_lifecycle_idx').on(t.lifecycleStage),
+    index('tenants_data_deletion_idx').on(t.dataDeletionAt).where(sql`data_deletion_at is not null`),
     enumCheck('tenants_lifecycle_stage_ck', t.lifecycleStage, LIFECYCLE_STAGES),
     enumCheck('tenants_suspension_reason_ck', t.suspensionReason, SUSPENSION_REASONS),
     enumCheck('tenants_plan_code_ck', t.planCode, PLAN_CODES),
@@ -191,6 +200,10 @@ export const branches = pgTable(
     pausedUntil: tstz('paused_until'),
     pauseReason: text('pause_reason'),
     busyExtraMinutes: integer('busy_extra_minutes').notNull().default(0),
+    /** "Yoğunum" bitişi (04 §4.10). Doğrudan okunmaz: `effectiveBusyMinutes` (core/hours). */
+    busyUntil: tstz('busy_until'),
+    /** Gün sonu kasasının kapandığı yerel saat, HH:MM (04 §11.1): 01.30'daki sipariş önceki iş gününündür. */
+    businessDayCutoff: text('business_day_cutoff').notNull().default('05:00'),
     defaultPrepMinutes: integer('default_prep_minutes').notNull().default(20),
     usePreparingStep: boolean('use_preparing_step').notNull().default(false),
     acceptsDelivery: boolean('accepts_delivery').notNull().default(true),
@@ -221,6 +234,7 @@ export const branches = pgTable(
     // "En az bir" tarafı uygulama katmanındadır. Göç: migrations/0005_branches_default_unique.sql
     uniqueIndex('branches_default_uk').on(t.tenantId).where(sql`is_default`),
     check('branches_busy_ck', sql`${t.busyExtraMinutes} between 0 and 180`),
+    check('branches_business_day_cutoff_ck', sql`${t.businessDayCutoff} ~ '^(0[0-9]|1[0-2]):[0-5][0-9]$'`),
     check('branches_prep_ck', sql`${t.defaultPrepMinutes} between 1 and 240`),
     check('branches_payment_methods_ck', sql`${t.paymentMethods} <@ array[${sql.raw(PAYMENT_METHODS.map((m) => `'${m}'`).join(', '))}]::text[]`),
   ],
@@ -236,6 +250,8 @@ export const users = pgTable(
     phone: text('phone'),
     /** E-postadaki bağlantıyla doğrulandığı an; adres değişince boşalır — 0909 (14 §12.3) */
     emailVerifiedAt: tstz('email_verified_at'),
+    /** SMS koduyla doğrulandığı an; telefon değişince boşalır — 0956 (services/auth/phone-verification.ts) */
+    phoneVerifiedAt: tstz('phone_verified_at'),
     name: text('name').notNull(),
     /** scrypt (apps/api/src/lib/password.ts biçimi); kurye magic link kullanıyorsa ya da yeni sahip parolasını henüz belirlemediyse boştur */
     passwordHash: text('password_hash'),
@@ -283,6 +299,8 @@ export const sessions = pgTable(
     impersonatorUserId: uuid('impersonator_user_id').references(() => users.id, { onDelete: 'set null' }),
     impersonationReason: text('impersonation_reason'),
     readOnly: boolean('read_only').notNull().default(false),
+    /** Kurye giriş bağlantısıyla açıldı (0957). Boş = bu kolondan önceki oturum: kurye oturumunda bağlantı sayılır */
+    viaLink: boolean('via_link'),
     createdAt: createdAt(),
   },
   (t) => [
@@ -307,6 +325,14 @@ export const memberships = pgTable(
     /** null = tüm şubeler */
     branchId: uuid('branch_id').references(() => branches.id, { onDelete: 'set null' }),
     disabledAt: tstz('disabled_at'),
+    /** Dolu = kişi daveti henüz kabul etmedi (0940). Bekleyen satırda `disabled_at` de doludur: yetki vermez. */
+    invitePendingAt: tstz('invite_pending_at'),
+    /** Davet edenin yazdığı bilgiler; doluyken kişinin kayıtlı adı, e-postası ve telefonu yerine bunlar gösterilir. */
+    inviteName: text('invite_name'),
+    inviteEmail: text('invite_email'),
+    invitePhone: text('invite_phone'),
+    /** Dolu = bekleyen davet geçersiz oldu (0957): hesabın parolasını kişi değil başkası değiştirdi; yeniden davet gerekir */
+    inviteVoidedAt: tstz('invite_voided_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -350,6 +376,12 @@ export const subscriptions = pgTable(
     currentPeriodEnd: tstz('current_period_end'),
     /** Kurucu üye indirimi (%30 = 3000) */
     founderDiscountBp: integer('founder_discount_bp'),
+    billingPeriod: text('billing_period').$type<BillingPeriod>(),
+    /** İptal istendi (0953): işletme `cancel_at` gününe kadar kullanır, o gün günlük iş kapatır */
+    cancelRequestedAt: tstz('cancel_requested_at'),
+    cancelAt: tstz('cancel_at'),
+    cancelReason: text('cancel_reason'),
+    cancelRequestedByUserId: uuid('cancel_requested_by_user_id'),
     notes: text('notes'),
     version: integer('version').notNull().default(1),
     createdAt: createdAt(),
@@ -359,6 +391,8 @@ export const subscriptions = pgTable(
     uniqueIndex('subscriptions_tenant_active_uk').on(t.tenantId).where(sql`status <> 'cancelled'`),
     enumCheck('subscriptions_plan_code_ck', t.planCode, PLAN_CODES),
     enumCheck('subscriptions_status_ck', t.status, SUBSCRIPTION_STATUSES),
+    index('subscriptions_cancel_at_idx').on(t.cancelAt).where(sql`cancel_at is not null`),
+    enumCheck('subscriptions_billing_period_ck', t.billingPeriod, BILLING_PERIODS),
   ],
 );
 

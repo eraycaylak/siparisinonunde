@@ -11,7 +11,8 @@ import { ORDER_STATUS_LABELS, type OrderStatus } from '@siparis/core/enums';
 import { Alert, Button, ChannelBadge, EmptyState, Field, FulfillmentBadge, IconButton, Input, PageHeader, Select, Spinner, StatusBadge } from '@/components/ui';
 import { apiFetch, errorMessage } from '@/lib/api';
 import { currentRole, useMe } from '@/lib/auth';
-import { formatDateTime, formatMoney, toIstanbulDateKey } from '@/lib/format';
+import { formatDateTime, formatMoney } from '@/lib/format';
+import { useBusinessDay } from '@/components/reports/business-day';
 import { ORDERS_LIST_KEY, openReceipt } from './api';
 import { OrderSheetsProvider, useOrderSheets } from './order-sheets';
 
@@ -37,10 +38,13 @@ export function OrderHistory() {
 
 function HistoryInner({ cashier }: { cashier: boolean }) {
   const { openDetail } = useOrderSheets();
-  const today = toIstanbulDateKey(new Date());
+  const { today } = useBusinessDay();
   const [status, setStatus] = useState('');
-  const [from, setFrom] = useState(today);
-  const [to, setTo] = useState(today);
+  // null = "bugün" (iş günü, sunucudan); kullanıcı seçince sabitlenir
+  const [pickedFrom, setFrom] = useState<string | null>(null);
+  const [pickedTo, setTo] = useState<string | null>(null);
+  const from = pickedFrom ?? today;
+  const to = pickedTo ?? today;
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
   useEffect(() => {

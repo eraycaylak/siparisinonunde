@@ -26,6 +26,8 @@ import {
   type PushEnableResult,
   type PushPlatform,
 } from './push-client';
+import { pushFailureText } from './push-failure';
+import { UsersNoticeLink } from '@/components/common/users-notice-link';
 
 export const PUSH_PUBLIC_KEY_QUERY = ['panel', 'push', 'public-key'] as const;
 
@@ -46,26 +48,6 @@ const PERMISSION_TEXT: Record<DeviceState['permission'], string> = {
   denied: 'Engellendi',
   unsupported: 'Desteklenmiyor',
 };
-
-/** enablePush başarısızlığının kullanıcı metni. */
-export function pushFailureText(result: Exclude<PushEnableResult, { ok: true }>): string {
-  switch (result.reason) {
-    case 'denied':
-      return 'Bildirim izni engellendi. Tarayıcı ayarlarından bu site için bildirimlere izin verin.';
-    case 'dismissed':
-      return 'Bildirim izni verilmedi. Tekrar denediğinizde çıkan pencerede "İzin ver"e dokunun.';
-    case 'server_disabled':
-      return 'Bildirim servisi henüz açılmadı. Platform yöneticisine haber verin.';
-    case 'needs_home_screen':
-      return 'iPhone ve iPad\'de bildirim için önce paneli ana ekrana ekleyin.';
-    case 'unsupported':
-      return 'Bu tarayıcı bildirimleri desteklemiyor.';
-    case 'opted_out':
-      return 'Bu cihazda bildirimler kapalı.';
-    default:
-      return 'Bildirimler açılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.';
-  }
-}
 
 export function DevicePushSettingsScreen() {
   const me = useMe();
@@ -244,7 +226,7 @@ export function DevicePushSettings({ impersonating, kitchen }: { impersonating: 
             <BellRing aria-hidden className="mt-0.5 size-5 shrink-0 text-fg-muted" />
             <span>
               Yeni sipariş gelince bildirim hemen gider. Bildirimde müşterinin adı, telefonu ve adresi görünmez; ayrıntı için bildirime dokunup
-              paneli açın.
+              paneli açın. <UsersNoticeLink />
             </span>
           </li>
           <li className="flex gap-3">

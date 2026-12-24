@@ -137,6 +137,37 @@ export function assertTransition(from: OrderStatus, to: OrderStatus, input: Tran
   if (err) throw err;
 }
 
+/**
+ * "Açık kalan" sipariş: onaylanmış ama tahmini saatinden bu kadar sonra hâlâ kapatılmamış (işletme "Teslim edildi"ye
+ * basmayı unutmuş). Müşterinin yeni sipariş vermesini engellemez, durum mesajı üretmez; panel toplu kapatmayı önerir.
+ * Kendiliğinden `delivered` YAZILMAZ: gerçekte ne olduğunu yalnız işletme bilir.
+ */
+export const STALE_OPEN_ORDER_MS = 3 * 60 * 60_000;
+export const STALE_ORDER_STATUSES = ['accepted', 'preparing', 'ready', 'on_the_way'] as const satisfies readonly OrderStatus[];
+
+export function isStaleOpenOrder(
+  o: { status: OrderStatus; estimatedReadyAt?: Date | string | null; acceptedAt?: Date | string | null; placedAt: Date | string },
+  now: Date | number = Date.now(),
+): boolean {
+  if (!(STALE_ORDER_STATUSES as readonly OrderStatus[]).includes(o.status)) return false;
+  return new Date(o.estimatedReadyAt ?? o.acceptedAt ?? o.placedAt).getTime() <= Number(now) - STALE_OPEN_ORDER_MS;
+}
+
+/** Açık kalan siparişi `delivered`a götüren ara adımlar (kanonik tabloyla; paket: yolda, gel-al: hazır). */
+export function closingPath(from: OrderStatus, fulfillmentType: FulfillmentType): OrderStatus[] {
+  switch (from) {
+    case 'accepted':
+      return fulfillmentType === 'delivery' ? ['on_the_way', 'delivered'] : ['ready', 'delivered'];
+    case 'preparing':
+      return ['ready', 'delivered'];
+    case 'ready':
+    case 'on_the_way':
+      return ['delivered'];
+    default:
+      return [];
+  }
+}
+
 /** Takip linki geçerlilik süresi: final durum + 7 gün (00 §7). */
 export const TRACKING_TTL_AFTER_FINAL_MS = 7 * 24 * 60 * 60 * 1000;
 

@@ -9,6 +9,7 @@ import { ThemeToggle } from '@/components/common/theme-toggle';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Sheet } from '@/components/ui/sheet';
 import { cn } from '@/lib/cn';
+import { settleAdvances } from '@/components/orders/advance-queue';
 import { errorMessage } from '@/lib/api';
 import { currentRole, useLogout, useSwitchTenant, type Me } from '@/lib/auth';
 import { PLATFORM_ROLE_LABELS, TENANT_ROLE_LABELS } from '@/lib/labels';
@@ -54,7 +55,13 @@ export function UserMenu({ me, loginPath = '/panel/giris', className }: { me: Me
   const showSecurity = showsSecurityLink(pathname, me);
   const showDevicePush = showsDevicePushLink(pathname, me);
 
-  const doLogout = () => {
+  const [leaving, setLeaving] = useState(false);
+
+  const doLogout = async () => {
+    // "Geri al" süresindeki "Hazır" / "Teslim edildi" oturum kapanmadan gönderilsin
+    setLeaving(true);
+    await settleAdvances();
+    setLeaving(false);
     logout.mutate(undefined, { onError: (err) => toast.error(errorMessage(err, 'Çıkış yapılamadı. Tekrar deneyin.')) });
   };
 
@@ -98,13 +105,15 @@ export function UserMenu({ me, loginPath = '/panel/giris', className }: { me: Me
                   block
                   loading={switchTenant.isPending && switchTenant.variables === m.tenantId}
                   onClick={() =>
-                    switchTenant.mutate(m.tenantId, {
-                      onSuccess: () => {
-                        setOpen(false);
-                        router.replace(m.role === 'courier' ? '/kurye' : '/panel');
-                      },
-                      onError: (err) => toast.error(errorMessage(err)),
-                    })
+                    void settleAdvances().then(() =>
+                      switchTenant.mutate(m.tenantId, {
+                        onSuccess: () => {
+                          setOpen(false);
+                          router.replace(m.role === 'courier' ? '/kurye' : '/panel');
+                        },
+                        onError: (err) => toast.error(errorMessage(err)),
+                      }),
+                    )
                   }
                 >
                   <ArrowLeftRight aria-hidden />
@@ -129,7 +138,7 @@ export function UserMenu({ me, loginPath = '/panel/giris', className }: { me: Me
             <p className="text-sm font-semibold text-fg-muted">Tema</p>
             <ThemeToggle />
           </div>
-          <Button variant="secondary" block onClick={doLogout} loading={logout.isPending}>
+          <Button variant="secondary" block onClick={() => void doLogout()} loading={leaving || logout.isPending}>
             <LogOut aria-hidden />
             Çıkış yap
           </Button>

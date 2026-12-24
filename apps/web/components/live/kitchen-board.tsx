@@ -3,13 +3,14 @@
 // Mutfak görünümü (P-41, 04 §10.1): fiyatsız; Onaylanan · Hazırlanıyor (adım açıksa) · Hazır (son 10 dk).
 // Büyük sipariş no ve kalemler; [Hazırlanıyor] ve [HAZIR] (5 sn geri al).
 
-import { ChefHat, StickyNote, Timer } from 'lucide-react';
+import { Ban, ChefHat, StickyNote, Timer } from 'lucide-react';
 import type { ActiveOrdersResponse, OrderCard } from '@siparis/core/orders/contracts';
 import { Button, EmptyState, Spinner } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatElapsed, formatTime, trUpper } from '@/lib/format';
 import { OrderItems } from '@/components/orders/order-items';
 import { useOrderSheets } from '@/components/orders/order-sheets';
+import { useNewOrderAlarm } from './new-order-alarm';
 
 export function KitchenBoard({
   data,
@@ -32,7 +33,41 @@ export function KitchenBoard({
     { key: 'ready', title: 'Hazır', cards: ready },
   ];
   if (loading) return <Spinner label="Siparişler yükleniyor" />;
-  if (!accepted.length && !preparing.length && !ready.length) {
+  return (
+    <div className="flex flex-col gap-4">
+      <CancelledOrders completed={data?.completed ?? []} />
+      <KitchenColumns cols={cols} now={now} usePreparingStep={usePreparingStep} />
+    </div>
+  );
+}
+
+/** İptal edilen sipariş panodan sessizce kaybolmaz: "Gördüm" denene kadar (en çok 15 dk) üstte büyük kart olarak durur. */
+function CancelledOrders({ completed }: { completed: readonly OrderCard[] }) {
+  const { notices, markNoticeSeen } = useNewOrderAlarm();
+  if (!notices.length) return null;
+  return (
+    <section aria-label="İptal edilen siparişler" className="grid gap-3 md:grid-cols-2">
+      {notices.map((n) => (
+        <article key={n.key} role="alert" className="flex flex-col gap-3 rounded-lg border-4 border-status-new-fg bg-status-new-bg p-4 text-status-new-fg">
+          <header className="flex flex-wrap items-center gap-3">
+            <Ban aria-hidden className="size-8 shrink-0" />
+            <span className="text-4xl font-extrabold tabular-nums">#{n.number}</span>
+            <span className="text-2xl font-extrabold">İPTAL, YAPMAYIN</span>
+          </header>
+          <p className="text-lg font-semibold">
+            {(completed.find((c) => c.id === n.orderId)?.items ?? []).map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+          </p>
+          <Button size="xl" block variant="secondary" onClick={() => markNoticeSeen([n.key])}>
+            Gördüm
+          </Button>
+        </article>
+      ))}
+    </section>
+  );
+}
+
+function KitchenColumns({ cols, now, usePreparingStep }: { cols: { key: string; title: string; cards: OrderCard[] }[]; now: number; usePreparingStep: boolean }) {
+  if (cols.every((c) => !c.cards.length)) {
     return <EmptyState icon={ChefHat} title="Hazırlanacak sipariş yok" description="Onaylanan siparişler burada görünür." />;
   }
   return (

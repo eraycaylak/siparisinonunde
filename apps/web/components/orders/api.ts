@@ -7,9 +7,12 @@ import type { OrderEventPayload } from '@siparis/core/contracts/events';
 import type { OrderSummary } from '@siparis/core/contracts/orders';
 import type {
   ActiveOrdersResponse,
+  CloseStaleOrdersResponse,
+  DelayOrderResponse,
   OrderCard,
   OrderCardResponse,
   PanelCancelRequest,
+  PanelEditOrderRequest,
   PanelRejectRequest,
   RejectOrderResponse,
 } from '@siparis/core/orders/contracts';
@@ -29,10 +32,16 @@ export const orderActions = {
     apiFetch<OrderCardResponse>(`${base(id)}/accept`, { method: 'POST', body: { etaMinutes, ...(version ? { version } : {}) } }),
   reject: (id: string, body: PanelRejectRequest) => apiFetch<RejectOrderResponse>(`${base(id)}/reject`, { method: 'POST', body }),
   undoReject: (id: string) => apiFetch<OrderCardResponse>(`${base(id)}/undo-reject`, { method: 'POST', body: {} }),
-  advance: (id: string, to: 'preparing' | 'ready' | 'on_the_way' | 'delivered', version?: number) =>
-    apiFetch<OrderCardResponse>(`${base(id)}/advance`, { method: 'POST', body: { to, ...(version ? { version } : {}) } }),
+  advance: (
+    id: string,
+    to: 'preparing' | 'ready' | 'on_the_way' | 'delivered',
+    version?: number,
+    opts: { keepalive?: boolean; timeoutMs?: number } = {},
+  ) => apiFetch<OrderCardResponse>(`${base(id)}/advance`, { method: 'POST', body: { to, ...(version ? { version } : {}) }, ...opts }),
+  edit: (id: string, body: PanelEditOrderRequest) => apiFetch<OrderCardResponse>(base(id), { method: 'PATCH', body }),
   cancel: (id: string, body: PanelCancelRequest) => apiFetch<OrderCardResponse>(`${base(id)}/cancel`, { method: 'POST', body }),
-  delay: (id: string, extraMinutes: number) => apiFetch<OrderCardResponse>(`${base(id)}/delay`, { method: 'POST', body: { extraMinutes } }),
+  closeStale: (ids: string[], to: 'delivered' | 'cancelled') => apiFetch<CloseStaleOrdersResponse>('/panel/orders/close-stale', { method: 'POST', body: { ids, to } }),
+  delay: (id: string, extraMinutes: number) => apiFetch<DelayOrderResponse>(`${base(id)}/delay`, { method: 'POST', body: { extraMinutes } }),
   assignCourier: (id: string, userId: string | null, onTheWay = false) =>
     apiFetch<OrderCardResponse>(`${base(id)}/assign-courier`, { method: 'POST', body: { userId, onTheWay } }),
   verify: (id: string) => apiFetch<OrderCardResponse>(`${base(id)}/verify`, { method: 'POST', body: {} }),

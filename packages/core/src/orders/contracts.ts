@@ -71,6 +71,9 @@ export const orderCardSchema = orderSummarySchema.extend({
   deliveredAt: isoNullable,
   rejectedAt: isoNullable,
   cancelledAt: isoNullable,
+  /** Kuryenin son "teslim edilemedi" bildirimi ve bildirim sayısı (04 §9.2). Serbest açıklama kartta yoktur (mutfak görmez). */
+  lastDeliveryFailure: z.object({ reason: deliveryFailureReasonSchema, at: z.string() }).nullable().optional(),
+  deliveryAttempts: z.number().int().optional(),
   delayNoticeCount: z.number().int(),
   /** "Onayla · N dk" varsayılanı (04 §4.6): paket = bölge + hazırlık (+ yoğunluk), gel-al = hazırlık (+ yoğunluk); 5'e yuvarlı. */
   suggestedEtaMinutes: z.number().int().nullable(),
@@ -107,8 +110,13 @@ export const orderDetailExtSchema = orderDetailSchema.extend({
   review: z.object({ rating: z.string(), comment: z.string().nullable() }).nullable(),
   acks: z.array(z.object({ userName: z.string().nullable(), deviceLabel: z.string().nullable(), ackedAt: z.string() })),
   printedCount: z.number().int(),
+  /** İşletmenin iç notu (04 §4.12): müşteriye gitmez, fişe basılmaz, mutfak görmez. */
+  internalNote: z.string().nullable().optional(),
   /** Takip sayfası yolu (/t/<token>) — personel müşteriyle paylaşabilir. */
   trackingPath: z.string().nullable(),
+  /** Şubenin ili ve ilçesi: "Haritada aç" doğru şehirde arasın. */
+  branchCity: z.string(),
+  branchDistrict: z.string(),
 });
 export type OrderDetailExt = z.infer<typeof orderDetailExtSchema>;
 
@@ -124,8 +132,13 @@ export const activeOrdersResponseSchema = z.object({
     receipt: z.object({ autoPrint: z.boolean(), printKitchen: z.boolean(), printDelivery: z.boolean() }),
   }),
   items: z.array(orderCardSchema),
-  /** Bugün tamamlananlar (delivered/rejected/cancelled), en yeni üstte. */
+  /**
+   * Bugün tamamlananlar (delivered/rejected/cancelled), en yeni üstte. Mutfak rolünde yalnız son dakikalarda iptal edilen,
+   * onaylanmış siparişler gelir: "yapmayın" uyarısı buradan çizilir (04 §6.5).
+   */
   completed: z.array(orderCardSchema),
+  /** Açık kalmış sipariş sayısı sınırı aştı; en eskiler listede yok (yeni siparişler her zaman eksiksiz gelir). */
+  truncated: z.boolean().optional(),
   serverTime: z.string(),
 });
 export type ActiveOrdersResponse = z.infer<typeof activeOrdersResponseSchema>;
@@ -135,6 +148,15 @@ export type OrdersListResponse = z.infer<typeof ordersListResponseSchema>;
 
 export const orderCardResponseSchema = z.object({ order: orderCardSchema });
 export type OrderCardResponse = z.infer<typeof orderCardResponseSchema>;
+
+/** Gecikme bildirimi: `customerNotified` false ise mesaj gidemedi, işletme müşteriyi arar. */
+export const delayOrderResponseSchema = orderCardResponseSchema.extend({ customerNotified: z.boolean() });
+export type DelayOrderResponse = z.infer<typeof delayOrderResponseSchema>;
+
+/** Açık kalan siparişleri toplu kapatma (order-fsm `isStaleOpenOrder`). */
+export const closeStaleOrdersRequestSchema = z.object({ ids: z.array(idSchema).min(1).max(100), to: z.enum(['delivered', 'cancelled']) });
+export const closeStaleOrdersResponseSchema = z.object({ closed: z.number().int(), skipped: z.number().int() });
+export type CloseStaleOrdersResponse = z.infer<typeof closeStaleOrdersResponseSchema>;
 
 export const rejectOrderResponseSchema = orderCardResponseSchema.extend({ undoDeadline: z.string() });
 export type RejectOrderResponse = z.infer<typeof rejectOrderResponseSchema>;
@@ -153,6 +175,28 @@ export type PanelCancelRequest = z.infer<typeof panelCancelRequestSchema>;
 
 export const panelAssignCourierRequestSchema = assignCourierRequestSchema.extend({ onTheWay: z.boolean().optional() });
 export type PanelAssignCourierRequest = z.infer<typeof panelAssignCourierRequestSchema>;
+
+/** İç not en çok bu kadar karakter. */
+export const INTERNAL_NOTE_MAX = 300;
+
+/**
+ * Verilmiş siparişi düzeltme (04 §4.12). Yalnız gönderilen alanlar değişir. Mahalle, bölge, ücret, kalem ve toplam bu
+ * uçtan değişmez. `null` alanı boşaltır.
+ */
+export const panelEditOrderRequestSchema = z
+  .object({
+    /** Zorunlu: ekranda görülen sürüm. Arada başkası değiştirdiyse 409. */
+    version: z.number().int().min(1),
+    addressLine: z.string().trim().min(3, 'Teslimat adresini yazın.').max(300).optional(),
+    directions: z.string().trim().max(300).nullable().optional(),
+    customerPhone: z.string().trim().min(10).max(20).optional(),
+    internalNote: z.string().trim().max(INTERNAL_NOTE_MAX).nullable().optional(),
+    paymentMethod: paymentMethodSchema.optional(),
+    mealCardBrand: mealCardBrandSchema.nullable().optional(),
+    changeForKurus: nonNegativeKurusSchema.nullable().optional(),
+  })
+  .refine((b) => Object.entries(b).some(([k, v]) => k !== 'version' && v !== undefined), { message: 'Değiştirilecek bir alan gönderin.' });
+export type PanelEditOrderRequest = z.infer<typeof panelEditOrderRequestSchema>;
 
 export const courierListResponseSchema = z.object({
   items: z.array(z.object({ id: z.string(), name: z.string(), activeCount: z.number().int(), onTheWayCount: z.number().int() })),
@@ -411,8 +455,13 @@ export const courierOrderSchema = z.object({
   lat: z.number().nullable(),
   lng: z.number().nullable(),
   zoneName: z.string().nullable(),
+  /** Şubenin ili ve ilçesi: harita araması teslimat adresini doğru şehirde arasın. */
+  branchCity: z.string(),
+  branchDistrict: z.string(),
   paymentMethod: z.string(),
   mealCardBrand: z.string().nullable(),
+  /** İşletmenin kabul ettiği yemek kartları; boş liste = marka kısıtı tanımlanmamış. */
+  acceptedMealCardBrands: z.array(z.string()),
   /**
    * Kuryenin teslimde seçebileceği yöntemler: şubede AÇIK + kapıda tahsil edilebilen (04 §9.2).
    * Boş liste = ödeme yöntemi kapıda değiştirilemez (online kart, kasada ödeme, gel-al).
@@ -443,8 +492,15 @@ export const courierOrdersResponseSchema = z.object({
 });
 export type CourierOrdersResponse = z.infer<typeof courierOrdersResponseSchema>;
 
+/** Kuryenin düğmeye bastığı an; bağlantı yokken biriken bildirimde gönderim anından eskidir (sunucu sınırlar). */
+const occurredAtSchema = z.iso.datetime({ offset: true }).optional();
+
+/** POST /courier/orders/:id/on-the-way (gövde isteğe bağlı). */
+export const courierOnTheWayRequestSchema = z.object({ occurredAt: occurredAtSchema }).nullish();
+
 export const courierDeliveredRequestSchema = z
   .object({
+    occurredAt: occurredAtSchema,
     /**
      * "Farklı yöntemle ödendi" — verilmezse siparişteki yöntemle ödendi sayılır. Yalnız kapıda tahsil edilen üç
      * yöntem gelebilir (denetim H11): `online_card` önceden ödenir, `pay_at_counter` kasada ödenir; ikisi de
@@ -459,6 +515,7 @@ export const courierDeliveredRequestSchema = z
 export const courierUndeliverableRequestSchema = z.object({
   reason: deliveryFailureReasonSchema,
   note: z.string().trim().max(DELIVERY_FAILURE_NOTE_MAX).optional(),
+  occurredAt: occurredAtSchema,
 });
 export type CourierUndeliverableRequest = z.infer<typeof courierUndeliverableRequestSchema>;
 
@@ -510,6 +567,8 @@ export const trackResponseExtSchema = trackResponseSchema.extend({
         waLink: z.string().nullable(),
         smsAvailable: z.boolean(),
         expiresAt: z.string(),
+        /** Gönderilmiş ve hâlâ girilebilir SMS kodu (maskeli numara): sayfa yenilenince kod alanı doğrudan açılır. */
+        smsCode: z.object({ phoneMasked: z.string(), expiresAt: z.string(), resendAfterSec: z.number().int() }).nullable().optional(),
       })
       .nullable(),
   }),

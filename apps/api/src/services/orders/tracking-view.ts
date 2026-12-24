@@ -15,6 +15,7 @@ import { trackResponseExtSchema, type TrackResponseExt } from '@siparis/core/ord
 import { normalizeAlarmPolicy } from './alarm-policy';
 import type { TenantRow } from './store-context';
 import type { OrderRow } from './summary';
+import { pendingSmsCode } from './otp-limits';
 import { buildWaLink, findVerificationCode, loadVerificationChannels, type VerificationConfig } from './verification';
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
@@ -101,6 +102,7 @@ export async function buildTrackView(
       waLink: method === 'wa_code' && code && channels.waDisplayPhone ? buildWaLink(channels.waDisplayPhone, code.code) : null,
       smsAvailable: channels.smsAvailable,
       expiresAt: new Date(order.placedAt.getTime() + 30 * 60_000).toISOString(),
+      smsCode: await pendingSmsCode(db, order, now),
     };
   }
 
@@ -138,12 +140,20 @@ export async function buildTrackView(
       channel: order.channel,
       placedAt: order.placedAt.toISOString(),
       timeline: buildTimeline(order, branch?.usePreparingStep ?? false),
-      items: items.map((i) => ({
-        name: i.name,
-        quantity: i.quantity,
-        options: opts.filter((o) => o.orderItemId === i.id).map((o) => o.optionName),
-        lineTotalKurus: i.lineTotalKurus,
-      })),
+      items: items.map((i) => {
+        const itemOpts = opts.filter((o) => o.orderItemId === i.id);
+        const optionIds = itemOpts.map((o) => o.optionId).filter((x): x is string => Boolean(x));
+        return {
+          name: i.name,
+          quantity: i.quantity,
+          options: itemOpts.map((o) => o.optionName),
+          lineTotalKurus: i.lineTotalKurus,
+          // "Aynısını sipariş ver": ürün notu bilerek taşınmaz (bağlantı iletilebilir, notta kişisel bilgi olabilir)
+          productId: i.productId,
+          optionIds,
+          ...(optionIds.length < itemOpts.length ? { optionsRemoved: true } : {}),
+        };
+      }),
       totals: { subtotalKurus: order.subtotalKurus, deliveryFeeKurus: order.deliveryFeeKurus, totalKurus: order.totalKurus },
       fulfillmentType: order.fulfillmentType,
       paymentMethod: order.paymentMethod,

@@ -200,6 +200,42 @@ export const MEAL_CARD_BRAND_LABELS: Record<MealCardBrand, string> = {
   other: 'Diğer',
 };
 
+// Alerjenler (Türk Gıda Kodeksi, bildirimi zorunlu 14 grup). Üründe null = bildirilmedi, [] = alerjen içermez.
+export const ALLERGENS = [
+  'gluten',
+  'crustaceans',
+  'egg',
+  'fish',
+  'peanut',
+  'soy',
+  'milk',
+  'tree_nuts',
+  'celery',
+  'mustard',
+  'sesame',
+  'sulphites',
+  'lupin',
+  'molluscs',
+] as const;
+export type Allergen = (typeof ALLERGENS)[number];
+export const allergenSchema = zEnum(ALLERGENS);
+export const ALLERGEN_LABELS: Record<Allergen, string> = {
+  gluten: 'Gluten (buğday, arpa, çavdar, yulaf)',
+  crustaceans: 'Kabuklu deniz ürünü (karides, yengeç)',
+  egg: 'Yumurta',
+  fish: 'Balık',
+  peanut: 'Yer fıstığı',
+  soy: 'Soya',
+  milk: 'Süt ve süt ürünleri',
+  tree_nuts: 'Sert kabuklu yemiş (ceviz, fındık, badem, antep fıstığı)',
+  celery: 'Kereviz',
+  mustard: 'Hardal',
+  sesame: 'Susam',
+  sulphites: 'Sülfit',
+  lupin: 'Acı bakla',
+  molluscs: 'Yumuşakça (midye, kalamar)',
+};
+
 // Teslim türü (00 §5)
 export const FULFILLMENT_TYPES = ['delivery', 'pickup', 'dine_in'] as const;
 export type FulfillmentType = (typeof FULFILLMENT_TYPES)[number];
@@ -454,9 +490,11 @@ export type TenantContractDocument = (typeof TENANT_CONTRACT_DOCUMENTS)[number];
  * 11.12.2026: "yalnız yazılım" hukuki araştırması (00 §12a madde 11): platform künyesinde KEP zorunlu ve "İletişim"
  * başlığı, tacir/esnaf ayrımı; DPA ve alt işleyen sayfasında Cloudflare için iki standart sözleşme modülü ve dürüst
  * imza/bildirim durumu; kullanım koşullarına B2B maddeleri; işlem rehberi; 5651 trafik kaydı ve işletmenin kendi
- * WhatsApp kanalı. Eski anahtarların içerik özetleri silinmez (geçmiş kabul kayıtları onlara bağlıdır).
+ * WhatsApp kanalı. 25.12.2026: panelden paket seçme ve iptal, veri silme takvimi, personel aydınlatması, siparişle saklanan
+ * sözleşme örneği (canlıda olan `2026-12-24` değiştirilemez). Neyin değiştiği: `legal/versions.ts`. Eski anahtarların
+ * içerik özetleri silinmez (geçmiş kabul kayıtları onlara bağlıdır).
  */
-export const LEGAL_DOCUMENT_VERSION = '2026-12-24';
+export const LEGAL_DOCUMENT_VERSION = '2026-12-25';
 /** Sürümü "yayınlanmamış" yapan işaretler: biri geçiyorsa metin hukuki inceleme bekliyor demektir. */
 export const LEGAL_DRAFT_MARKERS = ['taslak', 'draft'] as const;
 /**
@@ -623,11 +661,21 @@ export const EMAIL_PURPOSES = [
   'trial_ending',
   'trial_ended',
   'trial_paused',
+  /** Paket talebi alındı: paket, tutar, yenileme kuralı (yazılı bildirim) */
+  'plan_request',
+  /** İptal talebi alındı: geçerli olacağı gün ve verinin ne olacağı */
+  'subscription_cancel',
+  /** Ödenmiş dönem bitti / sipariş alma durdu / hesap askıya alındı (`data.stage`) */
+  'payment_overdue',
+  /** Ayrılan işletmenin verisi 30 ve 7 gün sonra silinecek */
+  'data_deletion',
+  /** Yasal metin değişikliğinin 30 günlük ön bildirimi */
+  'legal_change',
   /** Pazarlama sitesindeki demo/lead formu bize haber verir (08 §2.8 satır 15) — akış bağlı değil */
   'lead_notice',
   /** KVKK m.11 başvurusunun alındığı ve 30 günlük süre (08 §2.10) — akış bağlı değil */
   'kvkk_request',
-  /** Abonelik faturası / ödeme bildirimi (08 §6) — akış bağlı değil */
+  /** Abonelik ödemesi kaydedildi: tutar ve ödenmiş dönem (08 §6) */
   'invoice',
   /** Kurulum doğrulaması: kanalın çalıştığını görmek için elle gönderilen tek mesaj */
   'ops_test',
@@ -696,3 +744,17 @@ export type LeadSource = (typeof LEAD_SOURCES)[number];
 /** Durum mesajı ayarı anahtarları (branches.status_messages; 00 §6.5 "hazırlanıyor" varsayılan kapalı). */
 export const STATUS_MESSAGE_KEYS = ['received', 'accepted', 'preparing', 'ready', 'on_the_way', 'delivered'] as const;
 export type StatusMessageKey = (typeof STATUS_MESSAGE_KEYS)[number];
+
+/** Panelden verilen paket talebinin durumu. `replaced`: sahibi yeni bir talep verdi. */
+export const SUBSCRIPTION_REQUEST_STATUSES = ['pending', 'completed', 'withdrawn', 'replaced'] as const;
+export type SubscriptionRequestStatus = (typeof SUBSCRIPTION_REQUEST_STATUSES)[number];
+
+/** Elle kaydedilen abonelik ödemesinin yolu; kart bilgisi hiçbir yerde tutulmaz. */
+export const SUBSCRIPTION_PAYMENT_METHODS = ['bank_transfer', 'card', 'cash', 'other'] as const;
+export type SubscriptionPaymentMethod = (typeof SUBSCRIPTION_PAYMENT_METHODS)[number];
+export const SUBSCRIPTION_PAYMENT_METHOD_LABELS: Record<SubscriptionPaymentMethod, string> = {
+  bank_transfer: 'Havale / EFT',
+  card: 'Kart',
+  cash: 'Nakit',
+  other: 'Diğer',
+};

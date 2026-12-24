@@ -27,6 +27,7 @@ import {
   productOptionGroupsSchema,
   productUpdateSchema,
   reorderRequestSchema,
+  resolveOptionRestriction,
   resolveRestriction,
   type RestrictionDecision,
   soldOutRequestSchema,
@@ -34,6 +35,7 @@ import {
 } from '@siparis/core/menu/contracts';
 import { categories, optionGroups, options, productOptionGroups, products, type Database } from '@siparis/db';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { audit, auditActor } from '../../lib/audit';
@@ -75,12 +77,36 @@ async function findProduct(db: Database, tenantId: string, id: string) {
 function restrictionOrThrow(decision: RestrictionDecision): Extract<RestrictionDecision, { ok: true }> {
   if (!decision.ok) {
     throw badRequest(
-      'Bu ürün alkol/tütün gibi online satılamayan ürünlere benziyor. Bayrağı kaldırmak için sebebini yazın.',
+      'Bu ad alkol/tütün gibi online satılamayan ürünlere benziyor. Satışa açmak için sebebini yazın (en az 3 karakter).',
       { field: 'waRestrictedReason' },
       'restriction_reason_required',
     );
   }
   return decision;
+}
+
+/** Seçenek bayrağı kararı ("İçecek: Efes Pilsen"); sebep çok kısaysa 400. */
+function optionRestriction(input: Parameters<typeof resolveOptionRestriction>[0]) {
+  return restrictionOrThrow(resolveOptionRestriction(input));
+}
+
+/** Seçenek bayrağı değişti ya da anahtar kelimeye uyan seçenek sebeple açık bırakıldı: ayrıca denetime yazılır (04 §6.8). */
+async function auditOptionRestriction(
+  tx: Database,
+  request: FastifyRequest,
+  optionId: string,
+  name: string,
+  previous: boolean,
+  d: Extract<RestrictionDecision, { ok: true }>,
+): Promise<void> {
+  if (d.restricted === previous && !d.overridden) return;
+  await audit(tx, {
+    ...auditActor(request),
+    action: 'menu.option_restriction_change',
+    entityType: 'option',
+    entityId: optionId,
+    data: { name, from: previous, to: d.restricted, reason: d.reason, ...(d.autoFlagged ? { auto: true } : {}) },
+  });
 }
 
 async function findGroup(db: Database, tenantId: string, id: string) {
@@ -277,6 +303,7 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
             priceKurus: body.priceKurus,
             imageUrl: body.imageUrl ?? null,
             isActive: body.isActive ?? true,
+            allergens: body.allergens ?? null,
             waRestricted: restriction.restricted,
             sort,
           })
@@ -355,6 +382,7 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
             ...(body.priceKurus !== undefined ? { priceKurus: body.priceKurus } : {}),
             ...(body.imageUrl !== undefined ? { imageUrl: body.imageUrl } : {}),
             ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+            ...(body.allergens !== undefined ? { allergens: body.allergens } : {}),
             waRestricted: restriction.restricted,
             version: sql`${products.version} + 1`,
           })
@@ -372,6 +400,9 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
         track('categoryId', existing.categoryId, body.categoryId);
         track('imageUrl', existing.imageUrl, body.imageUrl);
         track('isActive', existing.isActive, body.isActive);
+        if (body.allergens !== undefined && JSON.stringify(existing.allergens ?? null) !== JSON.stringify(body.allergens)) {
+          changes.allergens = { from: existing.allergens ?? null, to: body.allergens };
+        }
         await audit(tx, {
           ...auditActor(request),
           action: 'menu.product_update',
@@ -485,6 +516,7 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
       const body = request.body;
       const opts = body.options ?? [];
       if (body.options) assertGroupSatisfiable(body.minSelect, body.maxSelect, opts.filter((o) => o.isActive !== false).length);
+      const decisions = opts.map((o) => optionRestriction({ previous: undefined, name: o.name, groupName: body.name, textChanged: true, reason: o.waRestrictedReason }));
       const groupId = await app.db.transaction(async (tx) => {
         const [r] = await tx
           .select({ m: sql<number | null>`max(${optionGroups.sort})` })
@@ -502,16 +534,21 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
           })
           .returning();
         if (opts.length) {
-          await tx.insert(options).values(
-            opts.map((o, sort) => ({
-              tenantId: auth.tenantId,
-              groupId: g!.id,
-              name: o.name,
-              priceDeltaKurus: o.priceDeltaKurus,
-              isActive: o.isActive ?? true,
-              sort,
-            })),
-          );
+          const inserted = await tx
+            .insert(options)
+            .values(
+              opts.map((o, sort) => ({
+                tenantId: auth.tenantId,
+                groupId: g!.id,
+                name: o.name,
+                priceDeltaKurus: o.priceDeltaKurus,
+                isActive: o.isActive ?? true,
+                waRestricted: decisions[sort]!.restricted,
+                sort,
+              })),
+            )
+            .returning({ id: options.id, sort: options.sort });
+          for (const o of inserted) await auditOptionRestriction(tx, request, o.id, opts[o.sort]!.name, false, decisions[o.sort]!);
         }
         await audit(tx, {
           ...auditActor(request),
@@ -552,6 +589,23 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
         assertGroupSatisfiable(minSelect, maxSelect, activeCount);
       }
 
+      const groupName = body.name ?? group.name;
+      const groupRenamed = groupName !== group.name;
+      const byId = new Map(existingOptions.map((o) => [o.id, o]));
+      const decisions = body.options?.map((o) => {
+        const prev = o.id ? byId.get(o.id.toLowerCase()) : undefined;
+        return {
+          previous: prev?.waRestricted ?? false,
+          ...optionRestriction({
+            previous: prev?.waRestricted,
+            name: o.name,
+            groupName,
+            textChanged: !prev || prev.name !== o.name || groupRenamed,
+            reason: o.waRestrictedReason,
+          }),
+        };
+      });
+
       await app.db.transaction(async (tx) => {
         await tx
           .update(optionGroups)
@@ -566,21 +620,28 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
         if (body.options) {
           const keep = new Set<string>();
           for (const [sort, o] of body.options.entries()) {
+            const decision = decisions![sort]!;
             if (o.id) {
               keep.add(o.id.toLowerCase());
               await tx
                 .update(options)
-                .set({ name: o.name, priceDeltaKurus: o.priceDeltaKurus ?? 0, isActive: o.isActive ?? true, sort })
+                .set({ name: o.name, priceDeltaKurus: o.priceDeltaKurus ?? 0, isActive: o.isActive ?? true, waRestricted: decision.restricted, sort })
                 .where(and(eq(options.id, o.id), eq(options.tenantId, auth.tenantId), eq(options.groupId, group.id)));
+              await auditOptionRestriction(tx, request, o.id, o.name, decision.previous, decision);
             } else {
-              await tx.insert(options).values({
-                tenantId: auth.tenantId,
-                groupId: group.id,
-                name: o.name,
-                priceDeltaKurus: o.priceDeltaKurus ?? 0,
-                isActive: o.isActive ?? true,
-                sort,
-              });
+              const [added] = await tx
+                .insert(options)
+                .values({
+                  tenantId: auth.tenantId,
+                  groupId: group.id,
+                  name: o.name,
+                  priceDeltaKurus: o.priceDeltaKurus ?? 0,
+                  isActive: o.isActive ?? true,
+                  waRestricted: decision.restricted,
+                  sort,
+                })
+                .returning({ id: options.id });
+              await auditOptionRestriction(tx, request, added!.id, o.name, false, decision);
             }
           }
           const removed = existingOptions.filter((o) => !keep.has(o.id)).map((o) => o.id);
@@ -589,6 +650,14 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
               .update(options)
               .set({ deletedAt: new Date(), isActive: false })
               .where(and(eq(options.tenantId, auth.tenantId), inArray(options.id, removed)));
+          }
+        } else if (groupRenamed) {
+          // Yalnız grup adı değişti ("Seçim" → "Bira çeşitleri"): seçeneklere yeniden bakılır
+          for (const o of existingOptions) {
+            const decision = optionRestriction({ previous: o.waRestricted, name: o.name, groupName, textChanged: true, reason: null });
+            if (decision.restricted === o.waRestricted) continue;
+            await tx.update(options).set({ waRestricted: decision.restricted }).where(and(eq(options.id, o.id), eq(options.tenantId, auth.tenantId)));
+            await auditOptionRestriction(tx, request, o.id, o.name, o.waRestricted, decision);
           }
         }
         await audit(tx, {
@@ -643,6 +712,7 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
       const group = await findGroup(app.db, auth.tenantId, request.params.id);
       if (!group) throw groupNotFound();
       const body = request.body;
+      const decision = optionRestriction({ previous: undefined, name: body.name, groupName: group.name, textChanged: true, reason: body.waRestrictedReason });
       const row = await app.db.transaction(async (tx) => {
         const [r] = await tx
           .select({ m: sql<number | null>`max(${options.sort})` })
@@ -656,6 +726,7 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
             name: body.name,
             priceDeltaKurus: body.priceDeltaKurus,
             isActive: body.isActive ?? true,
+            waRestricted: decision.restricted,
             sort: (r?.m ?? -1) + 1,
           })
           .returning();
@@ -666,20 +737,21 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
           entityId: o!.id,
           data: { groupId: group.id, name: body.name, priceDeltaKurus: body.priceDeltaKurus },
         });
+        await auditOptionRestriction(tx, request, o!.id, body.name, false, decision);
         return o!;
       });
       reply.status(201);
-      return { id: row.id, groupId: row.groupId, name: row.name, priceDeltaKurus: row.priceDeltaKurus, isActive: row.isActive, sort: row.sort };
+      return { id: row.id, groupId: row.groupId, name: row.name, priceDeltaKurus: row.priceDeltaKurus, isActive: row.isActive, waRestricted: row.waRestricted, sort: row.sort };
     },
   );
 
   async function findOption(db: Database, tenantId: string, id: string) {
     const [o] = await db
-      .select({ option: options })
+      .select({ option: options, groupName: optionGroups.name })
       .from(options)
       .innerJoin(optionGroups, eq(optionGroups.id, options.groupId))
       .where(and(eq(options.id, id), eq(options.tenantId, tenantId), isNull(options.deletedAt), isNull(optionGroups.deletedAt)));
-    return o?.option ?? null;
+    return o ? { ...o.option, groupName: o.groupName } : null;
   }
 
   app.patch(
@@ -690,10 +762,19 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
       const existing = await findOption(app.db, auth.tenantId, request.params.id);
       if (!existing) throw optionNotFound();
       const body = request.body;
+      const nextName = body.name ?? existing.name;
+      const decision = optionRestriction({
+        previous: existing.waRestricted,
+        name: nextName,
+        groupName: existing.groupName,
+        textChanged: nextName !== existing.name,
+        reason: body.waRestrictedReason,
+      });
       const row = await app.db.transaction(async (tx) => {
         const [o] = await tx
           .update(options)
           .set({
+            waRestricted: decision.restricted,
             ...(body.name !== undefined ? { name: body.name } : {}),
             ...(body.priceDeltaKurus !== undefined ? { priceDeltaKurus: body.priceDeltaKurus } : {}),
             ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
@@ -707,9 +788,10 @@ const menuRoutes: FastifyPluginAsyncZod = async (app) => {
           entityId: existing.id,
           data: { from: { name: existing.name, priceDeltaKurus: existing.priceDeltaKurus, isActive: existing.isActive }, to: body },
         });
+        await auditOptionRestriction(tx, request, existing.id, nextName, existing.waRestricted, decision);
         return o!;
       });
-      return { id: row.id, groupId: row.groupId, name: row.name, priceDeltaKurus: row.priceDeltaKurus, isActive: row.isActive, sort: row.sort };
+      return { id: row.id, groupId: row.groupId, name: row.name, priceDeltaKurus: row.priceDeltaKurus, isActive: row.isActive, waRestricted: row.waRestricted, sort: row.sort };
     },
   );
 

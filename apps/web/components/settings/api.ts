@@ -42,8 +42,8 @@ export function useUpdateTenant() {
   });
 }
 
-export function useBranchSettings(branchId: string | null) {
-  return useApiQuery<BranchSettings>(SETTINGS_KEYS.branch(branchId), branchId ? `/panel/branches/${branchId}` : null);
+export function useBranchSettings(branchId: string | null, options: Parameters<typeof useApiQuery<BranchSettings>>[2] = {}) {
+  return useApiQuery<BranchSettings>(SETTINGS_KEYS.branch(branchId), branchId ? `/panel/branches/${branchId}` : null, options);
 }
 
 export function useUpdateBranch(branchId: string | null) {

@@ -8,7 +8,7 @@ type BranchRow = typeof branches.$inferSelect;
 
 export async function loadSchedules(
   db: Database,
-  branchRows: Pick<BranchRow, 'id' | 'timezone' | 'pausedUntil' | 'busyExtraMinutes'>[],
+  branchRows: Pick<BranchRow, 'id' | 'timezone' | 'pausedUntil' | 'busyExtraMinutes' | 'busyUntil'>[],
   now: Date = new Date(),
 ): Promise<Map<string, ScheduleInput>> {
   const out = new Map<string, ScheduleInput>();
@@ -37,6 +37,7 @@ export async function loadSchedules(
       specialDays: specials.filter((s) => s.branchId === b.id),
       pausedUntil: b.pausedUntil,
       busyExtraMinutes: b.busyExtraMinutes,
+      busyUntil: b.busyUntil,
     });
   }
   return out;

@@ -11,7 +11,8 @@
 //   - Platform yönetim hesabının parolası bu yoldan sıfırlanamaz: aksi halde destek/yönetim yetkisi işletme
 //     ekranından ele geçirilebilirdi (operatör yolu 15 §5 `create-admin.ts`).
 //   - Kullanıcının TÜM oturumları kapanır (başka işletmedeki üyelikleri dahil): parola değiştiyse eski oturum
-//     ayakta kalmamalı. Bekleyen sıfırlama bağlantıları iptal olur, "parolanı belirle" bağlantısı parola yazamaz hale gelir.
+//     ayakta kalmamalı. Bekleyen sıfırlama bağlantıları iptal olur, "parolanızı belirleyin" bağlantısı parola yazamaz hale gelir.
+//   - Başka işletmelerin bu kişiye gönderdiği bekleyen davetler geçersiz olur (services/staff/invitations.ts).
 //   - Hesabın sahibine "parolanız değiştirildi" e-postası gider (yeni parola YAZILMAZ).
 
 import { memberships, sessions, users, type Database } from '@siparis/db';
@@ -21,6 +22,7 @@ import { conflict, notFound } from '../../lib/errors';
 import { hashPassword } from '../../lib/password';
 import { enqueueEmail } from '../account-email/index';
 import { afterPasswordChange } from '../auth/account-tokens';
+import { invitePending, voidPendingInvites } from '../staff/invitations';
 import { adminAudit, type AdminActor } from './util';
 import { supportAccessNotice } from './support-access';
 
@@ -48,6 +50,8 @@ export interface ResetPasswordInput {
   tenantId: string;
   userId: string;
   reason: string;
+  /** Hesap başka işletmelerde de etkinse yönetici bunu ayrıca onaylamalıdır. */
+  confirmOtherTenants?: boolean;
   now?: Date;
 }
 
@@ -75,6 +79,7 @@ export async function resetMemberPassword(tx: Database, actor: AdminActor, input
       userDisabledAt: users.disabledAt,
       role: memberships.role,
       membershipDisabledAt: memberships.disabledAt,
+      invitePendingAt: memberships.invitePendingAt,
     })
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
@@ -84,6 +89,23 @@ export async function resetMemberPassword(tx: Database, actor: AdminActor, input
     throw conflict('platform_account', 'Platform yönetim hesabının parolası buradan sıfırlanamaz.');
   }
   if (row.userDisabledAt) throw conflict('user_disabled', 'Kapatılmış hesabın parolası sıfırlanamaz.');
+  // Daveti kabul etmemiş kişi bu işletmenin personeli değildir: "personelimin parolasını sıfırlayın" talebi geçersizdir
+  if (invitePending({ invitePendingAt: row.invitePendingAt, disabledAt: row.membershipDisabledAt })) {
+    throw conflict('invite_pending', 'Bu kişi işletmenin davetini henüz kabul etmedi; parolası bu işletme adına sıfırlanamaz.');
+  }
+  // Yeni parola kişinin eline başkasından geçer: başka işletmelerin bekleyen davetleri yeniden gönderilmelidir (00 §4)
+  await voidPendingInvites(tx, input.userId, input.tenantId, now);
+  const others = await tx
+    .select({ tenantId: memberships.tenantId })
+    .from(memberships)
+    .where(and(eq(memberships.userId, input.userId), ne(memberships.tenantId, input.tenantId), isNull(memberships.disabledAt)));
+  if (others.length && !input.confirmOtherTenants) {
+    throw conflict(
+      'shared_account_confirm',
+      `Bu hesap ${others.length} başka işletmede de etkin; parola o işletmelerde de değişir. Talebin kişinin kendisinden geldiğini doğrulayıp onaylayın.`,
+      { otherTenantCount: others.length },
+    );
+  }
 
   const password = generateRecoveryPassword();
   const passwordHash = await hashPassword(password);
@@ -101,11 +123,6 @@ export async function resetMemberPassword(tx: Database, actor: AdminActor, input
       now,
     );
   }
-
-  const others = await tx
-    .select({ tenantId: memberships.tenantId })
-    .from(memberships)
-    .where(and(eq(memberships.userId, input.userId), ne(memberships.tenantId, input.tenantId), isNull(memberships.disabledAt)));
 
   // İşletme haberdar olsun: sıfırlanan hesap giremese de diğer sahipler/yöneticiler panelde görür
   const owners = await tx

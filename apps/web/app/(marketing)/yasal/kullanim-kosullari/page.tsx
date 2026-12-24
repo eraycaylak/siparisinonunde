@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { pageMetadata } from '@/lib/seo';
 import { LegalPage } from '@/components/marketing/legal-page';
-import { LEGAL_ENTITY, SITE_NAME } from '@/lib/site';
+import { LEGAL_ENTITY, SITE_NAME, WA_DEFAULT_NOTICE } from '@/lib/site';
 
 export const metadata: Metadata = pageMetadata({
   title: 'Kullanım koşulları',
@@ -13,8 +13,8 @@ export const metadata: Metadata = pageMetadata({
 // Abonelik sözleşmesi (B2B, 08 §7.4 belge 1). 11.12.2026: "yalnız yazılım" hukuki araştırmasına göre (00 §9
 // "Abonelik sözleşmesi kuralları", §12a madde 11): sorumluluk tavanı, içerik ve satıcı yükümlülükleri işletmede, açık
 // yenileme kuralı, ticari/mesleki amaçlı sözleşmede cayma hakkı yok (TKHK m.3), tek taraflı değişiklik yok (TBK m.24),
-// ödeme gecikmesi 00 §9 dunning takvimiyle aynı. Panelde iptal ve paket seçme ekranı yokken metin yalnız var olan kanalı
-// (e-posta) anlatır; ekip menüyü yayınlamaz, hazırladığı içerik taslak olarak kalır (00 §9 madde 2 ve 8). Yetkili mahkeme seçimi avukat kararıdır (13 V-099); seçilene kadar genel hükümler yazılır.
+// ödeme gecikmesi ve veri silme takvimi 00 §9 ile aynı (core/admin/lifecycle). Paket seçme ve iptal panelde Ayarlar > Abonelik
+// ekranındadır, e-posta yolu da geçerlidir; tahsilat elledir (kart saklanmaz). Ekip menüyü yayınlamaz, hazırladığı içerik taslak olarak kalır (00 §9 madde 2 ve 8). Yetkili mahkeme seçimi avukat kararıdır (13 V-099); seçilene kadar genel hükümler yazılır.
 
 export default function TermsPage() {
   return (
@@ -38,13 +38,12 @@ export default function TermsPage() {
             <>
               <p>
                 {SITE_NAME} yalnız yazılım hizmeti satar: işletmeye kendi sipariş sayfasını (vitrin), sipariş panelini ve bildirim altyapısını
-                sağlar. Varsayılan kullanımda işletme menü bağlantısını ve QR kodunu kendi WhatsApp Business uygulamasından ve kendi
-                kanallarından paylaşır; müşteri siparişini işletmenin vitrininden verir, doğrulama ve durum bilgisi SMS ve takip sayfasıyla
-                yapılır. Üst pakette işletmenin kendi WhatsApp numarası resmi WhatsApp Business Platform’a bağlanır.
+                sağlar. İşletme menü bağlantısını ve QR kodunu kendi kanallarından paylaşır; müşteri siparişini işletmenin vitrininden verir ve
+                WhatsApp mesajıyla (SMS açıksa SMS koduyla) doğrular, durumunu mesajla ve takip sayfasından izler.
               </p>
               <p>
-                Geçiş döneminde bazı işletmeler platformun ortak WhatsApp numarasını kullanmaya devam eder. Ortak numara müşteriye kapanmadan
-                önce bu işletmelere panel ve e-postayla önceden haber verilir.
+                {WA_DEFAULT_NOTICE} İsteyen işletmenin kendi WhatsApp numarası resmi WhatsApp Business Platform’a bağlanabilir. Ortak numara
+                kapanacak olursa işletmelere panelde ve e-postayla önceden haber verilir.
               </p>
               <p>
                 Satıcı her zaman işletmedir. {SITE_NAME} pazar yeri ya da aracı hizmet sağlayıcı değildir: işletmeleri listeleyen bir dizin,
@@ -66,9 +65,11 @@ export default function TermsPage() {
               <li>Sipariş başına ücret, ciro yüzdesi, ödemelerden pay ya da öne çıkarma ücreti alınmaz.</li>
               <li>Kurucu üye indirimi 12 ay boyunca liste fiyatından %30 indirim oranıdır; sabit bir TL fiyat değildir.</li>
               <li>
-                14 günlük deneme bize kart bilgisi verilmeden kullanılır. Ücretli pakete geçiş bugün {LEGAL_ENTITY.email} adresine yazılarak
-                yapılır; seçilen paket, ücret ve yenileme kuralı onayınızdan önce size yazılı olarak bildirilir. Deneme bitiminde paket
-                seçilmezse 3 gün uyarı verilir, ardından online sipariş alma durur; 90 gün içinde paket seçilirse veriler aynen geri gelir.
+                14 günlük deneme bize kart bilgisi verilmeden kullanılır. Paketinizi panelde Ayarlar &gt; Abonelik ekranından ya da{' '}
+                {LEGAL_ENTITY.email} adresine yazarak seçersiniz; paket, KDV dahil tutar ve yenileme kuralı onayınızdan önce gösterilir ve
+                e-postayla da gönderilir. Paket seçimi tek başına ücret doğurmaz: ödeme bilgisi size yazılı bildirilir, paketiniz ödemeniz
+                ulaşınca başlar. Deneme bitiminde paket seçilmezse 3 gün uyarı verilir, ardından online sipariş alma durur; verileriniz deneme
+                bitiminden sonra 90 gün saklanır ve bu sürede pakete geçerseniz aynen geri gelir.
               </li>
               <li>SMS doğrulama ve kritik durum SMS’leri adil kullanım kotasıyla aboneliğe dahildir (Esnaf ayda 100, Pro ayda 300, Zincir şube başına 300).</li>
             </ul>
@@ -79,15 +80,15 @@ export default function TermsPage() {
           body: (
             <ul>
               <li>
-                Aylık abonelik her ay ödeme gününde aynı paketle <strong>otomatik olarak yenilenir</strong>. Yıllık peşin ödemede dönem ve
-                yenileme koşulları paket seçilirken size yazılı olarak bildirilir.
+                Aylık abonelik her ay, yıllık abonelik her yıl aynı paketle <strong>yenilenir</strong> ve yeni dönemin ücreti doğar. Kartınız
+                kayıtlı olmadığından hesabınızdan kendiliğinden para çekilmez; yeni dönemin ödemesini siz yaparsınız.
               </li>
               <li>
-                Aboneliği istediğiniz zaman kayıtlı e-posta adresinizden {LEGAL_ENTITY.email} adresine yazarak iptal edebilirsiniz. Bu
-                e-posta geçerli bir fesih bildirimidir; ayrıca noter, KEP ya da imzalı yazı gerekmez. İptalin alındığı size e-postayla
-                bildirilir.
+                Aboneliği istediğiniz zaman panelde Ayarlar &gt; Abonelik ekranından ya da kayıtlı e-posta adresinizden {LEGAL_ENTITY.email}{' '}
+                adresine yazarak iptal edebilirsiniz. İkisi de geçerli bir fesih bildirimidir; ayrıca noter, KEP ya da imzalı yazı gerekmez.
+                İptalin alındığı size e-postayla bildirilir.
               </li>
-              <li>İptal, ödenmiş dönemin sonunda geçerli olur; dönem sonuna kadar hizmet sürer ve bir sonraki dönem için ücret alınmaz.</li>
+              <li>İptal, ödenmiş dönemin sonunda geçerli olur; dönem sonuna kadar hizmet sürer ve bir sonraki dönem için ücret alınmaz. O güne kadar iptali panelden geri alabilirsiniz; yeniden paket seçerseniz iptal talebiniz de geri alınmış olur.</li>
               <li>
                 Sözleşme işletmenin ticari veya mesleki faaliyeti için kurulduğundan tüketici işlemi değildir; tüketici mevzuatındaki cayma
                 hakkı uygulanmaz.
@@ -100,15 +101,16 @@ export default function TermsPage() {
           body: (
             <>
               <p>
-                Varsayılan kullanımda işletme kendi WhatsApp Business uygulamasını kullanır; bu uygulamanın koşulları ve varsa ücretleri
-                işletme ile Meta arasındadır. İşletme kendi numarasını üst pakette resmi API’ye bağlarsa WhatsApp (Meta) mesaj ücretleri
+                Ortak numaradan giden WhatsApp (Meta) mesajlarının ücreti platform hesabına yansır. Bu ücretin pakete yansıtılması gerekirse
+                “Değişiklikler” maddesine göre önceden bildirilir. Ortak numara platforma aittir; işletmeye özel kod ve QR yalnız hizmet
+                süresince kullanılır.
+              </p>
+              <p>
+                İşletme kendi numarasını resmi API’ye bağlarsa WhatsApp (Meta) mesaj ücretleri
                 abonelik fiyatına dahil değildir ve işletmenin kendi Meta/WhatsApp hesabından tahsil edilir; WhatsApp hesabı, numarası ve bu
                 hesaba bağlı varlıklar işletmeye aittir.
               </p>
-              <p>
-                Geçiş döneminde ortak numarayı kullanan işletmenin WhatsApp (Meta) mesaj ücretleri platform hesabına yansır. Ortak numara
-                platforma aittir; işletmeye özel kod ve QR yalnız hizmet süresince kullanılır.
-              </p>
+              <p>İşletmenin telefonundaki WhatsApp Business uygulamasının koşulları işletme ile Meta arasındadır.</p>
             </>
           ),
         },
@@ -130,6 +132,10 @@ export default function TermsPage() {
                 düzenleme, ürün ve teslimat sorumluluğu, müşteri şikâyetlerinin karşılanması ve web sipariş sayfasından sipariş almadan önce
                 ETBİS kaydı.
               </li>
+              <li>
+                KEP adresi almak ve künyede göstermek işletmenin yasal yükümlülüğüdür. KEP adresinin henüz girilmemiş olması vitrinin
+                yayınlanmasını durdurmaz; bu yükümlülüğü ortadan kaldırmaz.
+              </li>
               <li>Alkol, tütün ürünleri, ilaç ve tüp gaz WhatsApp ve web üzerinden satılamaz; bu ürünler menüde satışa açılamaz.</li>
               <li>WhatsApp Business ve Meta Ticaret Politikası kurallarına uyulur.</li>
               <li>Sipariş durum mesajlarına kampanya veya indirim eklenmez. Ticari ileti gönderimi için İYS kaydı ve alıcının önceden onayı gerekir.</li>
@@ -141,10 +147,10 @@ export default function TermsPage() {
           title: 'Ödeme gecikmesi',
           body: (
             <p>
-              Ödeme alınamazsa 1., 3. ve 7. günlerde yeniden denenir ve hatırlatma yapılır; bu sürede sipariş almaya devam edilir ve panelde
-              uyarı gösterilir. 10. günden itibaren online sipariş alma durur ve panel salt-okunur olur: siparişler, geçmiş ve dışa aktarma açık
-              kalır, menü, ayar ve personel düzenleme ile telefon siparişi kaydı kapanır. 21. günden itibaren hesap askıya alınır; panel
-              salt-okunur kalır, geçmiş ve dışa aktarma 75. güne kadar açıktır. 75. günde hesap kapatma ve veri silme süreci başlar; bu süreçten önce verilerinizi dışa aktarma hakkınız hatırlatılır.
+              Ödenmiş dönem bittiğinde yeni dönemin ödemesi ulaşmadıysa size e-postayla haber verilir ve panelde uyarı gösterilir; sipariş
+              almaya devam edersiniz. Dönem bitiminden sonraki 10. günden itibaren online sipariş alma durur ve panel salt-okunur olur: siparişler, geçmiş ve dışa aktarma açık
+              kalır, menü, ayar ve personel düzenleme ile telefon siparişi kaydı kapanır. 21. günden itibaren hesap askıya alınır; panel salt-okunur kalır, geçmiş ve dışa aktarma açıktır. Ödeme kaydedilince hizmet yeniden açılır. 75. günden sonra
+              verileriniz silinir; en az 30 gün önce size haber verilir.
             </p>
           ),
         },
@@ -152,8 +158,10 @@ export default function TermsPage() {
           title: 'Sözleşmenin sonu ve veri dışa aktarma',
           body: (
             <p>
-              Müşteri listesi ve sipariş geçmişi abonelik süresince her zaman dışa aktarılabilir. Abonelik sona erdiğinde veriler en az 30
-              günlük dışa aktarma penceresinden sonra silinir (veri işleme sözleşmesi).
+              Müşteri listesi ve sipariş geçmişi abonelik süresince her zaman dışa aktarılabilir. Veriler; iptalde hesabın kapanmasından en
+              az 30 gün, ödeme gecikmesinde dönem bitiminden 75 gün, paket seçilmeyen denemede deneme bitiminden 90 gün sonra silinir. Silme
+              günü en az 30 gün önce e-postayla ve panelde bildirilir; bu süre boyunca verilerinizi indirebilirsiniz. Sözleşme ve ödeme
+              kayıtları yasal saklama süresi boyunca kalır (veri işleme sözleşmesi).
             </p>
           ),
         },
@@ -177,8 +185,10 @@ export default function TermsPage() {
           title: 'Değişiklikler',
           body: (
             <p>
-              {SITE_NAME} bu koşulları tek taraflı ve bildirimsiz değiştirmez. Her değişiklik yürürlükten en az <strong>30 gün önce</strong>{' '}
-              panelde ve kayıtlı e-posta adresine bildirilir. Değişikliği kabul etmeyen işletme, yürürlük tarihine kadar aboneliği ceza ya da
+              {SITE_NAME} bu koşulları tek taraflı ve bildirimsiz değiştirmez. Hak ve yükümlülüklerinizi etkileyen her değişiklik yürürlükten
+              en az <strong>30 gün önce</strong>, neyin değiştiği yazılarak panelde ve kayıtlı e-posta adresinize bildirilir; o güne kadar eski
+              koşullar geçerlidir. Yalnız yazım düzeltmesi olan değişiklikler bildirimsiz yayımlanabilir.
+              Sayfanın başındaki yürürlük tarihi yeni açılan hesaplar içindir; mevcut işletmelerde bildirimde yazan gün geçerlidir. Değişikliği kabul etmeyen işletme, yürürlük tarihine kadar aboneliği ceza ya da
               ek ücret ödemeden feshedebilir.
             </p>
           ),

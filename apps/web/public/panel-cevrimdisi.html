@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Bağlantı yok</title>
+    <!-- Yalnız panel service worker'ı gösterir (panel-sw.js). Tek dosyadır: dış kaynak, kişisel veri ve oturum bilgisi içermez. -->
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, sans-serif; color: #1c1917; background: #fafaf9; }
+      main { max-width: 26rem; padding: 2rem 1.5rem; text-align: center; }
+      h1 { margin: 0 0 0.75rem; font-size: 1.5rem; }
+      p { margin: 0 0 1rem; line-height: 1.5; }
+      button { min-height: 3rem; padding: 0 1.5rem; border: 0; border-radius: 0.5rem; font: inherit; font-weight: 600; color: #fff; background: #1c1917; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Panele bağlanılamıyor</h1>
+      <p role="status">İnternetinizi kontrol edin. Bağlantı gelince bu sayfa kendiliğinden açılır.</p>
+      <p>Gelen siparişler kaybolmaz; panel açılınca listede görürsünüz.</p>
+      <button type="button" id="dene">Şimdi dene</button>
+    </main>
+    <script>
+      // Sunucu gerçekten yanıt verince yenile (boşuna yenileme yapılmaz)
+      function dene() {
+        fetch('/panel-cevrimdisi.html', { method: 'HEAD', cache: 'no-store' })
+          .then(function (r) { if (r.ok) location.reload(); })
+          .catch(function () {});
+      }
+      window.addEventListener('online', dene);
+      setInterval(dene, 10000);
+      document.getElementById('dene').addEventListener('click', function () { location.reload(); });
+    </script>
+  </body>
+</html>

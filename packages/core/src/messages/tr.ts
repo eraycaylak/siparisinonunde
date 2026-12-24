@@ -607,12 +607,13 @@ export function m20Handoff(v: { inHours: boolean; acilis?: string | null }): WaD
 }
 
 /** M26 · Açık siparişte durum kartı (15 dk'da 1). */
-export function m26StatusCard(v: { no: string; durumEtiketi: string; saat?: string | null; trackingUrl: string }): WaDraft {
+export function m26StatusCard(v: { no: string; durumEtiketi: string; saat?: string | null; trackingUrl: string; menuUrl?: string | null }): WaDraft {
   return {
     code: 'M26',
     body: [
       `${v.no} numaralı siparişinizin durumu: ${v.durumEtiketi}${v.saat ? ` · Tahmini ${v.saat}` : ''}`,
       'Mesajınızı işletmeye de ilettik. Bir yetkiliyle görüşmek isterseniz "yetkili" yazın.',
+      ...(v.menuUrl ? [`Yeni sipariş: ${v.menuUrl}`] : []),
     ].join('\n'),
     cta: { label: BUTTON_TITLES.track, url: v.trackingUrl },
   };
@@ -833,6 +834,12 @@ export function newOrderPushText(v: { number: number | string; itemCount: number
     title: `Yeni sipariş ${no}`,
     body: v.totalKurus == null ? items : `${items} · ${formatTL(v.totalKurus)}`,
   };
+}
+
+/** Kuryeye atama bildirimi (04 §9.1): yalnız sipariş numarası; müşteri adı, telefonu ve adresi (mahalle dahil) yok. */
+export function courierAssignedPushText(v: { number: number | string; test?: boolean }): { title: string; body: string } {
+  const no = v.test ? `TEST #${v.number}` : `#${v.number}`;
+  return { title: `Yeni teslimat ${no}`, body: 'Adres ve ayrıntılar kurye ekranında.' };
 }
 
 /** Push test bildirimi (Ayarlar › Bu cihazda bildirimler). */

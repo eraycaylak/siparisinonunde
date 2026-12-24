@@ -212,17 +212,7 @@ export function trLower(value: string): string {
   return value.toLocaleLowerCase('tr-TR');
 }
 
-/** +905321234567 / 05321234567 → "0 (532) 123 45 67". Tanınmayan biçimi olduğu gibi döndürür. */
-export function formatPhone(value: string | null | undefined): string {
-  if (!value) return '';
-  const digits = value.replace(/\D/g, '');
-  let local: string | null = null;
-  if (digits.length === 12 && digits.startsWith('90')) local = digits.slice(2);
-  else if (digits.length === 11 && digits.startsWith('0')) local = digits.slice(1);
-  else if (digits.length === 10) local = digits;
-  if (!local) return value;
-  return `0 (${local.slice(0, 3)}) ${local.slice(3, 6)} ${local.slice(6, 8)} ${local.slice(8, 10)}`;
-}
+export { formatPhoneGrouped as formatPhone } from '@siparis/core/phone';
 
 /** Aksan duyarsız arama anahtarı: "Çiğ Köfte" → "cig kofte". */
 export function searchKey(value: string): string {

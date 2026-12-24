@@ -1,5 +1,5 @@
 // Senaryo 5 — Kurye akışı (04 §9, 00 §4): panelde siparişe kurye ata → kurye giriş linki (tek kullanımlık) →
-// /kurye'de "Yola çıktım" ve "Teslim ettim" (5 sn "Geri al" şeridi) → müşteri takip sayfasında "Teslim edildi"
+// /kurye'de "Yola çıktım" ve çevrimdışı "Teslim ettim" (5 sn "Geri al" şeridi, bağlantı gelince gönderim) → müşteri takip sayfasında "Teslim edildi"
 // + değerlendirme.
 
 import { devices } from '@playwright/test';
@@ -77,6 +77,8 @@ test('Kurye atama, kurye linkiyle giriş, yola çıkış, teslim ve müşteri de
   await expect(job.getByRole('button', { name: 'Teslim ettim' })).toBeVisible();
   await expect.poll(async () => (await trackOrder(request, order)).order.status).toBe('on_the_way');
 
+  // Bağlantı kopar: teslim telefona yazılır, kart kaybolmaz (04 §9.4)
+  await courierContext.setOffline(true);
   await job.getByRole('button', { name: 'Teslim ettim' }).click();
   const deliver = courier.getByRole('dialog', { name: `#${order.number} teslim` });
   await expect(deliver).toBeVisible();
@@ -86,6 +88,10 @@ test('Kurye atama, kurye linkiyle giriş, yola çıkış, teslim ve müşteri de
   const undo = courier.getByRole('region', { name: 'Geri alınabilir işlemler' });
   await expect(undo).toContainText(`#${order.number} teslim edildi olarak işaretlendi`);
   await expect(undo.getByRole('button', { name: 'Geri al' })).toBeVisible();
+  await expect(job).toContainText('Gönderilmeyi bekliyor');
+  expect((await trackOrder(request, order)).order.status).toBe('on_the_way');
+  // Bağlantı gelince kendiliğinden gönderilir
+  await courierContext.setOffline(false);
   await expect(job).toHaveCount(0);
   await courierContext.close();
 

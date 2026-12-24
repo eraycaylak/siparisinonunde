@@ -19,7 +19,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { AppError } from '../../lib/errors';
 import { isFlagEnabled } from '../../lib/flags';
-import { clientIp, createRateLimiter, enforceRateLimit, rateLimitIp } from '../../lib/rate-limit';
+import { createRateLimiter, enforceRateLimit, rateLimitIp } from '../../lib/rate-limit';
 import { findSlugByQrCode } from '../../services/storefront/qr';
 import { findMenuLinkSlug } from '../../services/storefront/session';
 
@@ -51,10 +51,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     '/menu-link/:token',
     { schema: { params: z.object({ token: z.string().min(8).max(400) }), response: { 200: z.object({ slug: z.string() }) } } },
     async (request, reply) => {
-      enforceRateLimit(menuLinkLimiter, `menu_link:${clientIp(request)}`);
+      enforceRateLimit(menuLinkLimiter, `menu_link:${rateLimitIp(request)}`);
       reply.header('cache-control', 'no-store');
-      const slug = await findMenuLinkSlug(app.db, request.params.token, new Date());
-      if (!slug) throw new AppError(404, 'not_found', 'Bağlantının süresi dolmuş ya da bağlantı geçersiz.');
+      const slug = await findMenuLinkSlug(app.db, request.params.token);
+      if (!slug) throw new AppError(404, 'not_found', 'Bağlantı geçersiz ya da çok eski.');
       return { slug };
     },
   );
@@ -88,7 +88,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         request.log.info({ honeypot: true }, 'lead bal küpü doldu; sessizce atlandı');
         return reply.status(204).send(null);
       }
-      enforceRateLimit(limiter, `lead:${clientIp(request)}`);
+      enforceRateLimit(limiter, `lead:${rateLimitIp(request)}`);
 
       const parsed = publicLeadRequestSchema.safeParse(raw);
       if (!parsed.success) {

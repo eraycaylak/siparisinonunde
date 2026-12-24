@@ -32,6 +32,7 @@ import {
 } from '../../services/reports/export-format';
 import { customerCsvCells, CUSTOMER_CSV_HEADER, exportCustomers } from '../../services/reports/export-customers';
 import { exportOrders, ORDER_CSV_HEADER, orderCsvCells } from '../../services/reports/export-orders';
+import { businessDayCutoff } from '../../services/reports/index';
 import { parseExportRange, parseOptionalRange, type ExportRange, type ExportScope } from '../../services/reports/export';
 import { assertBranchAccess, requireTenantRole, tenantAuth } from '../../plugins/auth';
 
@@ -166,7 +167,7 @@ const exportRoutes: FastifyPluginAsyncZod = async (app) => {
     app.get(`/exports/orders.${format}`, { preHandler: requireTenantRole(OM), schema: { querystring: rangeQuery } }, async (request, reply) => {
       const { scope, includePersonal, filenameBase, release } = await prepare(request, 'orders');
       try {
-        const range = parseExportRange(request.query.from, request.query.to);
+        const range = parseExportRange(request.query.from, request.query.to, new Date(), await businessDayCutoff(app.db, scope));
         await auditExport(request, 'orders', format, scope, range, includePersonal);
         const rows = exportOrders(app.db, scope, range, { includePersonal });
         const chunks =

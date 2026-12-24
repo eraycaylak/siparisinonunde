@@ -1,5 +1,6 @@
 // Panel Web Push istemcisi (00 §10 alarm t=0, 04 §4.1 "Web Push izni (ilk sefer)", §4.5).
-// Service worker: public/panel-sw.js, kapsam /panel/. Sunucu: /api/v1/panel/push/* (14 §6.3).
+// Service worker: public/panel-sw.js, kapsam /panel/ (çevrimdışı sayfa için ayrıca /panel). Sunucu: /api/v1/panel/push/* (14 §6.3).
+// Kurye ekranı aynı worker'ı kendi kapsamıyla (/kurye) ve kendi uçlarıyla (/courier/push/*) kullanır: PushApp.
 // Kurallar: izin yalnız kullanıcı jestinde istenir (vardiya başlatma, "Sesi aç", ayar anahtarı); kullanıcı bu cihazda
 // bildirimi kapattıysa (yerel tercih) vardiya başlatma yeniden açmaz. Destek görünümünde (impersonation) hiç çalışmaz.
 
@@ -8,8 +9,17 @@ import { apiFetch } from '@/lib/api';
 
 export const PANEL_SW_URL = '/panel-sw.js';
 export const PANEL_SW_SCOPE = '/panel/';
-/** Kullanıcı bu cihazda bildirimi kapattı (vardiya başlatma yeniden açmasın). */
-const OPT_OUT_KEY = 'siparisinonunde:push-off';
+/** Çevrimdışı sayfa kaydı: canlı sipariş ekranı `/panel` ancak bu kapsamda yakalanır. Bildirim aboneliği taşımaz. */
+export const PANEL_SHELL_SCOPE = '/panel';
+/** Bildirim aboneliğinin ait olduğu ekran: worker kapsamı, sunucu uçları ve "bu cihazda kapalı" tercihi ayrıdır. */
+export interface PushApp {
+  scope: string;
+  api: string;
+  /** Kullanıcı bu cihazda bildirimi kapattı (vardiya başlatma yeniden açmasın) */
+  optOutKey: string;
+}
+export const PANEL_PUSH: PushApp = { scope: PANEL_SW_SCOPE, api: '/panel/push', optOutKey: 'siparisinonunde:push-off' };
+export const COURIER_PUSH: PushApp = { scope: '/kurye', api: '/courier/push', optOutKey: 'siparisinonunde:kurye-push-off' };
 /** Tarayıcının itme servisine kaydı bu sürede bitmezse vazgeçilir (ağ engelli, servis yanıtsız). */
 const SUBSCRIBE_TIMEOUT_MS = 20_000;
 
@@ -87,18 +97,18 @@ export function notificationPermission(): NotificationPermission | 'unsupported'
   return Notification.permission;
 }
 
-export function isPushOptedOut(): boolean {
+export function isPushOptedOut(app: PushApp = PANEL_PUSH): boolean {
   try {
-    return window.localStorage.getItem(OPT_OUT_KEY) === '1';
+    return window.localStorage.getItem(app.optOutKey) === '1';
   } catch {
     return false;
   }
 }
 
-function setOptOut(off: boolean): void {
+function setOptOut(app: PushApp, off: boolean): void {
   try {
-    if (off) window.localStorage.setItem(OPT_OUT_KEY, '1');
-    else window.localStorage.removeItem(OPT_OUT_KEY);
+    if (off) window.localStorage.setItem(app.optOutKey, '1');
+    else window.localStorage.removeItem(app.optOutKey);
   } catch {
     /* gizli sekme vb. */
   }
@@ -136,31 +146,38 @@ async function waitActive(reg: ServiceWorkerRegistration, timeoutMs = 10_000): P
 }
 
 /**
- * Panel service worker'ını kaydeder (kapsam /panel/). `/panel` sayfası kapsam dışında kalır (worker sayfayı yönetmez,
+ * Panel service worker'ını kaydeder (varsayılan kapsam /panel/). `/panel` sayfası kapsam dışında kalır (worker sayfayı yönetmez,
  * yalnız bildirim alır); bu yüzden `navigator.serviceWorker.ready` yerine kaydın kendisi beklenir.
  */
-export async function registerPanelServiceWorker(): Promise<ServiceWorkerRegistration> {
-  const existing = await navigator.serviceWorker.getRegistration(PANEL_SW_SCOPE);
+export async function registerPanelServiceWorker(scope: string = PANEL_SW_SCOPE): Promise<ServiceWorkerRegistration> {
+  const existing = await navigator.serviceWorker.getRegistration(scope);
+  // Yalnız /panel kaydı varken getRegistration('/panel/') onu döndürür; abonelik ona bağlanmasın (kapsam karşılaştırılır)
   const reg =
-    existing && existing.active?.scriptURL.endsWith(PANEL_SW_URL)
+    existing && new URL(existing.scope).pathname === scope && existing.active?.scriptURL.endsWith(PANEL_SW_URL)
       ? existing
-      : await navigator.serviceWorker.register(PANEL_SW_URL, { scope: PANEL_SW_SCOPE, updateViaCache: 'none' });
+      : await navigator.serviceWorker.register(PANEL_SW_URL, { scope, updateViaCache: 'none' });
   return waitActive(reg);
 }
 
-export async function fetchPushPublicKey(): Promise<PushPublicKeyResponse> {
-  return apiFetch<PushPublicKeyResponse>('/panel/push/public-key');
+/** Çevrimdışı sayfa (ISL-12): bildirim izninden bağımsız kaydedilir. Desteklenmeyen tarayıcıda ve hatada sessizdir. */
+export async function registerPanelOfflinePage(): Promise<void> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  await navigator.serviceWorker.register(PANEL_SW_URL, { scope: PANEL_SHELL_SCOPE, updateViaCache: 'none' }).catch(() => undefined);
+}
+
+export async function fetchPushPublicKey(app: PushApp = PANEL_PUSH): Promise<PushPublicKeyResponse> {
+  return apiFetch<PushPublicKeyResponse>(`${app.api}/public-key`);
 }
 
 /** Tarayıcıdaki mevcut abonelik (yoksa null). */
-export async function currentSubscription(): Promise<PushSubscription | null> {
+export async function currentSubscription(app: PushApp = PANEL_PUSH): Promise<PushSubscription | null> {
   if (!isPushSupported()) return null;
-  const reg = await navigator.serviceWorker.getRegistration(PANEL_SW_SCOPE);
+  const reg = await navigator.serviceWorker.getRegistration(app.scope);
   return (await reg?.pushManager.getSubscription()) ?? null;
 }
 
-async function postSubscription(sub: PushSubscription): Promise<PushSubscribeResponse> {
-  return apiFetch<PushSubscribeResponse>('/panel/push/subscribe', { method: 'POST', body: sub.toJSON() });
+async function postSubscription(app: PushApp, sub: PushSubscription): Promise<PushSubscribeResponse> {
+  return apiFetch<PushSubscribeResponse>(`${app.api}/subscribe`, { method: 'POST', body: sub.toJSON() });
 }
 
 export type PushEnableResult =
@@ -171,17 +188,18 @@ export type PushEnableResult =
  * Bu cihazda bildirimi açar: izin (kullanıcı jestinde, ilk adım) → VAPID anahtarı → service worker → abonelik →
  * sunucuya kayıt. `respectOptOut`: vardiya başlatmada kullanıcının "kapalı" tercihine uyulur.
  */
-export async function enablePush(opts: { respectOptOut?: boolean } = {}): Promise<PushEnableResult> {
-  if (opts.respectOptOut && isPushOptedOut()) return { ok: false, reason: 'opted_out' };
+export async function enablePush(opts: { respectOptOut?: boolean; app?: PushApp } = {}): Promise<PushEnableResult> {
+  const app = opts.app ?? PANEL_PUSH;
+  if (opts.respectOptOut && isPushOptedOut(app)) return { ok: false, reason: 'opted_out' };
   if (!isPushSupported()) return { ok: false, reason: currentPlatform().needsHomeScreen ? 'needs_home_screen' : 'unsupported' };
   // İzin isteği jest içinde, hiçbir beklemeden önce (Safari/Firefox jest ister)
   let permission = Notification.permission;
   if (permission === 'default') permission = await Notification.requestPermission();
   if (permission !== 'granted') return { ok: false, reason: permission === 'denied' ? 'denied' : 'dismissed' };
   try {
-    const key = await fetchPushPublicKey();
+    const key = await fetchPushPublicKey(app);
     if (!key.enabled || !key.publicKey) return { ok: false, reason: 'server_disabled' };
-    const reg = await registerPanelServiceWorker();
+    const reg = await registerPanelServiceWorker(app.scope);
     let sub = await reg.pushManager.getSubscription();
     if (sub && !sameApplicationServerKey(sub.options.applicationServerKey, key.publicKey)) {
       await sub.unsubscribe().catch(() => false);
@@ -192,8 +210,8 @@ export async function enablePush(opts: { respectOptOut?: boolean } = {}): Promis
       SUBSCRIBE_TIMEOUT_MS,
       'Bildirim servisine bağlanılamadı',
     );
-    await postSubscription(sub);
-    setOptOut(false);
+    await postSubscription(app, sub);
+    setOptOut(app, false);
     return { ok: true };
   } catch (err) {
     return { ok: false, reason: 'error', message: err instanceof Error ? err.message : String(err) };
@@ -201,12 +219,12 @@ export async function enablePush(opts: { respectOptOut?: boolean } = {}): Promis
 }
 
 /** Bu cihazda bildirimi kapatır: sunucudan ve tarayıcıdan siler, yerel "kapalı" tercihini yazar. */
-export async function disablePush(): Promise<void> {
-  setOptOut(true);
-  const sub = await currentSubscription();
+export async function disablePush(app: PushApp = PANEL_PUSH): Promise<void> {
+  setOptOut(app, true);
+  const sub = await currentSubscription(app);
   if (!sub) return;
   try {
-    await apiFetch<PushUnsubscribeResponse>('/panel/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } });
+    await apiFetch<PushUnsubscribeResponse>(`${app.api}/unsubscribe`, { method: 'POST', body: { endpoint: sub.endpoint } });
   } finally {
     await sub.unsubscribe().catch(() => false);
   }
@@ -216,14 +234,14 @@ export async function disablePush(): Promise<void> {
  * Panel açılışında sessiz eşitleme: izin verilmiş ve tarayıcıda abonelik varsa sunucuya yeniden bildirir (yeni oturum,
  * başka kullanıcı ya da silinmiş kayıt). İzin istemez, yeni abonelik açmaz.
  */
-export async function syncPushSubscription(): Promise<boolean> {
-  if (!isPushSupported() || Notification.permission !== 'granted' || isPushOptedOut()) return false;
+export async function syncPushSubscription(app: PushApp = PANEL_PUSH): Promise<boolean> {
+  if (!isPushSupported() || Notification.permission !== 'granted' || isPushOptedOut(app)) return false;
   try {
-    const sub = await currentSubscription();
+    const sub = await currentSubscription(app);
     if (!sub) return false;
-    const key = await fetchPushPublicKey();
+    const key = await fetchPushPublicKey(app);
     if (!key.enabled || !key.publicKey || !sameApplicationServerKey(sub.options.applicationServerKey, key.publicKey)) return false;
-    await postSubscription(sub);
+    await postSubscription(app, sub);
     return true;
   } catch {
     return false;

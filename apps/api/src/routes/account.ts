@@ -8,16 +8,21 @@ import {
   accountResponseSchema,
   emailChangeRequestSchema,
   emailVerifyRequestSchema,
+  maskPhone,
+  normalizeTrMobile,
   okResponseSchema,
   passwordCompleteRequestSchema,
   passwordCompleteResponseSchema,
   passwordFirstRequestSchema,
   passwordForgotRequestSchema,
   passwordForgotResponseSchema,
+  phoneVerificationConfirmSchema,
+  phoneVerificationStartedSchema,
+  phoneVerificationStatusSchema,
   tokenInspectRequestSchema,
   tokenInspectResponseSchema,
 } from '@siparis/core';
-import { auditLog, memberships, tenants, users, type Database } from '@siparis/db';
+import { auditLog, memberships, phoneVerifications, tenants, users, type Database } from '@siparis/db';
 import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -31,7 +36,7 @@ import { RATE_LIMITS, clientIp, createRateLimiter, enforceRateLimit, rateLimitIp
 import { sha256Hex } from '../lib/tokens';
 import { requireAuth, requireTenantRole } from '../plugins/auth';
 import { emailChannelState, enqueueEmail } from '../services/account-email/index';
-import { loadAccountStatus, otherMembersOfOwned, removeMembersAccess, requestLinkEmail, requestedLinkEmails } from '../services/auth/account';
+import { dropPendingInvitesOfOwned, loadAccountStatus, otherMembersOfOwned, removeMembersAccess, requestLinkEmail, requestedLinkEmails } from '../services/auth/account';
 import {
   accountTokensAllowed,
   afterPasswordChange,
@@ -42,6 +47,7 @@ import {
   revokeAccountTokens,
 } from '../services/auth/account-tokens';
 import { listMemberships } from '../services/auth/dto';
+import { confirmPhoneVerification, consumePhoneVerification, isPhoneVerificationAvailable, startPhoneVerification } from '../services/auth/phone-verification';
 import { SESSION_COOKIE, SESSION_TTL, createSession, destroySessionByToken, setSessionCookie } from '../services/auth/sessions';
 import { isTotpEnabled } from '../services/auth/totp';
 import { isUniqueViolation } from '../services/settings/common';
@@ -54,6 +60,8 @@ export const FORGOT_MIN_MS = 400;
 const RESEND_PER_HOUR = 3;
 const RESEND_PER_DAY = 6;
 const EMAIL_CHANGE_PER_DAY = 3;
+/** Hesap başına günlük doğrulama SMS'i (numara, IP ve platform sınırlarına ek; services/auth/phone-verification.ts) */
+const PHONE_CODES_PER_DAY = 3;
 
 const tokenInvalid = () => badRequest('Bağlantı geçersiz ya da süresi dolmuş. Yeni bir bağlantı isteyin.', undefined, 'token_invalid');
 
@@ -191,6 +199,7 @@ const accountRoutes: FastifyPluginAsyncZod = async (app) => {
         }
         const removed = request.body.otherMembers === 'remove' ? others : [];
         await removeMembersAccess(tx, removed, now);
+        if (!u.emailVerifiedAt) await dropPendingInvitesOfOwned(tx, u.id);
         const hadPassword = u.passwordHash !== null;
         await tx
           .update(users)
@@ -328,6 +337,68 @@ const accountRoutes: FastifyPluginAsyncZod = async (app) => {
         throw err;
       }
       return { account: await loadAccountStatus(app.db, request.auth!.user.id) };
+    },
+  );
+
+  // -------------------------------------------------------------------------
+  // Telefon doğrulaması (docs/18 §2): kayıttan SONRA ve isteğe bağlı. SMS yalnız oturum açmış işletme sahibinin hesabında
+  // KAYITLI numarasına gider; numara istekten alınmaz, bu yüzden uç başkasına ücretsiz SMS attırmaya yaramaz. SMS kanalı
+  // kapalıysa `available: false` döner ve ekran adımı hiç göstermez; kayıt ve kullanım bundan etkilenmez.
+
+  const ownPhone = async (request: FastifyRequest) => {
+    const u = await lockSelf(app.db, request);
+    return { u, phone: u.phone ? normalizeTrMobile(u.phone) : null };
+  };
+
+  app.get(
+    '/phone/verification',
+    { preHandler: requireTenantRole(['owner']), schema: { response: { 200: phoneVerificationStatusSchema } } },
+    async (request) => {
+      if (request.auth!.session.kind !== 'user') return { available: false, verified: false, phoneMasked: null };
+      const [u] = await app.db.select({ phone: users.phone, at: users.phoneVerifiedAt }).from(users).where(eq(users.id, request.auth!.user.id));
+      const phone = u?.phone ? normalizeTrMobile(u.phone) : null;
+      const verified = u?.at != null;
+      return { available: phone !== null && !verified && (await isPhoneVerificationAvailable(app)), verified, phoneMasked: phone ? maskPhone(phone) : null };
+    },
+  );
+
+  app.post(
+    '/phone/verification/start',
+    { preHandler: requireTenantRole(['owner']), schema: { response: { 200: phoneVerificationStartedSchema } } },
+    async (request) => {
+      const { u, phone } = await ownPhone(request);
+      if (!phone) throw badRequest('Hesabınızda Türkiye cep telefonu numarası yok.', undefined, 'phone_missing');
+      if (u.phoneVerifiedAt) throw conflict('phone_verified', 'Telefon numaranız zaten doğrulanmış.');
+      const [n] = await app.db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(phoneVerifications)
+        .where(and(eq(phoneVerifications.userId, u.id), gt(phoneVerifications.createdAt, new Date(Date.now() - DAY))));
+      if (Number(n?.n ?? 0) >= PHONE_CODES_PER_DAY) throw tooManyRequests(DAY / 1000);
+      const { verificationId, phoneMasked, resendAfterSec, confirmed } = await startPhoneVerification(
+        { db: app.db, config: app.config, log: request.log },
+        { purpose: 'signup', phone, ip: rateLimitIp(request), userId: u.id, tenantId: request.auth!.tenantId },
+      );
+      return { verificationId, phoneMasked, resendAfterSec, confirmed };
+    },
+  );
+
+  app.post(
+    '/phone/verification/confirm',
+    { preHandler: requireTenantRole(['owner']), schema: { body: phoneVerificationConfirmSchema, response: { 200: phoneVerificationStatusSchema } } },
+    async (request) => {
+      const { u } = await ownPhone(request);
+      const { phone } = await confirmPhoneVerification(app, { purpose: 'signup', userId: u.id, ...request.body });
+      await app.db.transaction(async (tx) => {
+        const me = await lockSelf(tx, request);
+        const current = me.phone ? normalizeTrMobile(me.phone) : null;
+        // Kod gönderildikten sonra hesaptaki numara değiştiyse doğrulama o numaraya yazılmaz
+        if (current !== phone || !(await consumePhoneVerification(tx, { purpose: 'signup', verificationId: request.body.verificationId, phone }))) {
+          throw conflict('phone_changed', 'Telefon numaranız değişmiş. Yeni kod isteyin.');
+        }
+        await tx.update(users).set({ phoneVerifiedAt: new Date() }).where(eq(users.id, me.id));
+        await audit(tx, { ...auditActor(request), action: 'auth.phone_verified', entityType: 'user', entityId: me.id, data: { phone: maskPhone(phone) } });
+      });
+      return { available: false, verified: true, phoneMasked: maskPhone(phone) };
     },
   );
 };

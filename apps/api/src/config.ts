@@ -131,6 +131,12 @@ export const configSchema = z.object({
    * yalnız tüm sağlayıcılar mock iken izin verir.
    */
   DEPLOY_ENV: z.enum(['production', 'dev']).default('production'),
+  /**
+   * Ayrılan işletmenin verisini GERÇEKTEN siler (services/admin/offboarding.ts; 08 §2.8 satır 12). Varsayılan KAPALI:
+   * kapalıyken iş yalnız ne yapacağını imha tutanağına yazar. Silme geri alınamaz; açmadan önce tutanaktaki kuru çalışma
+   * satırlarını denetleyin (15 §13).
+   */
+  TENANT_DELETION_ENABLED: bool01.default(false),
   /** Platform yöneticileri için TOTP zorunlu (00 §12a madde 7). Verilmezse: üretimde açık, diğer ortamlarda kapalı. */
   ADMIN_TOTP_REQUIRED: optionalBool01,
   /**

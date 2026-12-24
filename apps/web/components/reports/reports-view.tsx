@@ -22,8 +22,9 @@ import { Switch } from '@/components/ui/switch';
 import { TBody, TD, TH, THead, TR, Table } from '@/components/ui/table';
 import { useApiQuery } from '@/lib/api';
 import { currentRole, useMe } from '@/lib/auth';
-import { formatDate, formatMoney, formatNumber, toIstanbulDateKey } from '@/lib/format';
+import { formatDate, formatMoney, formatNumber } from '@/lib/format';
 import { BarList, ColumnChart, Heatmap, StatTile, VizStyles } from './charts';
+import { businessDayRangeLabel, useBusinessDay } from './business-day';
 import { addDays } from './data-export';
 import { DataExportSection } from './data-export-section';
 
@@ -43,8 +44,10 @@ function ackText(sec: number | null): string {
 export function ReportsView() {
   const me = useMe();
   const role = currentRole(me.data);
-  const today = toIstanbulDateKey(new Date());
-  const [date, setDate] = useState(today);
+  const { today, ready } = useBusinessDay();
+  // null = "bugün": iş günü sunucudan gelir (gece 01.30'da hâlâ akşamın kasası)
+  const [picked, setDate] = useState<string | null>(null);
+  const date = picked ?? today;
   const cashier = role === 'cashier';
   // Toplu dışa aktarma uç noktası yalnız owner/manager'a açık (04 §11.6); diğer roller bloğu hiç görmez
   const canExport = role === 'owner' || role === 'manager';
@@ -52,7 +55,7 @@ export function ReportsView() {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
       <VizStyles />
-      <PageHeader title="Raporlar" description="Test siparişleri raporlara dahil edilmez. Günler Türkiye saatine göredir." />
+      <PageHeader title="Raporlar" description="Test siparişleri raporlara dahil edilmez. Gece yarısından sonraki siparişler akşamın gününe yazılır." />
       <div className="flex flex-wrap items-end gap-2">
         <Button variant="secondary" size="icon" aria-label="Önceki gün" onClick={() => setDate(addDays(date, -1))} disabled={cashier}>
           <ChevronLeft aria-hidden />
@@ -72,19 +75,19 @@ export function ReportsView() {
           <ChevronRight aria-hidden />
         </Button>
         {date !== today ? (
-          <Button variant="ghost" onClick={() => setDate(today)}>
+          <Button variant="ghost" onClick={() => setDate(null)}>
             Bugün
           </Button>
         ) : null}
       </div>
-      <DailySection date={date} />
+      {ready ? <DailySection date={date} /> : <SettingsLoading rows={2} />}
       {!cashier ? (
         <>
           <SummarySection />
           <SavingsSection />
         </>
       ) : null}
-      {canExport ? <DataExportSection supportSession={Boolean(me.data?.impersonating)} /> : null}
+      {canExport ? <DataExportSection key={today} today={today} supportSession={Boolean(me.data?.impersonating)} /> : null}
     </div>
   );
 }
@@ -103,7 +106,10 @@ function DailySection({ date }: { date: string }) {
   }));
   return (
     <div className="flex flex-col gap-4">
-      <h2 className="text-xl font-bold text-fg">Gün sonu · {dayLabel(date)}</h2>
+      <div>
+        <h2 className="text-xl font-bold text-fg">Gün sonu · {dayLabel(date)}</h2>
+        <p className="text-sm text-fg-muted">{businessDayRangeLabel(date, r.businessDayCutoff)}</p>
+      </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 [&>*]:min-w-0">
         <StatTile label="Teslim edilen" value={formatNumber(r.deliveredCount)} hint={`${r.receivedCount} sipariş alındı`} />
         <StatTile label="Ciro (KDV dahil)" value={formatMoney(r.revenueKurus)} hint={`Teslimat ücreti ${formatMoney(r.deliveryFeeKurus)}`} />
@@ -182,7 +188,7 @@ function DailySection({ date }: { date: string }) {
 }
 
 function SummarySection() {
-  const today = toIstanbulDateKey(new Date());
+  const today = useBusinessDay().today;
   const [days, setDays] = useState(30);
   const [asTable, setAsTable] = useState(false);
   const from = addDays(today, -(days - 1));
@@ -276,7 +282,7 @@ function SummaryBody({ r, asTable }: { r: SummaryReport; asTable: boolean }) {
 }
 
 function SavingsSection() {
-  const month = toIstanbulDateKey(new Date()).slice(0, 7);
+  const month = useBusinessDay().today.slice(0, 7);
   const [m, setM] = useState(month);
   const [includePhone, setIncludePhone] = useState(false);
   const q = useApiQuery<SavingsReport>(['panel', 'reports', 'savings', m, includePhone], '/panel/reports/savings', { query: { month: m, includePhone: includePhone ? '1' : undefined } });

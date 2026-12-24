@@ -1,12 +1,13 @@
-// Deneme süresi e-postaları (14 §12.8; 00 §8, §9). Abonelik tahsilatı bugün nasılsa öyle anlatılır: panelden ödeme YOKTUR,
-// paket seçimi kayıtlı e-postadan `destek@`e yazılarak yapılır, ücret onaydan önce yazılı bildirilir. İndirim,
-// kampanya ve "otomatik ödeme" yazılmaz.
+// Deneme süresi e-postaları (14 §12.8; 00 §8, §9). Paket panelden seçilir (Ayarlar > Abonelik); ödeme elle alınır, kart
+// bilgisi istenmez. İndirim, kampanya ve "otomatik ödeme" yazılmaz.
 
-import { DEFAULT_CALCULATOR_CONFIG, formatTLShort } from '@siparis/core';
+import { PLAN_LIMITS, formatTLShort, planPrice, type SelectablePlan } from '@siparis/core';
 import type { EmailBlock, EmailContent } from './layout';
-import { dateTR, forBusiness, greeting, shortDateTR } from './common';
+import { dateTR, forBusiness, greeting, panelUrl, shortDateTR } from './common';
+import { SUBSCRIPTION_PATH } from './subscription';
 
 export interface TrialEmailData {
+  baseUrl: string;
   name: string | null;
   business: string | null;
   supportEmail: string;
@@ -17,33 +18,35 @@ export interface TrialEmailData {
   published: boolean;
 }
 
-const { planPricesKurus, vatRate } = DEFAULT_CALCULATOR_CONFIG;
 /** Bölünmez boşluk: dar ekranda tutar ile "TL" ayrı satıra düşmesin */
 const tl = (kurus: number): string => formatTLShort(kurus).replace(' ', '\u00a0');
-const price = (kurus: number): string => `Aylık ${tl(kurus)} + KDV (KDV dahil ${tl(Math.round(kurus * (1 + vatRate)))})`;
+const price = (plan: SelectablePlan): string => {
+  const p = planPrice(plan, 'monthly');
+  return `Aylık ${tl(p.netKurus)} + KDV (KDV dahil ${tl(p.grossKurus)})`;
+};
 
 function planBlocks(d: TrialEmailData): EmailBlock[] {
-  const subject = encodeURIComponent('Paket seçimi');
+  const { maxUsers, maxZones } = PLAN_LIMITS.esnaf;
   return [
     { kind: 'h', text: 'Paketler' },
     {
       kind: 'facts',
       rows: [
-        { label: 'Esnaf (tek şube, 2 kullanıcı, en fazla 3 teslimat bölgesi)', value: price(planPricesKurus.esnaf) },
-        { label: 'Pro (tek şube, kurye ekranı, sınırsız kullanıcı ve bölge)', value: price(planPricesKurus.pro) },
+        { label: `Esnaf (tek şube, ${maxUsers} kullanıcı, en fazla ${maxZones} teslimat bölgesi)`, value: price('esnaf') },
+        { label: 'Pro (tek şube, kurye ekranı, sınırsız kullanıcı ve bölge)', value: price('pro') },
       ],
     },
     { kind: 'h', text: 'Nasıl devam ederim?' },
     {
       kind: 'steps',
       items: [
-        { title: 'Bize yazın', body: ['Kayıtlı e-postanızdan (bu adresten) hangi paketi istediğinizi yazın. Aşağıdaki düğme e-postayı hazır açar.'] },
-        { title: 'Koşulları yazılı alın', body: ['Ücreti, dönemi ve ödeme yöntemini size yazılı bildiririz. Siz onaylamadan ücret doğmaz.'] },
-        { title: 'Kullanmaya devam edin', body: ['Paketiniz açılınca menünüz, ayarlarınız ve sipariş geçmişiniz olduğu gibi kalır.'] },
+        { title: 'Paketinizi panelden seçin', body: ['Panelde Ayarlar › Abonelik sayfasını açın, ücreti ve yenileme kuralını okuyup onaylayın. Siz onaylamadan ücret doğmaz.'] },
+        { title: 'Ödeme bilgisini alın', body: ['Ödeme bilgilerini size bu adresten yazılı göndeririz. Kart bilgisi istemeyiz.'] },
+        { title: 'Kullanmaya devam edin', body: ['Ödemeniz ulaşınca paketiniz başlar; menünüz, ayarlarınız ve sipariş geçmişiniz olduğu gibi kalır.'] },
       ],
     },
-    { kind: 'button', label: 'Paket için e-posta yaz', href: `mailto:${d.supportEmail}?subject=${subject}`, shown: d.supportEmail },
-    { kind: 'p', muted: true, text: 'Panelde ödeme ekranı yoktur ve sizden kart bilgisi istemeyiz. Devam etmek istemiyorsanız bir şey yapmanız gerekmez.' },
+    { kind: 'button', label: 'Paket seç', href: panelUrl(d.baseUrl, SUBSCRIPTION_PATH) },
+    { kind: 'p', muted: true, text: [`Sorunuz varsa ${d.supportEmail} adresine yazın. Devam etmek istemiyorsanız bir şey yapmanız gerekmez.`] },
   ];
 }
 
@@ -61,7 +64,7 @@ export function trialEndingEmail(d: TrialEmailData): EmailContent {
             ? `Paket seçmezseniz online sipariş alma ${dateTR(d.stopsAt)} günü durur. O güne kadar sipariş almaya devam edersiniz.`
             : `Sipariş sayfanız henüz yayında değil. Paket seçmezseniz ${dateTR(d.stopsAt)} gününden itibaren yayına alınamaz.`,
           'Panele girmeye devam edersiniz: menünüz, sipariş geçmişiniz ve dışa aktarma açık kalır.',
-          'Bilgileriniz 90 gün saklanır. Bu sürede paket seçerseniz her şey olduğu gibi geri açılır.',
+          'Bilgileriniz deneme bitişinden sonra 90 gün saklanır. Bu sürede paket seçerseniz her şey olduğu gibi geri açılır; seçmezseniz silinir.',
         ],
       },
       ...planBlocks(d),
@@ -106,7 +109,7 @@ export function trialPausedEmail(d: TrialEmailData): EmailContent {
           [{ b: 'Duran: ' }, d.published ? 'online sipariş. Sayfanızı açan müşteri menünüzü görür, sipariş veremez ve sizi araması istenir.' : 'yayına çıkma. Sayfanız paket seçilene kadar açılamaz.'],
           [{ b: 'Kapalı: ' }, 'menü ve ayar değişikliği, telefon siparişi kaydı.'],
           [{ b: 'Açık: ' }, 'panele giriş, sipariş geçmişi, raporlar ve dışa aktarma.'],
-          [{ b: 'Bilgileriniz: ' }, '90 gün saklanır. Bu sürede paket seçerseniz her şey olduğu gibi geri açılır.'],
+          [{ b: 'Bilgileriniz: ' }, 'deneme bitişinden sonra 90 gün saklanır. Bu sürede paket seçerseniz her şey olduğu gibi geri açılır; seçmezseniz silinir. Silmeden önce size yine yazarız.'],
         ],
       },
       ...planBlocks(d),

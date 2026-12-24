@@ -28,7 +28,7 @@
 
 ### 1.3 Zaman ve standart kolonlar
 - Anlar `timestamptz` (UTC). Gösterim ve iş kuralları `Europe/Istanbul` (`branches.timezone`). Yerel saatler `time`, günler `date`; şubenin saat dilimiyle yorumlanır. Domain kodunda saat enjekte edilir (D06 §4.3).
-- **İş günü:** `branches.business_day_cutoff` (varsayılan `05:00`). `orders.business_date = ((placed_at AT TIME ZONE tz) - cutoff)::date`; raporlar bu alanı kullanır.
+- **İş günü:** `branches.business_day_cutoff` (varsayılan `05:00`). `orders.business_date = ((placed_at AT TIME ZONE tz) - cutoff)::date`; raporlar bu alanı kullanır. *Uygulama (0935):* `business_date` kolonu yoktur; gün `core/hours.ts` `businessDateString` ile hesaplanır, sınır `text` `'HH:MM'` (00.00–12.59).
 - `std` = `id uuid PK`, `tenant_id uuid NN`, `created_at timestamptz NN DEFAULT now()`, `updated_at timestamptz NN DEFAULT now()` (Drizzle `$onUpdate` + `set_updated_at` trigger'ı).
 
 ### 1.4 Para
@@ -385,7 +385,7 @@ Faz 1 tabloları tam ayrıntılı; küçük tablolarda alanlar satır içinde li
 | `display_name` / `legal_name` | text | NN / ✓ | Marka adı / ticari unvan (künye, fatura) |
 | `tax_number`, `tax_office`, `billing_address`, `billing_email` | text | ✓ | Fatura profili; şahıs işletmesinde TCKN (`pii:identity`) |
 | `contact_phone_e164`, `food_registration_no` | text | ✓ | İletişim; gıda işletme kayıt no (künye) |
-| `legal_entity_kind`, `mersis_no`, `kep_address`, `professional_chamber`, `code_of_conduct_url`, `etbis_verification_id` | text | ✓ | **[Faz 1] Vitrin künyesi** (0907, 12.12.2026; [00](00-kararlar-ve-sozluk.md) §9 "İşletme künyesi", D08 §4.7): tür `merchant` (tacir) / `tradesman` (esnaf); MERSİS 16 hane (tacirde zorunlu); KEP `…kep.tr` (zorunlu, küçük harf); meslek odası (zorunlu); davranış kuralları bağlantısı (yalnız https); ETBİS doğrulama kimliği (harf-rakam 6–40; ETBİS'in HTML parçası **saklanmaz**). Biçim CHECK'leri Zod'un ikinci savunma hattıdır; tamlık kuralı `tenantImprintMissing` (eksikse Kapı 1 açılmaz). Uygulanan adlar [14](14-uygulama-sartnamesi.md) §4'tedir (`legal_name`, `tax_no`) |
+| `legal_entity_kind`, `mersis_no`, `kep_address`, `professional_chamber`, `code_of_conduct_url`, `etbis_verification_id` | text | ✓ | **[Faz 1] Vitrin künyesi** (0907, 12.12.2026; [00](00-kararlar-ve-sozluk.md) §9 "İşletme künyesi", D08 §4.7): tür `merchant` (tacir) / `tradesman` (esnaf); MERSİS 16 hane (tacirde zorunlu); KEP `…kep.tr` (küçük harf; eksikse uyarı, Kapı 1'i durdurmaz: `tenantImprintWarnings`); meslek odası (zorunlu); davranış kuralları bağlantısı (yalnız https); ETBİS doğrulama kimliği (harf-rakam 6–40; ETBİS'in HTML parçası **saklanmaz**). Biçim CHECK'leri Zod'un ikinci savunma hattıdır; tamlık kuralı `tenantImprintMissing` (eksikse Kapı 1 açılmaz). Uygulanan adlar [14](14-uygulama-sartnamesi.md) §4'tedir (`legal_name`, `tax_no`) |
 | `brand_color` | text | ✓ | **[Faz 1]** İşletmenin ana rengi, `#RRGGBB` (CHECK `~ '^#[0-9A-Fa-f]{6}$'`). P-26 ve onboarding 2. adımında seçilir ([04](04-isletme-paneli.md) §7.2, §3.3). Boşsa hazır paletin ilk rengi kullanılır ([12](12-marka-tasarim-ve-kullanilabilirlik.md) §5.1). Durum rozetinde, hata ve uyarıda kullanılmaz |
 | `brand_palette` | jsonb | ✓ | `brand_color`'dan sunucuda türetilen tema değişkenleri (`--brand`, `--brand-contrast`, `--brand-strong`, `--brand-ui`, `--brand-subtle`, koyu tema karşılıkları) ve "koyulaştırıldı" bayrağı. Kayıtta `packages/ui/theme/brandPalette()` ile hesaplanır, SSR'da satır içi yazılır ([12](12-marka-tasarim-ve-kullanilabilirlik.md) §5.1). Elle yazılmaz |
 | `logo_url`, `cover_url` | text | ✓ | Logo (1:1) ve kapak görseli (1,91:1) adresleri. Dosyalar R2'dedir (kişisel veri değil); `images` kuyruğu EXIF'i temizler ve varyant üretir. Boyut ve biçim kuralları [12](12-marka-tasarim-ve-kullanilabilirlik.md) §5.2. Kapak `og:image` olarak da kullanılır |
@@ -504,6 +504,13 @@ Kısıt `UNIQUE(tenant_id) WHERE status <> 'cancelled'`. Saklama 10 yıl.
 #### `subscription_changes` **[Faz 1 kayıt · Faz 2 otomatik]** (append-only)
 Plan ve tutar değişikliklerinin geçmişi; net yeni MRR'ın yeni / genişleme / daralma / yeniden kazanım / churn kırılımı buradan hesaplanır (D05 §A.5, D10 §8.3): std, `subscription_id`, `kind` (`new`, `upgrade`, `downgrade`, `quantity_change` (Zincir şube sayısı), `interval_change`, `discount_start`, `discount_end`, `price_indexation` (TÜFE), `reactivation`, `churn`), `effective_at`, `from_plan_id ✓` / `to_plan_id ✓`, `from_quantity ✓` / `to_quantity ✓`, `from_mrr_kurus` / `to_mrr_kurus` (aylık normalize, KDV hariç, indirim sonrası), `delta_mrr_kurus` (üretilmiş), `proration_kurus ✓` (kıst fark; düşürmede `account_credits`), `actor_type` (`user`, `admin`, `system`), `actor_user_id ✓` / `actor_platform_user_id ✓`, `reason ✓`. İndeks `(tenant_id, effective_at)`, `(effective_at, kind)`. Pilot ve `is_demo` satırları MRR'a girmez. Saklama 10 yıl.
 
+#### `subscription_requests`, `subscription_payments`, `legal_change_notices` **[uygulandı, 24.12.2026; 0953–0955, 0958]**
+Bağlayıcı kolon listesi [14](14-uygulama-sartnamesi.md) §4'tedir.
+- `subscription_requests` (`tenant_id`): sahibin panelden paket talebi; tutar (`net/vat/gross_kurus`), indirim, yenileme kuralı, belge sürümü ve özeti kopyalanır. `status` `pending`/`completed`/`withdrawn`/`replaced`; işletme başına tek `pending`.
+- `subscription_payments` (`tenant_id`): elle kaydedilen ödeme; dönem, yöntem (`bank_transfer`, `card`, `cash`, `other`), `invoice_no`, geri alma damgaları (`voided_*`), `previous_period_end`, `previous_state ✓` (jsonb: kayıttan önceki aşama, paket ve abonelik; geri almada kullanılır, eski kayıtta boş). Kart verisi yoktur. İkisi de 10 yıl.
+- `legal_change_notices` (`tenant_id`, `version` tekil): yasal değişikliğin bildirildiği an ve o işletme için yürürlük anı.
+- `subscriptions`'a `billing_period`, `cancel_requested_at`, `cancel_at`, `cancel_reason`; `tenants`'a `data_deletion_at`, `data_deletion_postponed_at`, `data_deleted_at`; `users`'a `phone_verified_at`.
+
 #### `invoices`, `payments_subscription` **[Faz 2]**
 - `invoices`: `subscription_id`, `number UK` (ödeme referansı `SO-2026-000123`, D08 §6.4), `status` (`draft`, `issued`, `paid`, `void`, `refunded`), `period_start/end`, `lines jsonb`, `subtotal_kurus`, `vat_kurus`, `total_kurus`, `due_at`, `paid_at`, `buyer_snapshot jsonb` (`pii:identity`), `einvoice_type` (`e_fatura`, `e_arsiv`), `einvoice_external_id` (Paraşüt), `einvoice_uuid` (ETTN), `einvoice_status` (`pending`, `sent`, `formalized`, `failed`; D05 A-08), `pdf_storage_key`. Paraşüt idempotency anahtarı = `invoices.id`.
 - `payments_subscription`: `invoice_id`, `method` (`card`, `bank_transfer`), `psp_payment_id UK ✓`, `amount_kurus`, `status` (`pending`, `succeeded`, `failed`, `refunded`), `attempt_no`, `failure_code`, `bank_reference ✓`, `matched_by_platform_user_id ✓`, `raw jsonb` (kart verisi yok). İkisi de 10 yıl. Hesap alacağı defteri `account_credits` Faz 2 (D08 §6.6).
@@ -529,7 +536,8 @@ std, `menu_id`, `name`, `description ✓`, `sort_order`, `is_visible`, `availabi
 | `price_kurus`, `vat_rate_bp` | int | NN | KDV dahil, ≥ 0; varsayılan 1000 |
 | `image_key` | text | ✓ | R2 (kişisel veri değil); varyantlar `images` kuyruğunda |
 | `is_available`, `sort_order` | bool, int | NN | Genel stok anahtarı |
-| `allergens`, `tags` | text[] | NN | 14 ana alerjen etiketi (D08 §2.7), rozetler (`spicy`, `vegan`) |
+| `allergens` | text[] | ✓ | 14 ana alerjen (D08 §2.7; `core` `ALLERGENS`, CHECK). NULL = bildirilmedi, `{}` = "içermez" beyanı (0935) |
+| `tags` | text[] | NN | Rozetler (`spicy`, `vegan`); uygulanmadı |
 | `wa_restricted`, `restricted_reason` | bool, text | NN / ✓ | Commerce Policy; true ise sepete eklenemez |
 | `platform_hidden_at`, `platform_hidden_reason`, `content_takedown_id` | timestamptz, text, uuid | ✓ | Admin gizlemesi: yasaklı ürün taraması (`prohibited_item`) veya içerik kaldırma (`takedown`, D05 A-16); işletme kaldıramaz, yalnız admin geri açar |
 | `availability_schedule_id`, `external_ref` | uuid, text | ✓ | "Kahvaltı 08–12"; POS eşlemesi (Faz 2) |
@@ -551,7 +559,7 @@ PK `(branch_id, product_id)` / `(branch_id, option_id)`; `tenant_id`, `price_kur
 std, `name`, `rules jsonb NN` — `[{"days":[1,2,3,4,5],"from":"08:00","to":"12:00"}]` (ISO gün; şube saat dilimi). Kural dışındaki ürün sepete eklenemez; planlı siparişte `scheduled_for` anına göre bakılır.
 
 #### `price_change_batches`, `product_price_history` **[Faz 1]**
-- `price_change_batches` (toplu fiyat güncelleme, A05 P-MNU-04): std, `scope` (`menu`, `category`), `category_id ✓`, `mode` (`percent`, `amount`), `value` (bp veya kuruş), `rounding_kurus` (50/100/500), `affected_count`, `applied_by_user_id`, `applied_at`, `revert_until` (+24 sa), `reverted_at ✓`.
+- `price_change_batches` (toplu fiyat güncelleme, A05 P-MNU-04): std, `scope` (`menu`, `category`), `category_id ✓`, `mode` (`percent`, `amount`), `value` (bp veya kuruş), `rounding_kurus` (50/100/500), `affected_count`, `applied_by_user_id`, `applied_at`, `revert_until` (+24 sa), `reverted_at ✓`, `new_prices ✓` (jsonb, 0948: geri alma yalnız fiyatı hâlâ bu değerde olan ürüne dokunur; eski kayıtta boş).
 - `product_price_history`: std, `product_id`, `branch_id ✓`, `price_kurus`, `valid_from`, `valid_to ✓`, `change_batch_id ✓`, `changed_by_user_id`. "Son 30 gün en düşük fiyat" kuralına veri sağlar (A03 §4.8).
 
 #### `menu_import_drafts` **[Faz 1 iç araç · Faz 2 self-servis]**
@@ -647,6 +655,9 @@ std, `customer_id`, `label` ("Ev", "İş"), `city`, `district`, `neighbourhood`,
 #### `order_delivery_attempts` **[Faz 1]** (append-only; migration 0200)
 Kurye kapıda teslim edemediğinde yazılır (04 §9.2; denetim H13). std, `order_id`, `courier_user_id ✓` (hesap silinirse NULL), `reason` (`customer_absent`, `customer_unreachable`, `address_not_found`, `customer_refused`, `other` — CHECK; tek kaynak `packages/core/src/orders/delivery.ts` `DELIVERY_FAILURE_REASONS`), `note ✓` (`other` sebebinde zorunlu, ≤ 140; `pii:content-sensitive` — müşteri KVKK silmesinde boşaltılır), `created_at`. İndeks `(tenant_id, order_id, created_at)`.
 **Sipariş durumu değişmez:** `delivered` da `cancelled` da olmaz; karar işletmededir (tekrar dene ya da geçiş 12 ile `courier_issue` iptali). Aynı siparişe birden çok satır yazılabilir; kurye ekranı ve panel en son satırı + sayıyı gösterir, gün sonu kasa raporundaki "teslim edilemeyenler" (04 §9.3) buradan sayılır. Panel bildirimi `branch_events('order.updated', change:'delivery_failed')` ile gider; yük yalnız `reason` + `attempts` taşır — serbest metin açıklama **yüke girmez** (SSE mutfak projeksiyonu yalnız bilinen kişisel alan adlarını temizler, §6.7).
+
+#### `order_contract_snapshots` **[Faz 1]** (değişmez; migration 0937)
+Müşterinin onayladığı sözleşmenin örneği (08 §4.4, §7.5; denetim H19). `id`, `tenant_id`, `order_id UK`, `version` (= `legal_acceptances.version`), `body jsonb` (sipariş özeti + doldurulmuş ön bilgilendirme + mesafeli satış; `core/legal/order-contract.ts`), `sha256` (kanonik düz metnin özeti), `created_at`. Storefront siparişinin transaction'ında yazılır; telefon siparişinde yoktur. **Müşterinin adı, telefonu, adresi ve notu yazılmaz**, gösterirken `orders`'tan birleştirilir.
 
 #### `order_acks` **[Faz 1]**
 PK `(order_id, device_id)`; `tenant_id`, `user_id ✓`, `acked_at`. İlk kayıt `orders.first_acked_at`'i yazar ve `order.acked` olayı üretir (D06 §7.4). "Görüldü" ≠ "onaylandı".
@@ -984,8 +995,8 @@ stateDiagram-v2
   [*] --> trialing: self-servis kayıt (14 gün)
   [*] --> active: pilot (tutar 0) / doğrudan ödeme
   trialing --> active: plan + ödeme
-  trialing --> suspended: deneme bitti + 3 gün uyarı (D+3)
-  active --> past_due: G0 çekim başarısız
+  trialing --> read_only: deneme bitti + 3 gün uyarı (D+3)
+  active --> past_due: G0 dönem bitti, ödeme ulaşmadı
   past_due --> active: ödeme
   past_due --> read_only: G+10
   read_only --> suspended: G+21
@@ -997,12 +1008,12 @@ stateDiagram-v2
 
 | `status` | Yeni sipariş | Durum bildirimleri | Panel yönetimi | Not |
 |---|---|---|---|---|
-| `trialing`, `active`, `past_due` | ✓ | ✓ | ✓ | `past_due`: G+1/G+3/G+7 yeniden deneme + bant |
-| `read_only` | ✓ | ✓ | Kapalı: menü/fiyat, ayarlar, bölgeler, personel, rapor dışa aktarma, kampanya, entegrasyon. Açık: sipariş işlemleri, tükendi, fiş, sohbet, KVKK dışa aktarma (D08 §6.3) | API `403 subscription_read_only` |
+| `trialing`, `active`, `past_due` | ✓ | ✓ | ✓ | `past_due`: e-posta + bant (elle tahsilatta yeniden deneme yok; kart çekimi Faz 2) |
+| `read_only` | ✗ (00 §9; 24.12.2026 düzeltmesi) | ✓ | Kapalı: menü/fiyat, ayarlar, bölgeler, personel, rapor dışa aktarma, kampanya, entegrasyon. Açık: sipariş işlemleri, tükendi, fiş, sohbet, KVKK dışa aktarma (D08 §6.3) | API `403 subscription_read_only` |
 | `suspended` | ✗: storefront ve bot "Online sipariş geçici olarak alınamıyor. Telefon: …" der | Açık siparişler için ✓ | Yalnız ödeme, dışa aktarma, açık siparişi kapatma, sohbet. G+45'te kapanış ön bildirimi gider ve 30 günlük dışa aktarma penceresi başlar (yalnız hatırlatma; durum değişmez, D08 §6.3) | `tenant_suspended` |
 | `cancelled` | ✗ | ✗ | Dunning'de G+75, denemede D+90: kapanış ve silme aynı gün (`retention.tenant_offboarding`). Gönüllü iptalde dönem sonundan itibaren 30 gün yalnız dışa aktarma, sonra silme (`data_export_until`) | `retention.tenant_offboarding` |
 
-**Deneme bitişi ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §9):** 14. gün dolunca plan seçilmediyse `trial_warning_started_at` yazılır ve 3 gün uyarı bandı gösterilir → D+3 `suspended` (`suspension_reason = trial_ended`; sipariş alma durur) → 90 gün içinde plan seçilirse veriler aynen döner → D+90 `cancelled` ve silme. Pilot bitişinde plan seçilmezse aynı kural (`pilot_ended`).
+**Deneme bitişi ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §9):** 14. gün dolunca plan seçilmediyse `trial_warning_started_at` yazılır ve 3 gün uyarı bandı gösterilir → D+3 `read_only` (sipariş alma durur; `cron.trial_watch`) → 90 gün içinde plan seçilirse veriler aynen döner → D+90 `cancelled` ve silme. Pilot bitişinde plan seçilmezse aynı kural (`pilot_ended`).
 
 **`tenants.lifecycle_stage` türetmesi** (`core.deriveLifecycleStage()`, D05 §A.2.1; elle yazılmaz): girdiler `subscriptions.status`, `tenants.live_at`, `is_pilot`/`pilot_ends_at`, admin askısı (`suspension_reason ∈ {policy, abuse, legal}`). Öncelik: `churned` (`cancelled`) > `suspended` (abonelik `suspended` **veya** admin askısı) > `read_only` > `past_due` > `onboarding` (`live_at IS NULL`) > `pilot` > `trial` (`trialing`) > `active`. `lead` aşaması `leads` tablosundadır; tenant açılınca ilk `tenant_lifecycle_events` satırı `lead → onboarding` olur. Her değişiklik `tenant_lifecycle_events`'e yazılır; tetikler `subscription.status_changed`, onboarding `live`, pilot atama/bitişi ve admin askı aksiyonlarıdır. Admin askısı ve `tenants.ordering_enabled = false`, sipariş kabulünde `suspended` satırıyla aynı davranır (`tenant_suspended` / `ordering_disabled`).
 
@@ -1146,7 +1157,7 @@ Faz 2 örneği: %10 kupon (üst sınır 50 TL) → indirim `round(47.500 × 0,10
 | POST | `/orders/{id}/advance` | O,M,C (K: `preparing`, `ready`) | `{to, courier_id?}` |
 | POST | `/orders/{id}/cancel` | O,M,C | İşletme iptali: `{cancel_reason, note?}` → `cancelled_by = tenant` |
 | POST | `/orders/{id}/cancel-request/approve`, `/orders/{id}/cancel-request/decline` | O,M,C | Müşteri iptal talebini onayla (`cancelled_by = customer`, `customer_request`, onaylayan audit) / reddet (`{decline_reason}`) |
-| PATCH | `/orders/{id}` | O,M,C | Faz 1 düzenleme (D04 §4.12): adres tarifi/kat/daire/teslimat telefonu, ödeme yöntemi ve para üstü, `internal_note`, `acquisition_source`; kalem çıkarma `{remove_item_ids[], customer_agreed: true}` (`new`/`accepted`/`preparing`; toplam sunucuda yeniden hesaplanır, audit) |
+| PATCH | `/orders/{id}` | O,M,C | Faz 1 düzenleme (D04 §4.12). **Uygulanan:** `{version, addressLine?, directions?, customerPhone?, internalNote?, paymentMethod?, mealCardBrand?, changeForKurus?}`; 409 `version_conflict` / `order_not_editable`, 422 `payment_method_locked`; olaylar `order_edited`, `payment_method_changed`. **Henüz yok:** `acquisition_source`; kalem çıkarma `{remove_item_ids[], customer_agreed: true}` (`new`/`accepted`/`preparing`; toplam sunucuda yeniden hesaplanır, audit) |
 | POST | `/orders/{id}/delay` | O,M,C | `{extra_minutes}` → ETA güncellenir, müşteriye bütçe dışı gecikme mesajı; `delay_notice_count` ≤ 2 [T] |
 | POST | `/orders/{id}/verify-manually` | O,M,C | "Telefonla doğruladım" (`awaiting_customer` → `new`, audit) |
 | POST | `/orders/{id}/eta`, `/orders/{id}/payment`, `/orders/{id}/courier` | O,M,C | ETA güncelle (mesajsız); ödeme alındı; kurye ata |
@@ -1429,7 +1440,7 @@ Kanonik süreler D08 §2.8'dedir; her satır bir `retention.*` işine bağlanır
 | Takip linki (`/t/{token}`) ve sayfadaki kişisel alanlar | Teslimden (ret/iptalde final durumdan) 7 gün ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §7; D08 §2.8 satır 5) | Link 410 döner (`tracking_expires_at`); kişisel alanlar gösterilmez. Siparişe bağlı ön bilgilendirme ve sözleşme sürümü kişisel veri içermeyen kalıcı `legal_documents.url` adresinde kalır | `retention.tracking_pages` |
 | `customers`, `customer_addresses`, siparişlerdeki ad/telefon/adres/IP | 24 ay hareketsizlik (6–24, tenant ayarı) | Anonimleştirme (`anonymized_at`, `pii_scrubbed_at`); ilçe kalır | `retention.customer_inactive` (haftalık) |
 | `orders` (kalem, tutar, kanal) | Abonelik süresince | Tenant kapanışında silinir | — |
-| Kapanan tenant'ın tüm verisi | Gönüllü iptal: dönem sonu + 30 gün; dunning: G+75 (30 günlük pencere G+45 ön bildirimiyle başlar); deneme: D+90 (D08 §2.8 satır 12) | Silme; bizim faturalarımız kalır; yedeklerden 35 günde düşer | `retention.tenant_offboarding` |
+| Kapanan tenant'ın tüm verisi | Gönüllü iptal: kapanış + 30 gün; dunning: G+75; deneme: D+90; hepsinde en az 30 gün önce bildirim (D08 §2.8 satır 12) | Silme; sözleşme, kabul ve ödeme kayıtlarımız kalır; yedeklerden 35 günde düşer | `retention.tenant_offboarding` (`cron.subscription_watch`; `TENANT_DELETION_ENABLED=1` olmadan yalnız kuru çalışma) |
 | `audit_log` | 2 yıl | Partition düşürme | `retention.audit` |
 | `users` (panel hesabı) | Kapanış + 30 gün | Silme; `legal_acceptances` kalır | `retention.users` |
 | `leads` | 12 ay hareketsizlik | Silme | `retention.leads` |

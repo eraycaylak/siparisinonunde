@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import { ImagePlus, Trash2, TriangleAlert, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { MENU_LIMITS, suggestRestricted, suggestRestrictedCategory, type PanelMenuResponse, type PanelProduct } from '@siparis/core/menu/contracts';
+import { ALLERGENS, ALLERGEN_LABELS, type Allergen } from '@siparis/core/enums';
 import { ResponsiveImage } from '@/components/common/responsive-image';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -51,6 +52,8 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
   const [groupIds, setGroupIds] = useState<string[]>(product?.optionGroupIds ?? []);
   const [waRestricted, setWaRestricted] = useState(product?.waRestricted ?? false);
   const [restrictionReason, setRestrictionReason] = useState('');
+  /** null = bildirilmedi, [] = "alerjen içermez" beyanı (vitrinde ayrı yazılır) */
+  const [allergens, setAllergens] = useState<Allergen[] | null>(product?.allergens ?? null);
   const [isActive, setIsActive] = useState(product?.isActive ?? true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -63,7 +66,7 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
   const categoryName = menu.categories.find((c) => c.id === categoryId)?.name ?? null;
   const textChanged =
     !product || product.name !== name.trim() || (product.description ?? '') !== description.trim() || product.categoryId !== categoryId;
-  const suggest = !waRestricted && textChanged && (suggestRestricted(name, description) || suggestRestrictedCategory(categoryName));
+  const suggest = !waRestricted && (textChanged || Boolean(product?.restrictionSuspect)) && (suggestRestricted(name, description) || suggestRestrictedCategory(categoryName));
   const removingRestriction = Boolean(product?.waRestricted) && !waRestricted;
   // Sunucu anahtar kelimeye uyan ürünü kendisi işaretler; bayraksız kalması için sebep gerekir (00 §9 madde 4)
   const needsReason = removingRestriction || suggest;
@@ -113,6 +116,7 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
       priceKurus: inputToKurus(price)!,
       imageUrl,
       isActive,
+      allergens,
       waRestricted,
       optionGroupIds: groupIds,
     };
@@ -257,6 +261,35 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
         ) : null}
       </fieldset>
 
+      <fieldset className="flex flex-col gap-2 rounded-lg border border-border p-3">
+        <legend className="px-1 text-sm font-semibold text-fg">Alerjenler</legend>
+        <p className="text-sm text-fg-muted">
+          Müşteri ürün sayfasında görür. Doğruluğundan siz sorumlusunuz; emin değilseniz boş bırakın, müşteriye sizi araması söylenir.
+        </p>
+        <Checkbox
+          checked={allergens?.length === 0}
+          onChange={(e) => setAllergens(e.target.checked ? [] : null)}
+          label="Alerjen içermez"
+          description="Aşağıdakilerin hiçbiri yoksa işaretleyin."
+        />
+        <div className="grid gap-x-4 sm:grid-cols-2">
+          {ALLERGENS.map((a) => (
+            <Checkbox
+              key={a}
+              label={ALLERGEN_LABELS[a]}
+              checked={allergens?.includes(a) ?? false}
+              onChange={(e) =>
+                setAllergens((cur) => {
+                  const next = ALLERGENS.filter((x) => (x === a ? e.target.checked : cur?.includes(x)));
+                  // Son işaret kalkınca "içermez" beyanına DÖNÜŞMEZ; bildirilmemiş olur
+                  return next.length ? next : null;
+                })
+              }
+            />
+          ))}
+        </div>
+      </fieldset>
+
       <div className="flex flex-col gap-2 rounded-lg border border-border p-3">
         <Checkbox
           checked={waRestricted}
@@ -266,8 +299,10 @@ function ProductForm({ onOpenChange, menu, product, defaultCategoryId }: Product
         />
         {suggest ? (
           <Alert variant="warning" title="Bu ürün online satılamaz olabilir">
-            Adında, açıklamasında ya da kategorisinde alkol, tütün, tüp veya ilaç geçiyor. Kaydettiğinizde ürün otomatik
-            işaretlenir. Ürün bunlardan biri değilse aşağıya sebebini yazın.
+            Adında, açıklamasında ya da kategorisinde alkol, tütün, tüp veya ilaç geçiyor.{' '}
+            {textChanged
+              ? 'Kaydettiğinizde ürün otomatik işaretlenir. Ürün bunlardan biri değilse aşağıya sebebini yazın.'
+              : 'Öyleyse yukarıdaki kutuyu işaretleyin. Değilse aşağıya sebebini yazın; uyarı kalkar.'}
           </Alert>
         ) : null}
         {needsReason ? (

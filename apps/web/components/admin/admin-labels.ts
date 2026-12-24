@@ -30,7 +30,12 @@ export const EMAIL_PURPOSE_LABELS: Record<EmailPurpose, string> = {
   trial_paused: 'Sipariş alma durdu',
   lead_notice: 'İletişim formu',
   kvkk_request: 'KVKK başvurusu',
-  invoice: 'Fatura',
+  plan_request: 'Paket talebi alındı',
+  invoice: 'Ödeme alındı',
+  payment_overdue: 'Ödeme gecikti',
+  subscription_cancel: 'İptal talebi alındı',
+  data_deletion: 'Veri silme bildirimi',
+  legal_change: 'Yasal metin değişikliği',
   ops_test: 'Test',
 };
 
@@ -68,6 +73,13 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'admin.tenant_orders_view': 'İşletme siparişleri görüntülendi',
   'admin.tenant_update': 'İşletme güncellendi',
   'admin.subscription_update': 'Abonelik güncellendi',
+  'admin.payment_record': 'Ödeme kaydedildi',
+  'admin.payment_void': 'Ödeme kaydı geri alındı',
+  'admin.data_deletion_postpone': 'Veri silme tarihi ertelendi',
+  'subscription.plan_request': 'Paket seçildi',
+  'subscription.plan_request_withdraw': 'Paket talebi geri çekildi',
+  'subscription.cancel_request': 'Abonelik iptali istendi',
+  'subscription.cancel_undo': 'Abonelik iptalinden vazgeçildi',
   'admin.impersonation_start': 'Destek erişimi başladı',
   'admin.impersonation_end': 'Destek erişimi bitti',
   'admin.impersonation_request': 'Destek oturumunda istek',
@@ -91,7 +103,13 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'admin.sms_setup_test_otp': 'SMS kurulumu: test kodu gönderildi',
   'admin.sms_setup_test_verify': 'SMS kurulumu: test kodu doğrulandı',
   'admin.sms_setup_test_info': 'SMS kurulumu: test bilgilendirme SMS’i gönderildi',
+  'admin.ops_alert_verify_requested': 'Uyarı e-postası: adres doğrulama istendi',
   'tenant.signup': 'İşletme kaydı',
+  'tenant.trial_ended': 'Deneme bitti, sipariş alma durdu',
+  'tenant.payment_overdue': 'Ödeme gecikmesi uygulandı',
+  'tenant.cancelled': 'İptal uygulandı, hesap kapandı',
+  'tenant.data_deleted': 'İşletmenin verisi silindi',
+  'auth.phone_verified': 'Telefon numarası doğrulandı',
 };
 
 export function auditActionLabel(action: string): string {

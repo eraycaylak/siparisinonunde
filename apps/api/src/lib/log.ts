@@ -7,9 +7,11 @@ const MASK = '***';
 
 /**
  * Yolda belirteç taşıyan uçlar: /store/track/<token>…, /webhooks/wa/<token>…, ortak numara /webhooks/wa/shared/<token>…
- * (ortak numaranın belirteci platformun tek girişidir; 360dialog'da imza olmadığından tek kimlik doğrulamadır).
+ * (ortak numaranın belirteci platformun tek girişidir; 360dialog'da imza olmadığından tek kimlik doğrulamadır) ve
+ * WhatsApp'taki kısa menü bağlantısı /public/menu-link/<token> (müşterinin menü oturumunu açar). Worker'ın erişim kaydı
+ * aynı uçları maskeler (deploy/cloudflare/src/erisim-kaydi.ts MASKELI_YOLLAR); lib.test.ts iki listeyi karşılaştırır.
  */
-const TOKEN_PATHS = [/(\/store\/track\/)[^/?#]+/, /(\/webhooks\/wa\/(?:shared\/)?)[^/?#]+/];
+const TOKEN_PATHS = [/(\/store\/track\/)[^/?#]+/, /(\/webhooks\/wa\/(?:shared\/)?)[^/?#]+/, /(\/public\/menu-link\/)[^/?#]+/];
 
 /** Log için URL: sorgu değerleri ve yol belirteçleri maskeli ("?phone=***"). */
 export function redactUrlForLog(url: string | undefined): string | undefined {

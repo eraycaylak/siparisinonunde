@@ -1,9 +1,10 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { KeyRound } from 'lucide-react';
 import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { isApiError } from '@/lib/api';
 import { useCourierExchange } from '@/lib/auth';
@@ -15,37 +16,50 @@ const exchanged = new Set<string>();
 export function CourierLogin() {
   const router = useRouter();
   const params = useSearchParams();
-  const token = params.get('t');
+  // Adres çubuğundan silinen kod yeniden okunamaz: ilk değer saklanır, yoksa "Giriş linki eksik" çıkar ve deneme yapılamazdı
+  const [token] = useState(() => params.get('t'));
   const exchange = useCourierExchange();
   const [error, setError] = useState<string | null>(null);
-  const started = useRef(false);
+  const [retryable, setRetryable] = useState(false);
 
-  useEffect(() => {
+  // exchange nesnesi her render'da değişir; işlev yalnız token'a bağlı kalır.
+  const start = useCallback(() => {
     if (!token) {
       setError('Giriş linki eksik. İşletmenizden yeni giriş linki isteyin.');
       return;
     }
-    if (started.current || exchanged.has(token)) return;
-    started.current = true;
+    if (exchanged.has(token)) return;
     exchanged.add(token);
-    // Token adres çubuğunda kalmasın.
-    window.history.replaceState(null, '', '/kurye/giris');
+    setError(null);
     exchange.mutate(token, {
       onSuccess: () => router.replace('/kurye'),
       onError: (err) => {
         if (isApiError(err) && (err.status === 400 || err.status === 401 || err.status === 404 || err.status === 410 || err.code === 'invalid_link')) {
+          setRetryable(false);
           setError('Bu giriş linki geçersiz ya da süresi dolmuş. İşletmenizden yeni giriş linki isteyin.');
         } else {
-          setError('Giriş yapılamadı. İnternet bağlantınızı kontrol edip linki yeniden açın.');
+          // Kod kullanılmamış olabilir: aynı kodla yeniden denenir
+          exchanged.delete(token);
+          setRetryable(true);
+          setError('İnternet bağlantınızı kontrol edip tekrar deneyin.');
         }
       },
     });
-    // exchange nesnesi her render'da değişir; efekt yalnız token'a bağlı çalışır.
   }, [token]);
+
+  useEffect(() => {
+    // Token adres çubuğunda kalmasın.
+    window.history.replaceState(null, '', '/kurye/giris');
+    start();
+  }, [start]);
 
   if (error) {
     return (
-      <Alert variant="danger" title="Giriş yapılamadı">
+      <Alert
+        variant="danger"
+        title="Giriş yapılamadı"
+        action={retryable ? <Button onClick={start}>Tekrar dene</Button> : undefined}
+      >
         {error}
       </Alert>
     );

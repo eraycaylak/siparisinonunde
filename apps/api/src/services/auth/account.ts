@@ -78,6 +78,18 @@ export async function removeMembersAccess(tx: Database, members: readonly OtherM
   }
 }
 
+/**
+ * Kullanıcının sahibi olduğu işletmelerin yanıtlanmamış personel davetlerini geri çeker. Adres ilk kez kanıtlanırken çağrılır:
+ * hesabı önceden bir başkası açmış olabilir, onun gönderdiği davet sonradan kabul edilip işletmeye giriş vermesin.
+ */
+export async function dropPendingInvitesOfOwned(tx: Database, userId: string): Promise<void> {
+  const owned = tx
+    .select({ id: memberships.tenantId })
+    .from(memberships)
+    .where(and(eq(memberships.userId, userId), eq(memberships.role, 'owner'), isNull(memberships.disabledAt)));
+  await tx.delete(memberships).where(and(inArray(memberships.tenantId, owned), isNotNull(memberships.invitePendingAt), isNotNull(memberships.disabledAt)));
+}
+
 /** İşletmenin e-posta alan sahibi: en eski etkin, e-postalı `owner` (giden kutusunun alıcı kuralıyla aynı). */
 export async function primaryOwner(db: Database, tenantId: string): Promise<UserRow | null> {
   const [r] = await db

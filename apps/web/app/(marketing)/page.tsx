@@ -26,7 +26,7 @@ import { cn } from '@/lib/cn';
 import { FAQ, HOME_FAQ_IDS } from '@/lib/faq';
 import { formatLira } from '@/lib/format';
 import { PLANS, TRIAL_DAYS, withVat } from '@/lib/plans';
-import { PILOT_AREA, SITE_DESCRIPTION, SITE_NAME, getSiteUrl } from '@/lib/site';
+import { PILOT_AREA, SITE_DESCRIPTION, SITE_NAME, WA_DEFAULT_TEXT, getSiteUrl } from '@/lib/site';
 
 export const metadata: Metadata = pageMetadata({
   title: `${SITE_NAME} · Keşif pazaryerinde, sadakat sende.`,
@@ -182,8 +182,8 @@ export default function HomePage() {
         </ul>
       </Section>
 
-      {/* Link modeli varsayılan (00 §12a madde 11); ortak numara yalnız geçiş dönemi */}
-      <Section id="whatsapp-hatti" eyebrow="WhatsApp hattı" title="Kendi WhatsApp’ından paylaşırsın: siparişler senin sipariş sayfana gelir.">
+      {/* Varsayılan WhatsApp cümlesi site.ts'ten (WA_DEFAULT_TEXT): kaydın yazdığı moda bağlıdır */}
+      <Section id="whatsapp-hatti" eyebrow="WhatsApp hattı" title="Bağlantını paylaşırsın: siparişler senin sipariş sayfana gelir.">
         <div className="grid gap-6 md:grid-cols-2">
           <p className="text-lg leading-8 text-fg-muted">
             Her dükkanın kendi sipariş sayfası, bağlantısı ve QR’ı vardır. Bağlantını kendi WhatsApp Business’ının karşılama mesajına,
@@ -191,9 +191,8 @@ export default function HomePage() {
             paneline düşer. Müşteri listen ve siparişlerin başka dükkanlarla paylaşılmaz. Telefonundaki WhatsApp’a dokunulmaz.
           </p>
           <p className="text-lg leading-8 text-fg-muted">
-            Müşterin siparişini WhatsApp mesajıyla doğrular, durumunu takip sayfasından izler; SMS koduyla doğrulama yakında. Üst pakette kendi WhatsApp numaranı resmi
-            WhatsApp Business Platform’a bağlayabiliriz; resmi olmayan araçlar kullanmayız. Geçiş döneminde bazı dükkanlar ortak{' '}
-            {SITE_NAME} numarasını kullanmaya devam eder.
+            Müşterin siparişini WhatsApp mesajıyla doğrular, durumunu takip sayfasından izler; SMS koduyla doğrulama yakında. {WA_DEFAULT_TEXT} İstersen kendi
+            WhatsApp numaranı resmi WhatsApp Business Platform’a bağlarız; resmi olmayan araçlar kullanmayız.
           </p>
         </div>
       </Section>
@@ -213,7 +212,7 @@ export default function HomePage() {
           ))}
         </div>
         <p className="mt-5 text-base text-fg-muted">
-          Varsayılan kullanımda kendi WhatsApp Business uygulamanı kullanırsın; ayrı bir Meta hesabı ya da kart gerekmez. Kendi numaranı resmi
+          Başlamak için ayrı bir Meta hesabı ya da kart gerekmez. Kendi numaranı resmi
           API’ye bağlarsan WhatsApp (Meta) mesaj ücretleri abonelik fiyatına dahil değildir; kendi Meta hesabından tahsil edilir.
         </p>
         <Link href="/fiyatlar" className={cn(buttonVariants({ variant: 'secondary' }), 'mt-6')}>

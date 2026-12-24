@@ -22,7 +22,7 @@
 //     eklenebilir, var olanın anlamı değişmez. `backupOk` (son yedek turu başarılı mı) da bir SINIF bilgisidir: sayı ve
 //     an taşımaz. Worker'ın sürüm eşitlemesi container'ı SIGTERM'le yeniden başlatmadan önce buna bakar
 //     (deploy/cloudflare/src/surum-yenileme.ts): son tur başarısızsa kapanış yedeği de yazılamayabilir.
-//   - AYRINTILI ÖLÇÜMLER (`lastBackupAgeSec`, `diskFreePct`/`diskFreeMb`, `memUsedPct`/`memRssMb` ve bunların
+//   - AYRINTILI ÖLÇÜMLER (`lastBackupAgeSec`, `diskFreePct`/`diskFreeMb`, `memUsedPct`/`memRssMb`/`hostMemAvailablePct` ve bunların
 //     eşikleri) yalnız doğru `HEALTH_METRICS_TOKEN` başlığını taşıyan isteğe yazılır; belirteçsiz yanıtta bu
 //     alanlar HİÇ BULUNMAZ (`null` değil, yok). Gerekçe: bu sayılar altyapının iç durumudur ve saldırgana
 //     ZAMANLAMA bilgisi verir — "yedek 2 dk'da bir alınıyor, son tur 110 sn önceydi" penceresini, diskin ne
@@ -100,6 +100,9 @@ const workerHealthResponse = z.object({
   memUsedPct: z.number().int().nullable().optional(),
   memRssMb: z.number().int().optional(),
   maxMemUsedPct: z.number().int().optional(),
+  /** Container'ın tamamında (PostgreSQL + API + worker + web) kullanılabilir bellek oranı (%); okunamazsa null. */
+  hostMemAvailablePct: z.number().int().nullable().optional(),
+  minHostMemAvailablePct: z.number().int().optional(),
   time: z.string(),
 });
 
@@ -163,6 +166,8 @@ export const HEALTH_LIMIT_DEFAULTS = {
   minDiskFreePct: 15,
   /** `HEALTH_MAX_MEM_USED_PCT`: yığının tavanına (V8 `heap_size_limit`) oranı; üstü OOM'a yakın. */
   maxMemUsedPct: 95,
+  /** `HEALTH_MIN_MEM_AVAILABLE_PCT`: container'ın tamamında kullanılabilir bellek; altı çekirdeğin süreç öldürmesine yakın. */
+  minHostMemAvailablePct: 10,
 } as const;
 
 /**
@@ -199,6 +204,7 @@ export interface HealthLimits {
   maxBackupAgeSec: number;
   minDiskFreePct: number;
   maxMemUsedPct: number;
+  minHostMemAvailablePct: number;
 }
 
 /** Bilinmeyen (null) ya da eşiği kapalı (0) olan ölçümler uyarı üretmez. */
@@ -208,6 +214,7 @@ export interface HealthResources {
   diskFreeMb: number | null;
   memUsedPct: number | null;
   memRssMb: number;
+  hostMemAvailablePct: number | null;
 }
 
 type Env = Record<string, string | undefined>;
@@ -226,6 +233,7 @@ export function healthLimits(env: Env = process.env): HealthLimits {
     maxBackupAgeSec: intEnv(env.HEALTH_MAX_BACKUP_AGE_SEC, HEALTH_LIMIT_DEFAULTS.maxBackupAgeSec),
     minDiskFreePct: intEnv(env.HEALTH_MIN_DISK_FREE_PCT, HEALTH_LIMIT_DEFAULTS.minDiskFreePct),
     maxMemUsedPct: intEnv(env.HEALTH_MAX_MEM_USED_PCT, HEALTH_LIMIT_DEFAULTS.maxMemUsedPct),
+    minHostMemAvailablePct: intEnv(env.HEALTH_MIN_MEM_AVAILABLE_PCT, HEALTH_LIMIT_DEFAULTS.minHostMemAvailablePct),
   };
 }
 
@@ -292,7 +300,18 @@ async function readBackupState(env: Env): Promise<{ ageSec: number | null; chain
  * - Bellek: `process.memoryUsage().heapUsed` / V8 `heap_size_limit` (= `--max-old-space-size`). Sürecin kendi OOM
  *   sınırına ne kadar yaklaştığını ölçer. cgroup'un `memory.current`'ı (`process.availableMemory()`) BİLEREK
  *   kullanılmıyor: sayfa önbelleğini de sayar, geri kazanılabilir önbellek dolu container'da sürekli yanlış alarm olur.
+ * - Container'ın tamamı: `/proc/meminfo` MemAvailable / MemTotal. API yığını boşken de PostgreSQL + worker + web 1 GiB'ı
+ *   doldurabilir; MemAvailable geri kazanılabilir önbelleği "kullanılabilir" saydığı için yukarıdaki yanlış alarm oluşmaz.
  */
+/** `/proc/meminfo` içeriğinden kullanılabilir bellek oranı (%); alan yoksa ya da bozuksa null (uyarı üretmez). */
+export function memAvailablePctFrom(raw: string): number | null {
+  const kb = (name: string) => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, 'm').exec(raw)?.[1] ?? NaN);
+  const total = kb('MemTotal');
+  const available = kb('MemAvailable');
+  if (!(total > 0) || !(available >= 0)) return null;
+  return Math.min(100, Math.round((available / total) * 100));
+}
+
 async function readResources(env: Env): Promise<Omit<HealthResources, 'lastBackupAgeSec'>> {
   let diskFreePct: number | null = null;
   let diskFreeMb: number | null = null;
@@ -307,6 +326,12 @@ async function readResources(env: Env): Promise<Omit<HealthResources, 'lastBacku
   } catch {
     // Yol okunamadı: disk durumu bilinmiyor
   }
+  let hostMemAvailablePct: number | null = null;
+  try {
+    hostMemAvailablePct = memAvailablePctFrom(await readFile('/proc/meminfo', 'utf8'));
+  } catch {
+    // Linux dışı makine: bilinmiyor
+  }
   const { rss, heapUsed } = process.memoryUsage();
   const heapLimit = getHeapStatistics().heap_size_limit;
   return {
@@ -314,8 +339,13 @@ async function readResources(env: Env): Promise<Omit<HealthResources, 'lastBacku
     diskFreeMb,
     memUsedPct: heapLimit > 0 ? Math.round((heapUsed / heapLimit) * 100) : null,
     memRssMb: Math.round(rss / MIB),
+    hostMemAvailablePct,
   };
 }
+
+const heapHigh = (r: HealthResources, l: HealthLimits) => l.maxMemUsedPct > 0 && r.memUsedPct !== null && r.memUsedPct > l.maxMemUsedPct;
+const hostMemLow = (r: HealthResources, l: HealthLimits) =>
+  l.minHostMemAvailablePct > 0 && r.hostMemAvailablePct !== null && r.hostMemAvailablePct < l.minHostMemAvailablePct;
 
 /**
  * Eşiği aşan ölçümlerin kodları. Bilinmeyen (null) ölçüm ve kapalı (0) eşik uyarı üretmez. Dönen dizi BOŞSA
@@ -325,7 +355,7 @@ export function resourceWarnings(r: HealthResources, limits: HealthLimits): Heal
   const out: HealthWarning[] = [];
   if (limits.maxBackupAgeSec > 0 && r.lastBackupAgeSec !== null && r.lastBackupAgeSec > limits.maxBackupAgeSec) out.push('backup_stale');
   if (limits.minDiskFreePct > 0 && r.diskFreePct !== null && r.diskFreePct < limits.minDiskFreePct) out.push('disk_low');
-  if (limits.maxMemUsedPct > 0 && r.memUsedPct !== null && r.memUsedPct > limits.maxMemUsedPct) out.push('memory_high');
+  if (heapHigh(r, limits) || hostMemLow(r, limits)) out.push('memory_high');
   return out;
 }
 
@@ -359,10 +389,20 @@ export function healthWarningAlert(code: HealthWarning, r: HealthResources, limi
       data: { diskFreePct: r.diskFreePct, diskFreeMb: r.diskFreeMb, minDiskFreePct: limits.minDiskFreePct },
     };
   }
+  // Aynı kod iki ölçümden gelebilir: ileti hangisinin aşıldığını söyler
+  const parts: string[] = [];
+  if (heapHigh(r, limits)) parts.push(`API sürecinin yığın kullanımı %${r.memUsedPct} (RSS ${r.memRssMb} MiB; eşik %${limits.maxMemUsedPct})`);
+  if (hostMemLow(r, limits)) parts.push(`container'ın tamamında kullanılabilir bellek %${r.hostMemAvailablePct} (eşik %${limits.minHostMemAvailablePct})`);
   return {
     ...base,
-    message: `API sürecinin yığın kullanımı %${r.memUsedPct} (RSS ${r.memRssMb} MiB; eşik %${limits.maxMemUsedPct}): OOM'a yakın, süreç ölürse işler yarıda kalır. docs/17 §2.6`,
-    data: { memUsedPct: r.memUsedPct, memRssMb: r.memRssMb, maxMemUsedPct: limits.maxMemUsedPct },
+    message: `${parts.join('; ')}: OOM'a yakın, süreç ölürse işler yarıda kalır. docs/17 §2.6`,
+    data: {
+      memUsedPct: r.memUsedPct,
+      memRssMb: r.memRssMb,
+      maxMemUsedPct: limits.maxMemUsedPct,
+      hostMemAvailablePct: r.hostMemAvailablePct,
+      minHostMemAvailablePct: limits.minHostMemAvailablePct,
+    },
   };
 }
 
@@ -481,6 +521,8 @@ const healthRoutes: FastifyPluginAsyncZod = async (app) => {
             memUsedPct: resources.memUsedPct,
             memRssMb: resources.memRssMb,
             maxMemUsedPct: limits.maxMemUsedPct,
+            hostMemAvailablePct: resources.hostMemAvailablePct,
+            minHostMemAvailablePct: limits.minHostMemAvailablePct,
           }
         : {}),
       time: new Date().toISOString(),

@@ -170,7 +170,7 @@ async function isaretYaz(d: EpostaBagimliliklari, anahtar: string, messageId: st
  * (400 geçersiz istek, 422 alıcı/kalıcı, 502 geçici, 503 kanal hazır değil).
  *
  * TEKİLLİK: Cloudflare gönderim API'sinde belgelenmiş bir idempotency anahtarı yok. Başarıdan sonra R2'ye işaret
- * yazılır, göndermeden önce ona bakılır: yanıtı kaybolan istek ve container'ın 2 dakika eski yedekten açılması aynı
+ * yazılır, göndermeden önce ona bakılır: yanıtı kaybolan istek ve container'ın biraz eski yedekten açılması aynı
  * e-postayı ikinci kez göndermez. Zaman aşımından SONRA tamamlanan gönderimin işareti de (yetişirse) yazılır.
  */
 export async function epostaGonder(request: Request, d: EpostaBagimliliklari): Promise<Response> {

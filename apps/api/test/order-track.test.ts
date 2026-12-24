@@ -80,6 +80,9 @@ describe('GET /store/track/:token', () => {
       ['delivered', false],
     ]);
     expect(b.order.items[0]).toMatchObject({ name: 'Kıymalı Pide', quantity: 2, options: ['Acılı', 'Kaşar'] });
+    // "Aynısını sipariş ver" için kimlikler; ürün notu taşınmaz
+    expect(b.order.items[0]).toMatchObject({ productId: s.pideId, optionIds: [s.aciliId, s.kasarId] });
+    expect(b.order.items[0]).not.toHaveProperty('note');
   });
 
   it('geçersiz token 404; süresi dolmuş link 410 ve kişisel veri yok', async () => {

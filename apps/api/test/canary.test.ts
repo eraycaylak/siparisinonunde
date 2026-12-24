@@ -32,7 +32,7 @@ import {
   runCanaryTick,
   verifyCanaryOrder,
 } from '../src/services/canary/index';
-import { dailyReport, todayIstanbul } from '../src/services/reports/index';
+import { businessToday, dailyReport } from '../src/services/reports/index';
 import { createTestContext, type TestContext } from './helpers';
 import { setupStore, type StoreFixture } from './orders-helpers';
 
@@ -192,10 +192,10 @@ describe('canary siparişi oluşuyor', () => {
   });
 
   it('rapora, ciroya ve sipariş sayısına karışmaz', async () => {
-    const before = await dailyReport(ctx.db, { tenantId: s.tenantId, branchId: s.branchId }, todayIstanbul());
+    const before = await dailyReport(ctx.db, { tenantId: s.tenantId, branchId: s.branchId }, businessToday());
     const res = await createCanaryOrder(ctx.db, { tenantId: s.tenantId, branchId: s.branchId });
     expect(res.created).toBe(true);
-    const after = await dailyReport(ctx.db, { tenantId: s.tenantId, branchId: s.branchId }, todayIstanbul());
+    const after = await dailyReport(ctx.db, { tenantId: s.tenantId, branchId: s.branchId }, businessToday());
     expect(after.receivedCount).toBe(before.receivedCount);
     expect(after.revenueKurus).toBe(before.revenueKurus);
     expect(after.byStatus).toEqual(before.byStatus);

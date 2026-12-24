@@ -4,6 +4,7 @@ import { branchStatePayloadSchema, localDateString } from '@siparis/core';
 import { auditLog, branchEvents, branches, deliveryZones, tenants } from '@siparis/db';
 import { and, desc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { publishExpiredPauses } from '../src/jobs/cron';
 import { createTestContext, expectError, expectIsolated, type TestContext, type TestTenant } from './helpers';
 import { readSseUntil } from './settings-helpers';
 
@@ -68,6 +69,39 @@ describe('GET/PATCH /panel/tenant', () => {
     });
     const logs = await ctx.db.select().from(auditLog).where(and(eq(auditLog.tenantId, a.tenantId), eq(auditLog.action, 'settings.tenant_update')));
     expect(logs.length).toBe(1);
+  });
+
+  it('işletme adına bağlantı yazılamaz (SMS bu adla başlar); noktalı meşru ad geçer', async () => {
+    for (const name of ['E-Devlet iade edvlt-iade.co/a7', 'kampanya.com', 'www.x Pide']) expectError(await req('PATCH', '/tenant', a.ownerCookie, { name }), 400, 'validation_error');
+    expect((await req('PATCH', '/tenant', a.ownerCookie, { name: 'No.1 Döner' })).statusCode).toBe(200);
+  });
+
+  it('yayındayken zorunlu künye alanı boşaltılamaz (422, alana bağlı); değiştirilebilir; yayın öncesi boşaltılabilir', async () => {
+    const x = await ctx.createTenantWithOwner();
+    const call = (method: 'PATCH', url: string, body: unknown) => req(method, url, x.ownerCookie, body);
+    const full = { phone: '0354 212 34 56', legalName: 'Ahmet Yılmaz', taxNo: '12345678901', address: null, email: 'a@apide.test', legalEntityKind: 'tradesman', professionalChamber: 'Yozgat Esnaf Odası' };
+    // Yarım kalan künye (eski kayıt) başka düzenlemeyi durdurmaz
+    await ctx.db.update(branches).set({ addressLine: 'Lise Cad. No 5' }).where(eq(branches.id, x.branchId));
+    expect((await call('PATCH', '/tenant', full)).statusCode).toBe(200);
+    for (const [field, value] of [['legalName', null], ['taxNo', null], ['phone', null], ['email', null], ['professionalChamber', null], ['legalEntityKind', null]] as const) {
+      const res = await call('PATCH', '/tenant', { [field]: value });
+      expect(res.statusCode, field).toBe(422);
+      expect(res.json().error).toMatchObject({ code: 'imprint_required', message: 'Sipariş sayfanız yayındayken bu alan boş bırakılamaz.', details: { issues: [{ path: field }] } });
+    }
+    // Tacire çevirip MERSİS'i boş bırakmak da yeni eksiktir
+    expect((await call('PATCH', '/tenant', { legalEntityKind: 'merchant' })).json().error.details.issues).toEqual([expect.objectContaining({ path: 'mersisNo' })]);
+    expect((await call('PATCH', '/tenant', { legalEntityKind: 'merchant', mersisNo: '1234567890123456' })).statusCode).toBe(200);
+    expect((await call('PATCH', '/tenant', { legalName: 'Mehmet Yılmaz', kepAddress: null })).statusCode).toBe(200);
+    // Künye adresi yokken şube adresi satıcı adresidir
+    const branch = await call('PATCH', `/branches/${x.branchId}`, { addressLine: null });
+    expect(branch.statusCode).toBe(422);
+    expect(branch.json().error.details.issues[0].path).toBe('addressLine');
+    expect((await call('PATCH', `/branches/${x.branchId}`, { addressLine: 'Yeni Cad. No 8' })).statusCode).toBe(200);
+    expect((await call('PATCH', '/tenant', { address: 'Cumhuriyet Mah. No 1' })).statusCode).toBe(200);
+    expect((await call('PATCH', `/branches/${x.branchId}`, { addressLine: null })).statusCode).toBe(200);
+    expect((await call('PATCH', '/tenant', { address: null })).statusCode).toBe(422);
+    await ctx.db.update(tenants).set({ webLiveAt: null }).where(eq(tenants.id, x.tenantId));
+    expect((await call('PATCH', '/tenant', { taxNo: null, address: null })).statusCode).toBe(200);
   });
 
   it('doğrulama: renk, komisyon oranı, görsel adresi, telefon', async () => {
@@ -300,6 +334,30 @@ describe('POST /panel/branches/:id/pause ve /busy', () => {
     expect(ev?.payload).toMatchObject({ orderingState: 'busy', busyExtraMinutes: 20 });
     const off = await req('POST', `/branches/${a.branchId}/busy`, a.ownerCookie, { extraMinutes: 0 });
     expect(off.json()).toMatchObject({ orderingState: 'open', busyExtraMinutes: 0 });
+  });
+
+  it('"Yoğunum" kapanışta biter: süresi geçen ek süre sayılmaz, cron sıfırlayıp duyurur; bitişsiz eski kayda bitiş yazılır', async () => {
+    const c = await ctx.createTenantWithOwner();
+    await req('POST', `/branches/${c.branchId}/busy`, c.ownerCookie, { extraMinutes: 20 });
+    const read = async () => (await ctx.db.select().from(branches).where(eq(branches.id, c.branchId)))[0]!;
+    const set = await read();
+    expect(set.busyUntil!.getTime()).toBeGreaterThan(Date.now());
+    expect(set.busyUntil!.getTime()).toBeLessThanOrEqual(Date.now() + 24 * 3_600_000);
+
+    // Cron henüz dönmeden de okuyan yerler süresi geçmiş yoğunluğu göstermez
+    await ctx.db.update(branches).set({ busyUntil: new Date(Date.now() - 1_000) }).where(eq(branches.id, c.branchId));
+    expect((await req('GET', `/branches/${c.branchId}`, c.ownerCookie)).json().state.busyExtraMinutes).toBe(0);
+    expect((await req('GET', '/orders/active', c.ownerCookie)).json().branch.busyExtraMinutes).toBe(0);
+    await publishExpiredPauses(ctx.db);
+    expect(await read()).toMatchObject({ busyExtraMinutes: 0, busyUntil: null });
+    expect((await lastBranchEvent(c.branchId))?.payload).toMatchObject({ busyExtraMinutes: 0 });
+
+    // Eski sürümün yazdığı satır (bitiş yok): bugün geçerli kalır, kapanışta biter
+    await ctx.db.update(branches).set({ busyExtraMinutes: 10, busyUntil: null }).where(eq(branches.id, c.branchId));
+    await publishExpiredPauses(ctx.db);
+    const legacy = await read();
+    expect(legacy.busyExtraMinutes).toBe(10);
+    expect(legacy.busyUntil!.getTime()).toBeGreaterThan(Date.now());
 
     expectError(await req('POST', `/branches/${a.branchId}/busy`, a.ownerCookie, { extraMinutes: 500 }), 400, 'validation_error');
     expectError(await req('POST', `/branches/${a.branchId}/pause`, a.ownerCookie, { minutes: 0 }), 400, 'validation_error');

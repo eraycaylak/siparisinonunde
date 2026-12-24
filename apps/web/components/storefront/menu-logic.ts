@@ -66,12 +66,15 @@ export interface ReorderPlan {
   notices: string[];
 }
 
+/** Eski siparişin kalemi: vitrindeki "Son siparişin" ve takip sayfasındaki "Aynısını sipariş ver" ortak kullanır. */
+export type ReorderItem = NonNullable<StoreSessionView['lastOrder']>['items'][number];
+
 /** "Aynısından tekrar": son siparişi güncel menüyle yeniden kurar; olmayan/tükenen ürünü atlar ve bildirir. */
-export function planReorder(lastOrder: NonNullable<StoreSessionView['lastOrder']>, store: StorefrontView): ReorderPlan {
+export function planReorder(items: readonly ReorderItem[], store: StorefrontView): ReorderPlan {
   const byId = productIndex(store);
   const lines: ReorderPlan['lines'] = [];
   const notices: string[] = [];
-  for (const item of lastOrder.items) {
+  for (const item of items) {
     const product = item.productId ? byId.get(item.productId) : undefined;
     if (!product) {
       notices.push(`${item.name} artık menüde yok, sepete eklenmedi.`);
@@ -82,7 +85,7 @@ export function planReorder(lastOrder: NonNullable<StoreSessionView['lastOrder']
       continue;
     }
     const kept = orderedOptionIds(product, item.optionIds);
-    if (kept.length < item.optionIds.length) notices.push(`${product.name}: bazı seçenekler artık yok, çıkarıldı.`);
+    if (item.optionsRemoved || kept.length < item.optionIds.length) notices.push(`${product.name}: bazı seçenekler artık yok, çıkarıldı.`);
     const byGroup = new Map<string, string[]>();
     for (const g of product.optionGroups) {
       const inGroup = g.options.filter((o) => kept.includes(o.id)).map((o) => o.id);
@@ -106,7 +109,7 @@ export function planReorder(lastOrder: NonNullable<StoreSessionView['lastOrder']
       imageUrl: product.imageUrl,
     });
   }
-  return { lines, totalKurus: lines.reduce((s, l) => s + l.unitPriceKurus * l.quantity, 0), notices };
+  return { lines, totalKurus: lines.reduce((s, l) => s + l.unitPriceKurus * l.quantity, 0), notices: [...new Set(notices)] };
 }
 
 /** Sepet satırının güncel menüye göre durumu: güncel birim fiyat ya da satışta değil. */

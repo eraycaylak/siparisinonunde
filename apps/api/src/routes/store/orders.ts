@@ -21,6 +21,7 @@ import {
   type CreateOrderResponse,
 } from '@siparis/core';
 import {
+  branches,
   cancellationRequests,
   customers,
   legalAcceptances,
@@ -31,10 +32,11 @@ import {
   tenants,
   type Database,
 } from '@siparis/db';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { smsOtpResponseSchema, smsVerifyResponseSchema, trackCancelResponseSchema } from '@siparis/core/orders/contracts';
+import { orderContractResponseSchema } from '@siparis/core/legal/order-contract';
 import type { Config } from '../../config';
 import { alert } from '../../lib/alert';
 import { AppError, conflict, notFound } from '../../lib/errors';
@@ -44,22 +46,27 @@ import { generateNumericCode, hmacSha256Hex, safeEqual } from '../../lib/tokens'
 import { parseTrackingToken, trackingUrl } from '../../lib/tracking';
 import {
   attachCustomerFromLink,
+  attachVerifiedCustomer,
   insertOrderWithItems,
-  rememberAddress,
-  upsertCustomerByPhone,
-  type CustomerRow,
+  isPhoneBlocked,
+  orderingUnavailable,
+  rememberOrderAddress,
 } from '../../services/orders/create-order';
+import { loadOrderContract, saveOrderContract } from '../../services/orders/contract-snapshot';
 import { expectedTotalProblem, expectedTotalRequired } from '../../services/orders/expected-total';
 import { legalGateAlertMessage, legalOrderingBlocked, legalOrderingGate } from '../../services/orders/legal-gate';
-import { alertOtpHourlyCap, OTP_LOCK_KEY, otpHourlyCap } from '../../services/orders/otp-limits';
+import { alertOtpHourlyCap, OTP_LOCK_KEY, OTP_MAX_ATTEMPTS, OTP_RESEND_MS, OTP_TTL_MS, otpHourlyCap } from '../../services/orders/otp-limits';
 import { fieldError, validatePayment } from '../../services/orders/payment';
 import { quoteForBranch, toQuoteResponse } from '../../services/orders/pricing-context';
+import { orderRequestDigest, sameOrderRequest } from '../../services/orders/request-digest';
 import {
+  activationState,
   computeBranchOrderingState,
   loadStoreBySlug,
   tenantOrderingBlocked,
   type TenantRow,
 } from '../../services/orders/store-context';
+import { setCustomerCookie } from '../../services/storefront/cookies';
 import { readLinkToken, rememberVerifiedDevice, type LinkTokenRow } from '../../services/orders/storefront-cookies';
 import { emitOrderUpdated, type OrderRow } from '../../services/orders/summary';
 import { buildTrackView, isTrackingExpired, trackResponseExtSchema } from '../../services/orders/tracking-view';
@@ -75,10 +82,6 @@ const slugParams = z.object({ slug: z.string().min(2).max(60) });
 const orderIdParams = z.object({ orderId: z.uuid() });
 const tokenParams = z.object({ token: z.string().min(10).max(64) });
 
-/** SMS OTP: 5 dk geçerli, 5 deneme, 60 sn'de bir yeniden gönderim (03 §3.2.1). */
-const OTP_TTL_MS = 5 * 60_000;
-const OTP_MAX_ATTEMPTS = 5;
-const OTP_RESEND_MS = 60_000;
 /** Akış A: token başına saatte en çok 3 sipariş (03 §3.1). */
 const LINK_TOKEN_ORDERS_PER_HOUR = 3;
 
@@ -94,6 +97,16 @@ const createOrderBodySchema = createOrderRequestSchema.extend({
 
 function orderingClosed(details?: Record<string, unknown>): AppError {
   return conflict('ordering_closed', 'İşletme şu an sipariş almıyor. Sepetiniz saklandı.', details);
+}
+
+/** Aynı anahtar, farklı içerik: ikinci sipariş AÇILMAZ, değişiklik uygulanmış gibi de gösterilmez (request-digest.ts). */
+function orderAlreadyCreated(config: Config, order: OrderRow): AppError {
+  return conflict('order_already_created', `Önceki siparişiniz #${order.number} alınmış. Son değişiklikleriniz bu siparişe eklenmedi.`, {
+    number: order.number,
+    totalKurus: order.totalKurus,
+    status: order.status,
+    trackingUrl: trackingUrl(config.APP_BASE_URL, order.id, config.TRACKING_SECRET),
+  });
 }
 
 /** Sipariş yanıtını (ilk istek ve idempotent tekrar) mevcut durumdan kurar. */
@@ -203,6 +216,17 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   const quoteLimiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
   const verifyIpLimiter = createRateLimiter({ limit: 30, windowMs: 10 * 60_000 });
 
+  /** Bekleyen sipariş müşteri doğrulamasıyla şimdi açılabilir mi; değilse 409 (kod tüketilmez, sipariş 30 dk'da kapanır). */
+  const assertActivatable = async (tenant: TenantRow, branchId: string): Promise<void> => {
+    const [branch] = await app.db.select().from(branches).where(and(eq(branches.id, branchId), eq(branches.tenantId, tenant.id)));
+    const { ok, state } = await activationState(app.db, tenant, branch!);
+    if (ok) return;
+    throw conflict('ordering_closed', 'İşletme şu an sipariş almıyor. Siparişiniz işletmeye iletilmedi.', {
+      orderingState: state.state,
+      nextOpenAt: state.nextOpenAt?.toISOString() ?? null,
+    });
+  };
+
   // -------------------------------------------------------------------------
   // POST /store/:slug/quote — sepet doğrulama ve fiyat (sunucuda)
   app.post(
@@ -228,9 +252,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       if (!store) throw notFound('İşletme bulunamadı.');
       const { tenant, branch } = store;
 
-      // Aynı anahtar → aynı yanıt (çift dokunuş / ağ tekrarı, 03 K13)
+      // Aynı anahtar + aynı içerik → aynı yanıt (çift dokunuş / ağ tekrarı, 03 K13); içerik değiştiyse 409
+      const requestDigest = orderRequestDigest(app.config.SESSION_SECRET, body);
       const existing = await findByIdempotencyKey(app.db, tenant.id, body.idempotencyKey);
       if (existing) {
+        if (!sameOrderRequest(existing, requestDigest)) throw orderAlreadyCreated(app.config, existing);
         // Hatırla çerezi yalnız BU menü bağlantısıyla (WhatsApp'tan doğrulanmış müşteri) verilmiş siparişin tekrarında
         if (existing.linkTokenId && body.rememberDevice === true) {
           const link = await readLinkToken(app.db, request, tenant.slug, tenant.id);
@@ -249,9 +275,9 @@ const routes: FastifyPluginAsyncZod = async (app) => {
 
       const now = new Date();
       const token = await linkTokenUsable(app.db, await readLinkToken(app.db, request, tenant.slug, tenant.id, now));
-      // Akış A gel-al: telefon boşsa WhatsApp bağlantısındaki müşterinin numarası (03 §4.4); paket ve Akış B'de zorunlu
+      // Akış A: telefon boşsa WhatsApp bağlantısındaki müşterinin numarası (03 §4.4); Akış B'de zorunlu
       let rawPhone = body.customerPhone;
-      if (!rawPhone && token?.customerId && body.fulfillmentType === 'pickup') {
+      if (!rawPhone && token?.customerId) {
         const [known] = await app.db
           .select({ phone: customers.phoneE164 })
           .from(customers)
@@ -294,24 +320,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       let order: OrderRow;
       try {
         order = await app.db.transaction(async (tx) => {
-          let customer: CustomerRow | undefined;
-          if (token?.customerId) customer = await attachCustomerFromLink(tx, tenant.id, token.customerId, phone, body.customerName);
-          customer ??= await upsertCustomerByPhone(tx, tenant.id, phone, body.customerName);
-          if (customer.isBlocked) {
-            throw new AppError(403, 'ordering_unavailable', 'Şu an çevrimiçi sipariş alamıyoruz, lütfen işletmeyi arayın.');
-          }
+          // Kimlik yalnız DOĞRULANMIŞ kaynaktan gelir: Akış A'da bağlantının (WhatsApp) müşterisi. Akış B'de sipariş
+          // müşterisiz doğar; kayıt, ad ve adres doğrulamada bağlanır (attachVerifiedCustomer). Kara liste yalnız okunur.
+          const customer = token?.customerId ? await attachCustomerFromLink(tx, tenant.id, token.customerId, body.customerName) : undefined;
+          if (customer?.isBlocked || (await isPhoneBlocked(tx, tenant.id, phone))) throw orderingUnavailable();
           const neighborhood = zoneMatch?.neighborhood ?? body.neighborhood?.trim() ?? null;
-          if (body.fulfillmentType === 'delivery') {
-            await rememberAddress(tx, {
-              tenantId: tenant.id,
-              customerId: customer.id,
-              neighborhood,
-              addressLine: body.addressLine?.trim() ?? null,
-              directions: body.directions?.trim() || null,
-              lat: body.lat ?? null,
-              lng: body.lng ?? null,
-            });
-          }
           const cash = body.paymentMethod === 'cash_on_delivery';
           const created = await insertOrderWithItems(
             tx,
@@ -328,7 +341,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
               directions: body.fulfillmentType === 'delivery' ? body.directions?.trim() || null : null,
               lat: body.fulfillmentType === 'delivery' ? (body.lat ?? null) : null,
               lng: body.fulfillmentType === 'delivery' ? (body.lng ?? null) : null,
-              customerId: customer.id,
+              customerId: customer?.id ?? null,
               customerName: body.customerName.trim(),
               customerPhone: phone,
               paymentMethod: body.paymentMethod,
@@ -350,6 +363,9 @@ const routes: FastifyPluginAsyncZod = async (app) => {
                 // Hangi metni onayladı (08 §7.5): sürüm + metin içerik özeti. Özet 0906'dan beri kabul satırında da
                 // (`legal_acceptances.text_digest`); siparişteki kopya geriye uyumluluk için kalır.
                 legal: { version: LEGAL_DOCUMENT_VERSION, textDigest: legalGate.textDigest },
+                requestDigest,
+                // Akış B: seçim saklanır, çerez ancak SMS kodu eşleşince yazılır (sms-verify)
+                ...(!flowA && body.rememberDevice === true ? { rememberDevice: true } : {}),
               },
             },
             { type: 'customer' },
@@ -365,6 +381,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
               userAgent: request.headers['user-agent']?.slice(0, 300) ?? null,
             })),
           );
+          await saveOrderContract(tx, { tenant, branch, order: created, quote, version: LEGAL_DOCUMENT_VERSION, busyExtraMinutes: state.state === 'busy' ? state.busyExtraMinutes : 0 });
+          if (customer) await rememberOrderAddress(tx, created, customer.id);
           if (waCode) await createVerificationCode(tx, tenant.id, created.id, now);
           return created;
         });
@@ -372,7 +390,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         // Eşzamanlı aynı anahtar: ilk kaydın yanıtını döndür
         if (isUniqueViolation(err)) {
           const dup = await findByIdempotencyKey(app.db, tenant.id, body.idempotencyKey);
-          if (dup) return buildCreateResponse(app.db, app.config, tenant, dup);
+          if (dup) {
+            if (!sameOrderRequest(dup, requestDigest)) throw orderAlreadyCreated(app.config, dup);
+            return buildCreateResponse(app.db, app.config, tenant, dup);
+          }
         }
         throw err;
       }
@@ -398,7 +419,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       const channels = await loadVerificationChannels(app.db, tenant!, order.branchId, app.config);
       if (!channels.smsAvailable) throw conflict('sms_unavailable', 'SMS ile doğrulama şu an kullanılamıyor. Lütfen işletmeyi arayın.');
 
-      const raw = request.body.phone.trim();
+      const raw = request.body.phone ?? order.customerPhone ?? '';
       const phone = normalizeTrMobile(raw);
       if (!phone) {
         const foreign = raw.startsWith('+') && !raw.replace(/\s/g, '').startsWith('+90');
@@ -410,6 +431,9 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           foreign ? 'foreign_phone' : 'validation_error',
         );
       }
+
+      await assertActivatable(tenant!, order.branchId);
+      if (await isPhoneBlocked(app.db, order.tenantId, phone)) throw orderingUnavailable();
 
       const code = generateNumericCode(6);
       const expiresAt = new Date(Date.now() + OTP_TTL_MS);
@@ -471,7 +495,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/orders/:orderId/sms-verify',
     { schema: { params: orderIdParams, body: smsVerifyRequestSchema, response: { 200: smsVerifyResponseSchema } } },
-    async (request) => {
+    async (request, reply) => {
       enforceRateLimit(verifyIpLimiter, rateLimitIp(request));
       const [order] = await app.db.select().from(orders).where(eq(orders.id, request.params.orderId));
       if (!order) throw notFound('Sipariş bulunamadı.');
@@ -480,6 +504,9 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         if (order.verificationMethod === 'sms_otp') return { ok: true as const, status: order.status, trackingUrl: url };
         throw conflict('not_awaiting_verification', 'Bu sipariş doğrulama beklemiyor.');
       }
+      const [tenant] = await app.db.select().from(tenants).where(eq(tenants.id, order.tenantId));
+      // Kod tüketilmeden önce: dükkan kapandıysa ya da durdurduysa sipariş açılmaz (müşteri boşuna beklemesin)
+      await assertActivatable(tenant!, order.branchId);
       const [otp] = await app.db
         .select()
         .from(otpVerifications)
@@ -489,30 +516,44 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       if (!otp || otp.expiresAt.getTime() <= Date.now()) {
         throw new AppError(410, 'code_expired', 'Kodun süresi doldu. Yeni kod isteyin.');
       }
-      if (otp.attempts >= OTP_MAX_ATTEMPTS) {
-        throw new AppError(422, 'code_locked', 'Çok fazla hatalı deneme yapıldı. Yeni kod isteyin.');
-      }
+      const locked = () => new AppError(422, 'code_locked', 'Çok fazla hatalı deneme yapıldı. Yeni kod isteyin.');
+      // Hak KARŞILAŞTIRMADAN ÖNCE ve koşullu düşülür: aynı anda gelen istekler 5 denemeyi birlikte aşamaz
+      const [taken] = await app.db
+        .update(otpVerifications)
+        .set({ attempts: sql`${otpVerifications.attempts} + 1` })
+        .where(and(eq(otpVerifications.id, otp.id), lt(otpVerifications.attempts, OTP_MAX_ATTEMPTS), isNull(otpVerifications.verifiedAt)))
+        .returning({ attempts: otpVerifications.attempts });
+      if (!taken) throw locked();
       const expected = hmacSha256Hex(app.config.SESSION_SECRET, `otp:${order.id}:${request.body.code}`);
       if (!safeEqual(expected, otp.codeHash)) {
-        const [u] = await app.db
-          .update(otpVerifications)
-          .set({ attempts: sql`${otpVerifications.attempts} + 1` })
-          .where(eq(otpVerifications.id, otp.id))
-          .returning({ attempts: otpVerifications.attempts });
-        const left = Math.max(0, OTP_MAX_ATTEMPTS - (u?.attempts ?? OTP_MAX_ATTEMPTS));
-        if (left === 0) throw new AppError(422, 'code_locked', 'Çok fazla hatalı deneme yapıldı. Yeni kod isteyin.');
+        const left = Math.max(0, OTP_MAX_ATTEMPTS - taken.attempts);
+        if (left === 0) throw locked();
         throw new AppError(422, 'invalid_code', `Kod hatalı. ${left} deneme hakkınız kaldı.`, { remainingAttempts: left });
       }
-      const result = await app.db.transaction(async (tx) => {
+      const { result, customerId } = await app.db.transaction(async (tx) => {
         await tx.update(otpVerifications).set({ verifiedAt: new Date() }).where(eq(otpVerifications.id, otp.id));
-        return transitionOrder(tx, {
+        // Sipariş, formda yazılan numaraya değil KODUN GİTTİĞİ numaranın müşterisine bağlanır
+        const customer = await attachVerifiedCustomer(tx, order, otp.phoneE164);
+        if (customer.isBlocked) throw orderingUnavailable();
+        const moved = await transitionOrder(tx, {
           orderId: order.id,
           tenantId: order.tenantId,
           to: 'new',
           actor: { type: 'customer' },
-          extra: { verificationMethod: 'sms_otp', verifiedAt: new Date(), customerPhone: otp.phoneE164, statusNotifyChannel: 'sms' },
+          extra: {
+            verificationMethod: 'sms_otp',
+            verifiedAt: new Date(),
+            customerId: customer.id,
+            customerPhone: otp.phoneE164,
+            statusNotifyChannel: 'sms',
+          },
         });
+        return { result: moved, customerId: customer.id };
       });
+      // "Bu cihazda hatırla": yalnız kod GERÇEKTEN bu istekte eşleştiyse ve doğrulanan numaranın müşterisi için
+      if (result.changed && (order.sourceMeta as { rememberDevice?: unknown } | null)?.rememberDevice === true) {
+        setCustomerCookie(reply, app.config, tenant!.slug, customerId);
+      }
       return { ok: true as const, status: result.order.status, trackingUrl: url };
     },
   );
@@ -523,6 +564,13 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     noStore(reply);
     const { order, tenant } = await loadTracked(app.db, app.config, request.params.token);
     return buildTrackView(app.db, { order, tenant, config: app.config });
+  });
+
+  // GET /store/track/:token/contract — "Onayladığınız sözleşme" (03 §7.6): sipariş anında saklanan örnek
+  app.get('/track/:token/contract', { schema: { params: tokenParams, response: { 200: orderContractResponseSchema } } }, async (request, reply) => {
+    noStore(reply);
+    const { order } = await loadTracked(app.db, app.config, request.params.token);
+    return loadOrderContract(app.db, order, { masked: true });
   });
 
   // POST /store/track/:token/cancel — new/awaiting → doğrudan iptal; accepted+ → iptal talebi (03 §7.4)

@@ -39,14 +39,37 @@ function defaultHost(): ReceiptWindowHost | null {
  * Pencere tıklama jesti içinde, ilk `await`ten önce açılmalıdır: bu fonksiyon tıklama işleyicisinden doğrudan
  * çağrılır ve `open` eşzamanlı çalışır. Onay hatası yeniden fırlatılır (çağıran tost gösterir).
  */
-export async function acceptWithAutoPrint<T>(
+export function acceptWithAutoPrint<T>(
   accept: () => Promise<T>,
   orderId: string,
   kinds: readonly ReceiptKind[],
   host: ReceiptWindowHost | null = defaultHost(),
 ): Promise<T> {
+  return runWithReceipt(accept, () => orderId, receiptWindowName(orderId, kinds), kinds, host);
+}
+
+/**
+ * Onaylı kaydedilen telefon siparişi + otomatik fiş: sipariş kimliği ancak yanıtta belli olur, pencere yine istekten
+ * önce açılmalıdır. Pencere adı geçicidir (`fis-yeni-<istek anahtarı>`); çift tıklamada ikinci pencere açılmaz.
+ */
+export function createWithAutoPrint<T extends { order: { id: string } }>(
+  create: () => Promise<T>,
+  requestKey: string,
+  kinds: readonly ReceiptKind[],
+  host: ReceiptWindowHost | null = defaultHost(),
+): Promise<T> {
+  return runWithReceipt(create, (r) => r.order.id, `fis-yeni-${requestKey}`, kinds, host);
+}
+
+async function runWithReceipt<T>(
+  request: () => Promise<T>,
+  orderIdOf: (result: T) => string,
+  windowName: string,
+  kinds: readonly ReceiptKind[],
+  host: ReceiptWindowHost | null,
+): Promise<T> {
   const target = kinds.length > 0 ? host : null;
-  const win = target ? target.open('about:blank', receiptWindowName(orderId, kinds), RECEIPT_WINDOW_FEATURES) : null;
+  const win = target ? target.open('about:blank', windowName, RECEIPT_WINDOW_FEATURES) : null;
   if (win?.document) {
     try {
       win.document.title = 'Fiş';
@@ -57,17 +80,29 @@ export async function acceptWithAutoPrint<T>(
   }
   let result: T;
   try {
-    result = await accept();
+    result = await request();
   } catch (err) {
     if (win && !win.closed) win.close();
     throw err;
   }
+  const orderId = orderIdOf(result);
   if (win) {
     // Kullanıcı bekleme sırasında pencereyi kapattıysa yeniden açılmaz; fiş elle basılabilir
     if (!win.closed) win.location.replace(receiptUrl(orderId, kinds));
   } else if (target) {
     // Pencere açılamadıysa (engelleyici) eski davranış: bir kez daha dene
-    target.open(receiptUrl(orderId, kinds), receiptWindowName(orderId, kinds), RECEIPT_WINDOW_FEATURES);
+    target.open(receiptUrl(orderId, kinds), windowName, RECEIPT_WINDOW_FEATURES);
   }
   return result;
+}
+
+/**
+ * Otomatik basılan fişin penceresi baskı bitince kapanır: yoğun saatte onlarca pencere birikmesin. Yalnız fareli
+ * cihazda: telefonda `afterprint`, baskı önizlemesi açılır açılmaz gelebilir ve pencere fişi basmadan kapanırdı.
+ */
+export function closeAfterPrint(win: Pick<Window, 'addEventListener' | 'removeEventListener' | 'close' | 'matchMedia'>): () => void {
+  if (!win.matchMedia('(pointer: fine)').matches) return () => undefined;
+  const close = () => win.close();
+  win.addEventListener('afterprint', close, { once: true });
+  return () => win.removeEventListener('afterprint', close);
 }

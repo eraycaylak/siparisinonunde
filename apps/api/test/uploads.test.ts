@@ -16,7 +16,7 @@ import {
   variantName,
   variantWidths,
 } from '../src/services/menu/image-variants';
-import { ImageProcessingError, saveImage, sniffImageType } from '../src/services/menu/uploads';
+import { ImageProcessingError, ImageTooLargeError, saveImage, sniffImageType } from '../src/services/menu/uploads';
 
 const dirs: string[] = [];
 function freshDir(): string {
@@ -248,6 +248,21 @@ describe('saveImage: kenar durumlar', () => {
     await expect(saveImage(missing, buf, 'image/jpeg')).rejects.toThrow();
     // Temizlik denemesi dizini ya da başka bir şeyi yaratmaz
     expect(readdirSync(dir)).toHaveLength(0);
+  });
+
+  it('aşamalı (progressive) JPEG: 12 MP kabul edilir, 7000×7000 ImageTooLargeError; düz JPEG aynı ölçüde kabul edilir', async () => {
+    const dir = freshDir();
+    const ok = await saveImage(dir, await solid(4000, 3000).jpeg({ progressive: true }).toBuffer(), 'image/jpeg');
+    expect(ok.largest).toEqual({ width: 1080, height: 810 });
+    const before = readdirSync(dir).length;
+    const big = await solid(7000, 7000).jpeg({ progressive: true }).toBuffer();
+    await expect(saveImage(dir, big, 'image/jpeg')).rejects.toBeInstanceOf(ImageTooLargeError);
+    const interlaced = await solid(4001, 3001).png({ progressive: true }).toBuffer();
+    await expect(saveImage(dir, interlaced, 'image/png')).rejects.toBeInstanceOf(ImageTooLargeError);
+    expect(readdirSync(dir)).toHaveLength(before);
+    await expect(saveImage(dir, await solid(7000, 7000).jpeg().toBuffer(), 'image/jpeg')).resolves.toBeDefined();
+    // 50 MP üstü her biçimde "çok büyük"tür ("okunamadı" değil)
+    await expect(saveImage(dir, await solid(8000, 7000).jpeg().toBuffer(), 'image/jpeg')).rejects.toBeInstanceOf(ImageTooLargeError);
   });
 
   it('libvips belleği sınırlanır (1 GiB container, denetim H23)', async () => {

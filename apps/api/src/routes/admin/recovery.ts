@@ -46,7 +46,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       const [tenant] = await app.db.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId));
       if (!tenant) throw notFound('İşletme bulunamadı.');
 
-      const result = await app.db.transaction((tx) => resetMemberPassword(tx, actor, { tenantId, userId, reason: request.body.reason }));
+      const result = await app.db.transaction((tx) => resetMemberPassword(tx, actor, { tenantId, userId, reason: request.body.reason, confirmOtherTenants: request.body.confirmOtherTenants }));
 
       return {
         ok: true as const,

@@ -32,19 +32,6 @@ describe('sıradaki tek adım', () => {
     expect(nextStep(status(['business_info', 'hours', 'menu']))?.step).toBe('zones');
   });
 
-  it('tek eksiği KEP olan künye öteki işleri bekletmez: önce kalan adımlar, sonra onay, en son KEP', () => {
-    const kep = (done: OnboardingStepCode[], over: Partial<OnboardingStatus> = {}, missing = ['KEP adresi']) => {
-      const s = status(done, over);
-      return { ...s, steps: s.steps.map((x) => (x.code === 'business_info' ? { ...x, missing } : x)) };
-    };
-    expect(nextStep(kep([]))?.step).toBe('menu');
-    expect(nextStep(kep(['menu', 'hours', 'zones']))).toMatchObject({ step: 'go_live', title: 'Kontrol edip yayın onayı verin' });
-    const approved = { publish: { approvedAt: AT, ready: false, missing: ['İşletme bilgileri: KEP adresi'] } };
-    expect(nextStep(kep(['menu', 'hours', 'zones'], approved))).toMatchObject({ step: 'business_info', title: 'KEP adresiniz bekleniyor' });
-    // Başka künye eksiği de varsa önce künye
-    expect(nextStep(kep([], {}, ['KEP adresi', 'Meslek odası']))?.step).toBe('business_info');
-  });
-
   it('zorunlular tamamsa tek iş yayın onayıdır', () => {
     const s = status(REQUIRED);
     expect(publishState(s)).toBe('needs_approval');

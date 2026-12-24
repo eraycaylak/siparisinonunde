@@ -59,6 +59,11 @@ describe('yabancı numara (E.164)', () => {
     expect(normalizeTrMobile('+49 170 1234567')).toBeNull();
     expect(normalizeTrPhone('+49 170 1234567')).toBeNull();
     expect(isTrPhone('+491701234567')).toBe(false);
+    // 10 haneli yabancı numara Türkiye sabit hattı sanılmaz
+    expect(normalizeTrPhone('+49 30 901820')).toBeNull();
+    expect(normalizePhone('+49 30 901820')).toBe('+4930901820');
+    expect(normalizeTrPhone('+90 354 212 34 56')).toBe('+903542123456');
+    expect(normalizeTrPhone('0354 212 34 56')).toBe('+903542123456');
     expect(isTrPhone('+905321234567')).toBe(true);
     expect(isTrPhone('0532 123 45 67')).toBe(true);
     expect(isTrPhone(null)).toBe(false);

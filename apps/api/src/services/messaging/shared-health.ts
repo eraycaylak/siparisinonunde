@@ -110,7 +110,7 @@ export async function detectSharedNumberSilence(deps: SharedHealthDeps, opts: { 
   if (!shops.length) return { ...base, reason: 'no_shop' };
 
   const branchRows = await db
-    .select({ id: branches.id, timezone: branches.timezone, pausedUntil: branches.pausedUntil, busyExtraMinutes: branches.busyExtraMinutes })
+    .select({ id: branches.id, timezone: branches.timezone, pausedUntil: branches.pausedUntil, busyExtraMinutes: branches.busyExtraMinutes, busyUntil: branches.busyUntil })
     .from(branches)
     .where(inArray(branches.id, [...new Set(shops.map((s) => s.branchId))]));
   const schedules = await loadSchedules(db, branchRows, now);

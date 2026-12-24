@@ -116,9 +116,9 @@ test('Worker ortamı containerEnv ile kurar; eski sabit değerler (DEPLOY_ENV de
   assert.doesNotMatch(src, /env\.DEPLOY_ENV/);
 });
 
-test('entrypoint.sh: yedek 2 dakikada bir (değişiklik varsa), kapanışta her durumda', () => {
+test('entrypoint.sh: yedek 30 saniyede bir (değişiklik varsa), kapanışta her durumda', () => {
   const sh = readFileSync(new URL('../entrypoint.sh', import.meta.url), 'utf8');
-  assert.match(sh, /BACKUP_INTERVAL_SEC="\$\{BACKUP_INTERVAL_SEC:-120\}"/);
+  assert.match(sh, /BACKUP_INTERVAL_SEC="\$\{BACKUP_INTERVAL_SEC:-30\}"/);
   assert.match(sh, /backup_now force \|\| true\n  pg_ctl/);
   assert.match(sh, /relname <> 'jobs'/);
 });
@@ -266,6 +266,7 @@ const SCOPE_OUT = new Map([
   ['HEALTH_MAX_BACKUP_AGE_SEC', 'koddaki varsayılan eşik yeterli (15 §10)'],
   ['HEALTH_MIN_DISK_FREE_PCT', 'koddaki varsayılan eşik yeterli (15 §10)'],
   ['HEALTH_MAX_MEM_USED_PCT', 'koddaki varsayılan eşik yeterli (15 §10)'],
+  ['HEALTH_MIN_MEM_AVAILABLE_PCT', 'koddaki varsayılan eşik yeterli (15 §10)'],
   ['HEALTH_DISK_PATH', 'verilmezse UPLOAD_DIR kullanılır; tek container\'da aynı disk'],
   [
     'HEALTH_METRICS_TOKEN',
@@ -304,6 +305,7 @@ const FULL_INPUTS = {
   CANARY_STALE_ALERT: '0',
   WABA_CONVERSATION_CAP: '1000',
   WABA_SHED_NONCRITICAL: '1',
+  TENANT_DELETION_ENABLED: '1',
   NETGSM_API_KEY: '11111111-2222-3333-4444-555555555555',
   NETGSM_HEADER: 'YEMEKGELSIN',
   NETGSM_OTP_CHANNEL: 'otp',
@@ -457,6 +459,7 @@ test('wrangler.jsonc: künye, canary ve kota değişkenleri vars\'ta TANIMLI; k�
     'LEGAL_ENTITY_TAX_OFFICE', 'LEGAL_ENTITY_TAX_NO', 'LEGAL_ENTITY_MERSIS', 'LEGAL_ENTITY_CHAMBER',
     'LEGAL_ENTITY_KEP', 'LEGAL_SUPPORT_EMAIL', 'CANARY_ENABLED', 'CANARY_STALE_ALERT',
     'WABA_CONVERSATION_CAP', 'WABA_SHED_NONCRITICAL',
+    'TENANT_DELETION_ENABLED',
   ];
   for (const name of beklenen) {
     assert.ok(name in vars, `wrangler.jsonc vars içinde eksik: ${name} (operatör nereye yazacağını bulamaz)`);

@@ -2,7 +2,7 @@
 //
 // SINIRLAR (00 §12a madde 12): kurulum hatırlatması işletme başına EN ÇOK 3, aralarında en az 48 saat; ilerleyen
 // işletme rahat bırakılır; yayına çıkınca, deneme bitince ya da hesap engellenince durur. Deneme e-postaları her deneme
-// tarihi için birer kez. Yalnız 10:00–19:59 (İstanbul). Durma koşulu gönderim anında oluşturucuda bir daha denetlenir.
+// tarihi için birer kez. Veri silme ve yasal değişiklik bildirimleri hukuki sonuç doğurur, duraklatılamaz. Yalnız 10:00–19:59 (İstanbul). Durma koşulu gönderim anında oluşturucuda bir daha denetlenir.
 
 import { localParts } from '@siparis/core';
 import { ORDERING_BLOCKED_STAGES, TRIAL_GRACE_DAYS } from '@siparis/core/admin/lifecycle';
@@ -10,6 +10,7 @@ import { emailMessages, subscriptions, tenants, type Database } from '@siparis/d
 import { and, asc, desc, eq, gt, isNull, lte, notExists, notInArray, or, sql } from 'drizzle-orm';
 import { dayKey } from '../../email/templates/common';
 import { primaryOwner } from '../auth/account';
+import { recordLegalChangeNotices } from '../legal/notices';
 import { emailChannelState, enqueueEmail, type OutboxDeps } from './index';
 
 const HOUR = 60 * 60_000;
@@ -29,6 +30,8 @@ export interface AccountEmailsResult {
   setupReminder: number;
   trialEnding: number;
   trialEnded: number;
+  dataDeletion: number;
+  legalChange: number;
 }
 
 /**
@@ -144,10 +147,44 @@ async function enqueueTrialEmails(db: Database, now: Date): Promise<Pick<Account
   return out;
 }
 
+/** Silmeden bu kadar gün kala birer bildirim. İlki silme işinin önkoşuludur (services/admin/offboarding.ts). */
+export const DELETION_NOTICE_DAYS = [30, 7] as const;
+
+/** Ayrılan işletmenin verisi silinmeden 30 ve 7 gün önce. Tarih ertelenirse yeni tarih için yeniden yazılır. */
+async function enqueueDeletionNotices(db: Database, now: Date): Promise<number> {
+  const rows = await db
+    .select({ id: tenants.id, at: tenants.dataDeletionAt })
+    .from(tenants)
+    .where(and(isNull(tenants.dataDeletedAt), eq(tenants.isDemo, false), lte(tenants.dataDeletionAt, new Date(now.getTime() + DELETION_NOTICE_DAYS[0] * DAY))));
+  let n = 0;
+  for (const { id, at } of rows) {
+    if (!at) continue;
+    const left = at.getTime() - now.getTime();
+    for (const days of DELETION_NOTICE_DAYS) {
+      // Son bildirim yalnız silme hâlâ öndeyken; ilki gecikse de yazılır, silme onu bekler
+      if (left > days * DAY || (days !== DELETION_NOTICE_DAYS[0] && left <= 0)) continue;
+      const key = `data_deletion:${id}:${dayKey(at)}:${days}`;
+      if (await enqueueEmail(db, { purpose: 'data_deletion', tenantId: id, dedupeKey: key, data: { deletionAt: at.toISOString(), days } }, now)) n++;
+    }
+  }
+  return n;
+}
+
+/** Yasal metnin esaslı değişikliği: yeni sürümü kabul etmemiş her işletmeye bir kez (services/legal/notices.ts). */
+async function enqueueLegalChangeNotices(db: Database, now: Date): Promise<number> {
+  let n = 0;
+  for (const { tenantId, version } of await recordLegalChangeNotices(db, now)) {
+    if (await enqueueEmail(db, { purpose: 'legal_change', tenantId, dedupeKey: `legal_change:${tenantId}:${version}`, data: { version } }, now)) n++;
+  }
+  return n;
+}
+
 /** Saatlik tur; gece ve sabah erken hiçbir şey üretmez. */
 export async function runAccountEmails(deps: OutboxDeps, now: Date = new Date()): Promise<AccountEmailsResult> {
   const { hour } = localParts(now);
-  if (hour < HOURS.from || hour >= HOURS.to) return { setupReminder: 0, trialEnding: 0, trialEnded: 0 };
+  if (hour < HOURS.from || hour >= HOURS.to) return { setupReminder: 0, trialEnding: 0, trialEnded: 0, dataDeletion: 0, legalChange: 0 };
   const trial = await enqueueTrialEmails(deps.db, now);
-  return { setupReminder: await enqueueSetupReminders(deps, now), ...trial };
+  const dataDeletion = await enqueueDeletionNotices(deps.db, now);
+  const legalChange = await enqueueLegalChangeNotices(deps.db, now);
+  return { setupReminder: await enqueueSetupReminders(deps, now), ...trial, dataDeletion, legalChange };
 }

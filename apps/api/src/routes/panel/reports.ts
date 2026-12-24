@@ -1,12 +1,12 @@
 // Panel raporlar (14 §6.3 Rapor) — dilim 4. Gün sonu: owner/manager (cashier yalnız bugün, 04 §2.3 P-32);
 // dönem özeti ve tasarruf: owner/manager. Test siparişleri hariç.
 
-import { dailyReportSchema, savingsReportSchema, summaryReportSchema } from '@siparis/core/settings/contracts';
+import { businessDaySchema, dailyReportSchema, savingsReportSchema, summaryReportSchema } from '@siparis/core/settings/contracts';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { forbidden } from '../../lib/errors';
 import { assertBranchAccess, requireTenantRole, tenantAuth } from '../../plugins/auth';
-import { addDays, dailyReport, savingsReport, summaryReport, todayIstanbul } from '../../services/reports/index';
+import { addDays, businessDayCutoff, businessToday, dailyReport, savingsReport, summaryReport } from '../../services/reports/index';
 import exportRoutes from './exports';
 
 const reportRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -17,6 +17,20 @@ const reportRoutes: FastifyPluginAsyncZod = async (app) => {
     return { auth, scope: { tenantId: auth.tenantId, branchId: id } };
   };
 
+  // Panelin "bugün"ü (rapor, sipariş geçmişi, dışa aktarma): istemci saatine göre hesaplanmaz
+  app.get(
+    '/reports/today',
+    {
+      preValidation: requireTenantRole(['owner', 'manager', 'cashier']),
+      schema: { querystring: z.object({ branchId: z.uuid().optional() }), response: { 200: businessDaySchema } },
+    },
+    async (request) => {
+      const { scope } = await scopeOf(request, request.query.branchId);
+      const cutoff = await businessDayCutoff(app.db, scope);
+      return { today: businessToday(cutoff), cutoff };
+    },
+  );
+
   app.get(
     '/reports/daily',
     {
@@ -25,7 +39,7 @@ const reportRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request) => {
       const { auth, scope } = await scopeOf(request, request.query.branchId);
-      const today = todayIstanbul();
+      const today = businessToday(await businessDayCutoff(app.db, scope));
       const date = request.query.date ?? today;
       if (auth.role === 'cashier' && date !== today) throw forbidden('Kasiyer yalnız bugünün özetini görebilir.');
       return dailyReport(app.db, scope, date);
@@ -43,7 +57,7 @@ const reportRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request) => {
       const { scope } = await scopeOf(request, request.query.branchId);
-      const to = request.query.to ?? todayIstanbul();
+      const to = request.query.to ?? businessToday(await businessDayCutoff(app.db, scope));
       const from = request.query.from ?? addDays(to, -29);
       return summaryReport(app.db, scope, from, to);
     },
@@ -64,7 +78,7 @@ const reportRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request) => {
       const { scope } = await scopeOf(request, request.query.branchId);
-      const month = request.query.month ?? todayIstanbul().slice(0, 7);
+      const month = request.query.month ?? businessToday(await businessDayCutoff(app.db, scope)).slice(0, 7);
       const includePhone = request.query.includePhone === '1' || request.query.includePhone === 'true';
       return savingsReport(app.db, scope, month, { includePhone });
     },

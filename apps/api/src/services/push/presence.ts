@@ -80,6 +80,7 @@ type Row = {
   timezone: string;
   pausedUntil: Date | null;
   busyExtraMinutes: number;
+  busyUntil: Date | null;
   lastSeenAt: Date | null;
   /** Son uyarı (dünden kalmışsa günlük sayaç sıfırlanır) */
   offlineAlertedAt: Date | null;
@@ -102,6 +103,7 @@ export async function detectOfflinePanels(db: Database, now: Date = new Date()):
       timezone: branches.timezone,
       pausedUntil: branches.pausedUntil,
       busyExtraMinutes: branches.busyExtraMinutes,
+      busyUntil: branches.busyUntil,
       lastSeenAt: branchPanelPresence.lastSeenAt,
       offlineAlertedAt: branchPanelPresence.offlineAlertedAt,
       offlineAlertCount: branchPanelPresence.offlineAlertCount,
@@ -148,6 +150,7 @@ export async function detectOfflinePanels(db: Database, now: Date = new Date()):
       specialDays: days.filter((d) => d.branchId === row.branchId),
       pausedUntil: row.pausedUntil,
       busyExtraMinutes: row.busyExtraMinutes,
+      busyUntil: row.busyUntil,
     };
     if (!acceptsOrders(computeOrderingState(input, now).state)) continue;
     const current = scheduleIntervals(input, now, 1).find((iv) => iv.start <= now && now < iv.end);

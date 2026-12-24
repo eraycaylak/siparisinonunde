@@ -17,13 +17,16 @@ import {
   sharedWaLink,
   qrLinkUrl,
   type WaMode,
+  effectiveBusyMinutes,
 } from '@siparis/core';
-import { adminNotes, branches, emailMessages, memberships, orders, sessions, subscriptions, tenants, users, waAccounts, type Database } from '@siparis/db';
+import { adminNotes, branches, emailMessages, memberships, orders, sessions, subscriptionPayments, subscriptionRequests, subscriptions, tenants, users, waAccounts, type Database } from '@siparis/db';
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { tenantImprintMissing } from '@siparis/core/settings/imprint';
+import type { Config } from '../../config';
 import { primaryOwner } from '../auth/account';
 import { loadDpaStatus } from '../legal/acceptances';
+import { invitePending } from '../staff/invitations';
 import { imprintMissing } from '../settings/tenant';
 import { loadSchedules, stateOf } from './schedule';
 import { cursorOrder, cursorWhere, decodeCursor, iso, isoOrNull, paginate, rows } from './util';
@@ -217,7 +220,6 @@ export async function listTenants(
             email: r.email,
             address: r.address,
             mersisNo: r.mersis_no,
-            kepAddress: r.kep_address,
             professionalChamber: r.professional_chamber,
           },
           r.branch_address,
@@ -286,7 +288,7 @@ export async function loadTenantDetail(
   db: Database,
   tenantId: string,
   viewerRole: PlatformRole | null,
-  appBaseUrl: string,
+  config: Pick<Config, 'APP_BASE_URL' | 'TENANT_DELETION_ENABLED'>,
 ): Promise<AdminTenantDetail | null> {
   const [t] = await db.select().from(tenants).where(eq(tenants.id, tenantId));
   if (!t) return null;
@@ -307,6 +309,7 @@ export async function loadTenantDetail(
       branchId: memberships.branchId,
       lastLoginAt: users.lastLoginAt,
       disabledAt: memberships.disabledAt,
+      invitePendingAt: memberships.invitePendingAt,
       userDisabledAt: users.disabledAt,
       totp: users.totpSecretEnc,
     })
@@ -407,7 +410,7 @@ export async function loadTenantDetail(
       waMode: t.waMode,
       waCode: t.waCode ?? null,
       sharedWaLink: sharedAcc?.displayPhone && t.waCode ? sharedWaLink(sharedAcc.displayPhone, t.name, t.waCode) : null,
-      qrUrl: t.waCode ? qrLinkUrl(appBaseUrl, t.waCode) : null,
+      qrUrl: t.waCode ? qrLinkUrl(config.APP_BASE_URL, t.waCode) : null,
       createdAt: iso(t.createdAt),
       updatedAt: iso(t.updatedAt),
     },
@@ -419,10 +422,21 @@ export async function loadTenantDetail(
           trialEndsAt: isoOrNull(sub.trialEndsAt),
           currentPeriodEnd: isoOrNull(sub.currentPeriodEnd),
           founderDiscountBp: sub.founderDiscountBp ?? null,
+          billingPeriod: sub.billingPeriod ?? null,
+          cancelRequestedAt: isoOrNull(sub.cancelRequestedAt),
+          cancelAt: isoOrNull(sub.cancelAt),
+          cancelReason: sub.cancelReason ?? null,
           notes: sub.notes ?? null,
           updatedAt: iso(sub.updatedAt),
         }
       : null,
+    billing: await loadBilling(db, tenantId),
+    dataDeletion: {
+      at: isoOrNull(t.dataDeletionAt),
+      postponed: t.dataDeletionPostponedAt !== null,
+      deletedAt: isoOrNull(t.dataDeletedAt),
+      enabled: config.TENANT_DELETION_ENABLED,
+    },
     branches: branchRows.map((b) => {
       const st = stateOf(schedules.get(b.id), now);
       return {
@@ -435,7 +449,7 @@ export async function loadTenantDetail(
         orderingState: st.state,
         isOpenBySchedule: st.isOpenBySchedule,
         pausedUntil: isoOrNull(b.pausedUntil && b.pausedUntil > now ? b.pausedUntil : null),
-        busyExtraMinutes: b.busyExtraMinutes,
+        busyExtraMinutes: effectiveBusyMinutes(b, now),
         acceptsDelivery: b.acceptsDelivery,
         acceptsPickup: b.acceptsPickup,
       };
@@ -449,6 +463,7 @@ export async function loadTenantDetail(
       branchId: m.branchId ?? null,
       lastLoginAt: isoOrNull(m.lastLoginAt),
       disabled: Boolean(m.disabledAt || m.userDisabledAt),
+      invitePending: invitePending(m),
       hasTotp: Boolean(m.totp),
     })),
     waAccounts: await loadWaHealth(db, { tenantId, now }),
@@ -477,6 +492,57 @@ export async function loadTenantDetail(
     })),
   };
 }
+
+/** Bekleyen paket talebi ve ödeme kayıtları (geri alınanlar dahil, en yenisi üstte). */
+async function loadBilling(db: Database, tenantId: string): Promise<AdminTenantDetail['billing']> {
+  const [req] = await db
+    .select({ r: subscriptionRequests, name: users.name })
+    .from(subscriptionRequests)
+    .leftJoin(users, eq(users.id, subscriptionRequests.userId))
+    .where(and(eq(subscriptionRequests.tenantId, tenantId), eq(subscriptionRequests.status, 'pending')))
+    .limit(1);
+  const list = await db
+    .select({ p: subscriptionPayments, name: users.name })
+    .from(subscriptionPayments)
+    .leftJoin(users, eq(users.id, subscriptionPayments.recordedByUserId))
+    .where(eq(subscriptionPayments.tenantId, tenantId))
+    .orderBy(desc(subscriptionPayments.periodEnd), desc(subscriptionPayments.createdAt))
+    .limit(50);
+  const latest = list.find((x) => !x.p.voidedAt)?.p.id;
+  return {
+    pendingRequest: req
+      ? {
+          id: req.r.id,
+          planCode: req.r.planCode,
+          billingPeriod: req.r.billingPeriod,
+          netKurus: req.r.netKurus,
+          grossKurus: req.r.grossKurus,
+          documentVersion: req.r.documentVersion,
+          requestedByName: req.name ?? null,
+          createdAt: iso(req.r.createdAt),
+        }
+      : null,
+    payments: list.map(({ p, name }) => ({
+      id: p.id,
+      planCode: p.planCode,
+      billingPeriod: p.billingPeriod,
+      amountKurus: p.amountKurus,
+      method: p.method,
+      paidAt: iso(p.paidAt),
+      periodStart: iso(p.periodStart),
+      periodEnd: iso(p.periodEnd),
+      invoiceNo: p.invoiceNo ?? null,
+      recordedByName: name ?? null,
+      voidedAt: isoOrNull(p.voidedAt),
+      voidReason: p.voidReason ?? null,
+      canVoid: p.id === latest,
+    })),
+  };
+}
+
+/** Ödenmiş dönemin sonu. İptal edilmiş (kapanmış) aboneliğin dönemi sayılmaz: geri dönen işletmenin denemesi "ödeme gecikmesi" sanılırdı. */
+export const livePeriodEnd = (sub: Pick<typeof subscriptions.$inferSelect, 'status' | 'currentPeriodEnd'> | undefined): Date | null =>
+  sub && sub.status !== 'cancelled' ? (sub.currentPeriodEnd ?? null) : null;
 
 /** Güncel abonelik satırı: iptal edilmemiş olan, yoksa en yenisi. */
 export async function currentSubscription(tx: Database, tenantId: string) {

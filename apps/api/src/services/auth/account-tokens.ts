@@ -35,9 +35,12 @@ export function rawAccountToken(config: SecretConfig, tokenId: string): string {
 
 const emailDigest = (email: string) => sha256Hex(email.trim().toLowerCase());
 
-/** Kullanıcı bu altyapıyı kullanabilir mi (kapatılmış hesap ve platform yöneticisi hayır). */
-export function accountTokensAllowed(u: Pick<UserRow, 'disabledAt' | 'isPlatformAdmin' | 'email'>): boolean {
-  return !u.disabledAt && !u.isPlatformAdmin && Boolean(u.email);
+/**
+ * Kullanıcı bu altyapıyı kullanabilir mi (kapatılmış hesap hayır). Platform yöneticisi YALNIZ adresini doğrulayabilir
+ * (kritik uyarıların alıcısı, 18 §5); onun parolası e-posta bağlantısıyla belirlenemez ve sıfırlanamaz.
+ */
+export function accountTokensAllowed(u: Pick<UserRow, 'disabledAt' | 'isPlatformAdmin' | 'email'>, purpose?: AccountTokenPurpose): boolean {
+  return !u.disabledAt && Boolean(u.email) && (!u.isPlatformAdmin || purpose === 'verify_email');
 }
 
 /**
@@ -50,7 +53,7 @@ export async function issueAccountToken(
   input: { userId: string; purpose: AccountTokenPurpose; now: Date; tokenId?: string },
 ): Promise<AccountTokenRow> {
   const [u] = await tx.select().from(users).where(eq(users.id, input.userId)).for('update');
-  if (!u || !accountTokensAllowed(u)) throw new Error('Bu hesaba bağlantı üretilemez');
+  if (!u || !accountTokensAllowed(u, input.purpose)) throw new Error('Bu hesaba bağlantı üretilemez');
   await revokeAccountTokens(tx, u.id, [input.purpose], input.now);
   const id = input.tokenId ?? randomUUID();
   const [row] = await tx
@@ -101,7 +104,7 @@ export async function findUsableToken(db: Database, raw: string, now: Date = new
     .where(
       and(eq(accountTokens.tokenHash, sha256Hex(raw)), isNull(accountTokens.usedAt), isNull(accountTokens.revokedAt), gt(accountTokens.expiresAt, now)),
     );
-  if (!row || !accountTokensAllowed(row.user) || row.token.emailSha256 !== emailDigest(row.user.email!)) return null;
+  if (!row || !accountTokensAllowed(row.user, row.token.purpose) || row.token.emailSha256 !== emailDigest(row.user.email!)) return null;
   const mode = row.token.purpose === 'set_password' && row.user.passwordHash ? 'verify_email' : row.token.purpose;
   return { ...row, mode };
 }
@@ -167,7 +170,8 @@ export async function accountEmailLink(ctx: EmailRenderContext): Promise<Account
   return db.transaction(async (tx) => {
     // Kilit altında yeniden okunur: bu arada parola belirlenmiş ya da adres değişmiş olabilir
     const [user] = await tx.select().from(users).where(eq(users.id, ctx.user.id)).for('update');
-    if (!user || !accountTokensAllowed(user)) return { skip: 'no_recipient' };
+    const wanted: AccountTokenPurpose = row.purpose === 'password_reset' ? 'reset_password' : user?.passwordHash ? 'verify_email' : 'set_password';
+    if (!user || !accountTokensAllowed(user, wanted)) return { skip: 'no_recipient' };
     // Adres gönderim denemesinin ortasında değiştiyse bağlantı eski adrese gitmesin
     if (user.email !== ctx.user.email) throw new Error('Alıcı adresi değişti; e-posta yeniden denenecek');
 
@@ -181,11 +185,11 @@ export async function accountEmailLink(ctx: EmailRenderContext): Promise<Account
     let reuse: boolean;
     if (row.purpose === 'password_reset') {
       if (!alive) return { skip: 'link_superseded' };
-      purpose = 'reset_password';
+      purpose = wanted;
       reuse = intact;
     } else {
       if (user.passwordHash && user.emailVerifiedAt) return { skip: 'not_needed' };
-      purpose = user.passwordHash ? 'verify_email' : 'set_password';
+      purpose = wanted;
       reuse = intact && prev.purpose === purpose && prev.expiresAt.getTime() - now.getTime() >= MIN_REMAINING_MS;
     }
     const token = reuse ? prev! : await issueAccountToken(tx, config, { userId: user.id, purpose, now });

@@ -23,6 +23,7 @@
 import type { ReactElement } from 'react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import axe, { type ImpactValue, type RunOptions } from 'axe-core';
 
 /** 12 §11.1'in bağladığı ölçüt kümesi: WCAG 2.2 AA. */
@@ -102,8 +103,10 @@ export function renderForAudit(element: ReactElement): RenderedScreen {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
+  // Uygulamadaki gibi sorgu istemcisi: canlı veri okuyan ekranlar (checkout, takip) sağlayıcısız çizilemez
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   act(() => {
-    root.render(element);
+    root.render(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
   });
   return {
     container,
@@ -111,6 +114,7 @@ export function renderForAudit(element: ReactElement): RenderedScreen {
       act(() => {
         root.unmount();
       });
+      client.clear();
       container.remove();
     },
   };

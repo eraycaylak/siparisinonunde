@@ -40,6 +40,12 @@ export const EMAIL_GIVE_UP_MS: Record<EmailPurpose, number> = {
   trial_ending: 48 * HOUR,
   trial_ended: 48 * HOUR,
   trial_paused: 48 * HOUR,
+  plan_request: 3 * DAY,
+  // Hukuki sonuç doğuran bildirimler: kanal kapalıysa açılana kadar beklesin
+  subscription_cancel: 14 * DAY,
+  payment_overdue: 7 * DAY,
+  data_deletion: 45 * DAY,
+  legal_change: 45 * DAY,
   lead_notice: 3 * DAY,
   kvkk_request: 3 * DAY,
   invoice: 7 * DAY,
@@ -47,7 +53,19 @@ export const EMAIL_GIVE_UP_MS: Record<EmailPurpose, number> = {
 };
 
 /** Alıcısı KULLANICI değil İŞLETME olan e-postalar: en eski etkin, e-postası dolu sahibe gider. */
-const TENANT_OWNED: ReadonlySet<EmailPurpose> = new Set(['setup_reminder', 'store_published', 'trial_ending', 'trial_ended', 'trial_paused']);
+const TENANT_OWNED: ReadonlySet<EmailPurpose> = new Set([
+  'setup_reminder',
+  'store_published',
+  'trial_ending',
+  'trial_ended',
+  'trial_paused',
+  'plan_request',
+  'subscription_cancel',
+  'payment_overdue',
+  'data_deletion',
+  'legal_change',
+  'invoice',
+]);
 
 // --- Sınırlar (14 §12.6 "Sınırlar"). Hepsi 24 saatliktir ve tablodan sayılır (yeniden başlatmada sıfırlanmaz).
 /** Doğrulama bağlantısı taşıyan e-postalar: adresi henüz doğrulanmamış, belki ÜÇÜNCÜ bir kişiye gider. */

@@ -1,6 +1,6 @@
 // Storefront oturumu (14 §6.2 POST /store/:slug/session): Akış A link token'ı ve "Son siparişin" kartı (03 §3.4).
 
-import { maskPhone } from '@siparis/core';
+import { maskPhone, normalizeTrMobile } from '@siparis/core';
 import type { StoreSessionView } from '@siparis/core/menu/contracts';
 import { customerAddresses, customers, options, orderItemOptions, orderItems, orders, products, storefrontLinkTokens, tenants, type Database } from '@siparis/db';
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
@@ -10,16 +10,17 @@ export type LinkTokenRow = typeof storefrontLinkTokens.$inferSelect;
 export type CustomerRow = typeof customers.$inferSelect;
 
 /**
- * Kısa menü bağlantısı (/m/<token>): süresi geçmemiş token'ın dükkan adresi (slug); yoksa null. Yalnız herkese açık slug
- * döner, token TÜKETİLMEZ (vitrin oturumu POST /store/:slug/session ile değiştirir).
+ * Kısa menü bağlantısı (/m/<token>): token'ın dükkan adresi (slug); kayıt yoksa null. SÜREYE BAKILMAZ: sohbetteki eski
+ * butona basan müşteri vitrini bağlamsız açar (03 §3.1, K1). Kimlik bağlama süreye bağlıdır (`findValidLinkToken`).
+ * Yalnız herkese açık slug döner, token TÜKETİLMEZ (vitrin oturumu POST /store/:slug/session ile değiştirir).
  */
-export async function findMenuLinkSlug(db: Database, rawToken: string, now: Date): Promise<string | null> {
+export async function findMenuLinkSlug(db: Database, rawToken: string): Promise<string | null> {
   if (!rawToken || rawToken.length < 8 || rawToken.length > 400) return null;
   const [row] = await db
     .select({ slug: tenants.slug })
     .from(storefrontLinkTokens)
     .innerJoin(tenants, eq(tenants.id, storefrontLinkTokens.tenantId))
-    .where(and(eq(storefrontLinkTokens.tokenHash, sha256Hex(rawToken)), gt(storefrontLinkTokens.expiresAt, now)))
+    .where(eq(storefrontLinkTokens.tokenHash, sha256Hex(rawToken)))
     .limit(1);
   return row?.slug ?? null;
 }
@@ -86,14 +87,15 @@ export async function loadPrefill(db: Database, c: CustomerRow, source: 'link' |
     name: c.name?.trim() || null,
     phone: source === 'device' ? (c.phoneE164 ?? null) : null,
     phoneMasked: c.phoneE164 ? maskPhone(c.phoneE164) : null,
-    phoneKnown: Boolean(c.phoneE164),
+    phoneKnown: Boolean(normalizeTrMobile(c.phoneE164)),
     address: addr ? { neighborhood: addr.neighborhood ?? null, addressLine: addr.addressLine ?? null, directions: addr.directions ?? null } : null,
   };
 }
 
 /**
- * Müşterinin bu tenant'taki son `delivered` (test olmayan) siparişi; yalnız hâlâ satışta olabilecek ürünler
- * (aktif, silinmemiş, kısıtsız) ve hâlâ aktif seçenekler. Toplam güncel fiyatlarla hesaplanır (03 §3.4).
+ * Müşterinin bu tenant'taki son `delivered` (test olmayan) siparişi. Satıştan kalkan ürün `productId: null` ile, kalkan
+ * seçenek kimliğiyle (kaydı silindiyse `optionsRemoved`) KALIR: istemci eksileni müşteriye söyler (03 §3.4). Toplam
+ * yalnız hâlâ satılanlardan, güncel fiyatla hesaplanır. Satılan hiç ürün kalmadıysa null.
  */
 export async function loadLastOrder(db: Database, tenantId: string, customerId: string): Promise<StoreSessionView['lastOrder']> {
   const [order] = await db
@@ -136,7 +138,7 @@ export async function loadLastOrder(db: Database, tenantId: string, customerId: 
     ? await db
         .select({ id: options.id, priceDeltaKurus: options.priceDeltaKurus })
         .from(options)
-        .where(and(eq(options.tenantId, tenantId), inArray(options.id, optionIds), eq(options.isActive, true), isNull(options.deletedAt)))
+        .where(and(eq(options.tenantId, tenantId), inArray(options.id, optionIds), eq(options.isActive, true), eq(options.waRestricted, false), isNull(options.deletedAt)))
     : [];
   const optionDelta = new Map(activeOptions.map((o) => [o.id, o.priceDeltaKurus]));
 
@@ -144,14 +146,22 @@ export async function loadLastOrder(db: Database, tenantId: string, customerId: 
   let totalKurus = 0;
   for (const item of items) {
     const product = item.productId ? productById.get(item.productId) : undefined;
-    if (!product) continue;
-    const chosen = itemOptionRows
-      .filter((o) => o.orderItemId === item.id && o.optionId && optionDelta.has(o.optionId))
-      .map((o) => o.optionId as string);
+    if (!product) {
+      out.push({ productId: null, name: item.name, quantity: item.quantity, optionIds: [] });
+      continue;
+    }
+    const itemOpts = itemOptionRows.filter((o) => o.orderItemId === item.id);
+    const chosen = itemOpts.map((o) => o.optionId).filter((x): x is string => Boolean(x));
     const unit = product.priceKurus + chosen.reduce((s, id) => s + (optionDelta.get(id) ?? 0), 0);
     totalKurus += Math.max(0, unit) * item.quantity;
-    out.push({ productId: product.id, name: product.name, quantity: item.quantity, optionIds: chosen });
+    out.push({
+      productId: product.id,
+      name: product.name,
+      quantity: item.quantity,
+      optionIds: chosen,
+      ...(chosen.length < itemOpts.length ? { optionsRemoved: true } : {}),
+    });
   }
-  if (!out.length) return null;
+  if (!out.some((i) => i.productId)) return null;
   return { items: out, totalKurus, createdAt: order.placedAt.toISOString() };
 }

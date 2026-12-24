@@ -1,19 +1,64 @@
 // Yemek Gelsin — işletme paneli service worker'ı (00 §10 alarm t=0 "ses + Web Push", 04 §4.5).
-// Yalnız bildirim işler: önbellek, çevrimdışı sayfa ve fetch yakalama yoktur (panel her zaman ağdan yüklenir).
-// Kayıt: components/push/push-client.ts → register('/panel-sw.js', { scope: '/panel/', updateViaCache: 'none' }).
+// Bildirim işler; bir de internet yokken açılan panelde tarayıcının hata sayfası yerine /panel-cevrimdisi.html'i gösterir
+// (denetim 24.12.2026 ISL-12). Önbellekte YALNIZ bu statik dosya vardır: panel her zaman ağdan yüklenir, API yanıtı ve
+// kişisel veri saklanmaz.
+// Kayıt: components/push/push-client.ts → bildirim için kapsam '/panel/', çevrimdışı sayfa için ayrıca '/panel'
+// ('/panel/' kapsamı canlı sipariş ekranının adresi olan /panel'i içermez). İkisi de updateViaCache: 'none'.
 // Yük (API services/push/send.ts): { kind, title, body, url, tag, orderId } — müşteri adı/telefonu/adresi yoktur.
 
 'use strict';
 
 const PANEL_URL = '/panel';
+// Kurye ekranı bu dosyayı '/kurye' kapsamıyla ayrıca kaydeder: yalnız "Yeni teslimat" bildirimi için
+const COURIER_URL = '/kurye';
 
-self.addEventListener('install', () => {
-  // Yeni sürüm beklemeden devreye girsin (sayfa önbelleği olmadığı için güvenli)
+const OFFLINE_URL = '/panel-cevrimdisi.html';
+const OFFLINE_CACHE = 'panel-cevrimdisi-v1';
+
+/** Çevrimdışı sayfa önbellekte yoksa indirir. Hata yutulur: bildirim (asıl iş) buna bağlı kalmaz. */
+async function cacheOfflinePage() {
+  try {
+    const cache = await self.caches.open(OFFLINE_CACHE);
+    if (!(await cache.match(OFFLINE_URL))) await cache.add(new Request(OFFLINE_URL, { cache: 'reload' }));
+  } catch (_err) {
+    /* sonraki sayfa açılışında yeniden denenir */
+  }
+}
+
+self.addEventListener('install', (event) => {
+  // Yeni sürüm beklemeden devreye girsin (panel sayfaları önbelleğe alınmadığı için güvenli)
   self.skipWaiting();
+  event.waitUntil(cacheOfflinePage());
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      const names = await self.caches.keys().catch(() => []);
+      await Promise.all(names.filter((n) => n.startsWith('panel-cevrimdisi-') && n !== OFFLINE_CACHE).map((n) => self.caches.delete(n)));
+      await self.clients.claim();
+    })(),
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  // Yalnız panel sayfasının açılışı; API, görsel ve betik isteklerine dokunulmaz
+  if (event.request.mode !== 'navigate') return;
+  const { pathname } = new URL(event.request.url);
+  if (pathname !== PANEL_URL && !pathname.startsWith(PANEL_URL + '/')) return;
+  event.respondWith(
+    (async () => {
+      try {
+        const res = await fetch(event.request);
+        event.waitUntil(cacheOfflinePage());
+        return res;
+      } catch (err) {
+        const cached = await self.caches.match(OFFLINE_URL, { cacheName: OFFLINE_CACHE }).catch(() => undefined);
+        if (cached) return cached;
+        throw err;
+      }
+    })(),
+  );
 });
 
 function readPayload(event) {
@@ -58,6 +103,16 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
+/** Pencere kurye ekranı mı: /kurye, /kurye/… */
+function isCourierClient(client) {
+  try {
+    const u = new URL(client.url);
+    return u.origin === self.location.origin && (u.pathname === COURIER_URL || u.pathname.startsWith(COURIER_URL + '/'));
+  } catch (_err) {
+    return false;
+  }
+}
+
 /** Pencere panel mi: /panel, /panel/… ya da panel.<alan adı> kökü. */
 function isPanelClient(client) {
   try {
@@ -76,7 +131,8 @@ self.addEventListener('notificationclick', (event) => {
     (async () => {
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       // Açık panel varsa ona odaklan: kırmızı "YENİ SİPARİŞ" bandı her panel ekranında görünür
-      const panel = windows.find(isPanelClient);
+      const courier = isCourierClient({ url: target });
+      const panel = windows.find(courier ? isCourierClient : isPanelClient);
       if (panel && 'focus' in panel) {
         await panel.focus();
         return;
@@ -95,7 +151,8 @@ self.addEventListener('pushsubscriptionchange', (event) => {
         sub = await self.registration.pushManager.subscribe(event.oldSubscription.options);
       }
       if (!sub) return;
-      await fetch('/api/v1/panel/push/subscribe', {
+      const courier = isCourierClient({ url: self.registration.scope });
+      await fetch(courier ? '/api/v1/courier/push/subscribe' : '/api/v1/panel/push/subscribe', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json', accept: 'application/json' },

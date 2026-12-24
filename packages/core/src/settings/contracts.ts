@@ -18,7 +18,7 @@ import {
   testKindSchema,
   LEGAL_ENTITY_KINDS,
 } from '../enums';
-import { accountStatusSchema } from '../contracts/auth';
+import { accountStatusSchema, businessNameSchema } from '../contracts/auth';
 import {
   FOOD_REGISTRATION_PATTERN,
   HTTPS_URL_MAX,
@@ -119,7 +119,7 @@ export const tenantSettingsSchema = z.object({
   legalEntityKind: z.enum(LEGAL_ENTITY_KINDS).nullable(),
   /** MERSİS no (16 hane; tacirde zorunlu). */
   mersisNo: z.string().nullable(),
-  /** KEP adresi (zorunlu). */
+  /** KEP adresi: işletmenin yasal yükümlülüğü, yayın ölçütü DEĞİL (00 §9 "İşletme künyesi"). */
   kepAddress: z.string().nullable(),
   /** Kayıtlı olunan meslek odası (zorunlu; ör. ticaret odası ya da esnaf ve sanatkârlar odası). */
   professionalChamber: z.string().nullable(),
@@ -139,14 +139,14 @@ export const tenantSettingsSchema = z.object({
   liveAt: isoNullable,
   webLiveAt: isoNullable,
   orderingEnabled: z.boolean(),
-  /** Künye eksik ZORUNLU alanları (08 §4.7; `tenantImprintMissing`) — boşsa tam. Eksikken Kapı 1 açılmaz. */
+  /** Künye eksik ZORUNLU alanları (08 §4.7; `tenantImprintMissing`) — boşsa tam. Eksikken Kapı 1 açılmaz. KEP uyarıdır. */
   imprintMissing: z.array(z.string()),
 });
 export type TenantSettings = z.infer<typeof tenantSettingsSchema>;
 
 export const tenantPatchSchema = z
   .object({
-    name: optionalText(80, 2).optional(),
+    name: businessNameSchema.optional(),
     phone: z.string().trim().max(20).nullable().optional(),
     email: z.email('Geçerli bir e-posta girin.').trim().max(254).nullable().optional(),
     legalName: optionalText(160, 2).nullable().optional(),
@@ -258,6 +258,9 @@ export const specialDayDtoSchema = z.object({
 });
 export type SpecialDayDto = z.infer<typeof specialDayDtoSchema>;
 
+/** Gün sonu saati seçenekleri: açılıştan önce, kapanıştan sonra bir saat (04 §11.1). */
+export const BUSINESS_DAY_CUTOFFS = ['00:00', '01:00', '02:00', '03:00', '04:00', '05:00', '06:00', '07:00', '08:00'] as const;
+
 export const branchSettingsSchema = z.object({
   id: uuid,
   name: z.string(),
@@ -273,6 +276,7 @@ export const branchSettingsSchema = z.object({
   acceptsPickup: z.boolean(),
   pickupMinOrderKurus: z.number().int(),
   defaultPrepMinutes: z.number().int(),
+  businessDayCutoff: z.string(),
   usePreparingStep: z.boolean(),
   paymentMethods: z.array(z.string()),
   mealCardBrands: z.array(z.string()),
@@ -306,6 +310,7 @@ export const branchPatchSchema = z
       .min(PREP_MINUTES_LIMITS.min, `Hazırlık süresi ${PREP_MINUTES_LIMITS.min}–${PREP_MINUTES_LIMITS.max} dk olmalı.`)
       .max(PREP_MINUTES_LIMITS.max, `Hazırlık süresi ${PREP_MINUTES_LIMITS.min}–${PREP_MINUTES_LIMITS.max} dk olmalı.`)
       .optional(),
+    businessDayCutoff: z.enum(BUSINESS_DAY_CUTOFFS, 'Gün sonu saati 00.00 ile 08.00 arasında olmalı.').optional(),
     usePreparingStep: z.boolean().optional(),
     paymentMethods: z.array(z.enum(PHASE1_PAYMENT_METHODS)).max(10).optional(),
     mealCardBrands: z.array(z.enum(MEAL_CARD_BRANDS)).max(10).optional(),
@@ -455,6 +460,10 @@ export const staffDtoSchema = z.object({
   isSelf: z.boolean(),
   /** Başka işletmelerde de üye: ad/parola buradan değiştirilemez */
   sharedAccount: z.boolean(),
+  /** Davet bekliyor: kişi kabul edene kadar yetkisi yoktur; ad, e-posta ve telefon davet edenin yazdığıdır */
+  invitePending: z.boolean(),
+  /** Bekleyen davet geçersiz oldu (hesabın parolasını başkası değiştirdi); kişi yeniden davet edilmelidir */
+  inviteVoided: z.boolean(),
 });
 export type StaffDto = z.infer<typeof staffDtoSchema>;
 
@@ -489,6 +498,10 @@ export const courierDtoSchema = z.object({
   name: z.string(),
   phone: z.string().nullable(),
   disabled: z.boolean(),
+  /** Davet bekliyor: kurye giriş bağlantısını açınca (ya da kendi hesabından) kabul edilmiş sayılır */
+  invitePending: z.boolean(),
+  /** Bekleyen davet geçersiz oldu; kurye yeniden davet edilmelidir */
+  inviteVoided: z.boolean(),
   lastLoginAt: isoNullable,
   activeSession: z.boolean(),
   deliveredToday: z.number().int(),
@@ -588,8 +601,14 @@ export type CustomerOrderItem = z.infer<typeof customerOrderItemSchema>;
 // ---------------------------------------------------------------------------
 // Raporlar
 
+/** Panelin "bugün"ü sunucudan gelir: gece yarısından sonra da akşamın iş günüdür (04 §11.1). */
+export const businessDaySchema = z.object({ today: z.string(), cutoff: z.string() });
+export type BusinessDay = z.infer<typeof businessDaySchema>;
+
 export const dailyReportSchema = z.object({
   date: z.string(),
+  /** İş günü sınırı 'HH:MM': rapor bu saatten ertesi günün aynı saatine kadardır. */
+  businessDayCutoff: z.string(),
   from: iso,
   to: iso,
   byStatus: z.record(z.string(), z.number().int()),

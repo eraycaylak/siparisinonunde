@@ -5,6 +5,7 @@ import { conversations, jobs, messages, orders, smsMessages, waAccounts } from '
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { enqueueJob } from '../src/lib/jobs';
+import { applyStatus } from '../src/services/messaging/engine';
 import type { OutboundPayload } from '../src/services/messaging/outbound';
 import { handleNotifyCustomer, isSuperseded } from '../src/services/messaging/order-notify';
 import { performWaSend } from '../src/services/messaging/send';
@@ -376,5 +377,52 @@ describe('wa.send hata eşlemesi', () => {
     expect(await performWaSend({ db: ctx.db, config: ctx.config, log: silentLog }, out.id)).toBe('sent');
     // Zaten gönderilmiş mesaj tekrar gönderilmez
     expect(await performWaSend({ db: ctx.db, config: ctx.config, log: silentLog }, out.id)).toBe('skipped');
+  });
+
+  const smsJobs = async (orderId: string) => (await ctx.db.select().from(jobs).where(eq(jobs.type, 'sms.send'))).filter((j) => (j.payload as { orderId?: string }).orderId === orderId);
+  /** Onay mesajı kuyrukta, `code` ile başarısız olur. */
+  async function failAccepted(code: string) {
+    const f = await flowAOrder();
+    await flushOutbound(ctx);
+    await accept(f.order.id);
+    await runJobs(ctx, ['order.notify_customer']);
+    const out = await lastOut(ctx.db, f.conv.id);
+    mockFailNext(code, 'hata');
+    return { ...f, out: out! };
+  }
+
+  it('kalıcı hata (131026) ve son denemede tükenen geçici hata → kritik durum SMS yedeğiyle gider', async () => {
+    const a = await failAccepted('131026');
+    expect(await performWaSend({ db: ctx.db, config: ctx.config, log: silentLog }, a.out.id)).toBe('failed');
+    expect(await smsJobs(a.order.id)).toHaveLength(1);
+    const b = await failAccepted('131056');
+    expect(await performWaSend({ db: ctx.db, config: ctx.config, log: silentLog, lastAttempt: true }, b.out.id)).toBe('failed');
+    expect(await smsJobs(b.order.id)).toHaveLength(1);
+  });
+
+  it('sağlayıcı kabul edip SONRADAN "teslim edilemedi" derse (durum olayı) SMS yedeği gider; tekrar olay ikinci SMS üretmez', async () => {
+    const { order, conv } = await flowAOrder();
+    await transition(ctx, { orderId: order.id, tenantId: t.tenantId, to: 'cancelled', actor: { type: 'system' }, reason: 'tenant_no_response' });
+    await flushNotify(ctx);
+    const m = await lastOut(ctx.db, conv.id);
+    expect(m!.status).toBe('sent');
+    expect(await smsJobs(order.id)).toHaveLength(0);
+    const deps = { db: ctx.db, config: ctx.config, log: silentLog };
+    const failed = { type: 'status' as const, wamid: m!.wamid!, status: 'failed' as const, errorCode: '131026', timestamp: new Date() };
+    expect(await applyStatus(deps, t.account, failed as never)).toBe(true);
+    await applyStatus(deps, t.account, failed as never);
+    const sms = await smsJobs(order.id);
+    expect(sms).toHaveLength(1);
+    expect((sms[0]!.payload as { body: string }).body).toContain('iptal edildi');
+  });
+
+  it('geç gelen hata eskimiş bilgi göndermez: sipariş iptal edildiyse "onaylandı" SMS\'i gitmez', async () => {
+    const { order, conv } = await flowAOrder();
+    await accept(order.id);
+    await flushNotify(ctx);
+    const accepted = await lastOut(ctx.db, conv.id);
+    await transition(ctx, { orderId: order.id, tenantId: t.tenantId, to: 'cancelled', actor: { type: 'user' }, reason: 'courier_issue' });
+    await applyStatus({ db: ctx.db, config: ctx.config, log: silentLog }, t.account, { type: 'status', wamid: accepted!.wamid!, status: 'failed', errorCode: '131026' } as never);
+    expect((await smsJobs(order.id)).filter((j) => (j.payload as { body: string }).body.includes('onaylandı'))).toHaveLength(0);
   });
 });

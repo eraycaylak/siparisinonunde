@@ -12,19 +12,20 @@ import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PageHeader } from '@/components/ui/page-header';
 import { Select } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { formatMoney, formatTime, searchKey } from '@/lib/format';
+import { formatDateTime, formatMoney, searchKey } from '@/lib/format';
 import { BulkPriceDialog } from './bulk-price-dialog';
 import { CategoriesPanel } from './categories-panel';
 import { ActiveToggle, MoneyInput, MoveButtons, SoldOutToggle, inputToKurus, kurusToInput, moveItem } from './controls';
 import { CsvImportDialog } from './csv-import-dialog';
 import { EXPORT_CSV_URL, MENU_QUERY_KEY, menuApi, useInvalidateMenu, useMenuQuery } from './menu-api';
-import { OptionGroupEditor, groupRule } from './option-group-editor';
+import { OptionGroupEditor, RESTRICTED_GROUP_TEXT, groupBlockedByRestriction, groupRule } from './option-group-editor';
 import { ProductEditor } from './product-editor';
 
 /** /panel/menu (04 §6): owner/manager tam düzenleme; cashier/kitchen yalnız "Bugün tükendi" (04 §2.3 P-12). */
@@ -42,7 +43,8 @@ function MenuScreen({ menu }: { menu: PanelMenuResponse }) {
   const [groupEditor, setGroupEditor] = useState<{ id: string | null } | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [lastBatch, setLastBatch] = useState<{ id: string; count: number; at: Date } | null>(null);
+  // Sunucudan gelir: sayfadan çıkıp dönünce ya da başka cihazda da geri alınabilir (24 saat)
+  const lastBatch = menu.lastPriceBatch ?? null;
   const [reverting, setReverting] = useState(false);
 
   const revert = async () => {
@@ -50,8 +52,8 @@ function MenuScreen({ menu }: { menu: PanelMenuResponse }) {
     setReverting(true);
     try {
       const res = await menuApi.revertBulkPrice(lastBatch.id);
-      toast.success(`${res.restoredCount} ürünün fiyatı eski haline döndü.`);
-      setLastBatch(null);
+      if (res.skippedCount) toast.warning(`${res.restoredCount} ürünün fiyatı eski haline döndü. Sonradan elle değiştirdiğiniz ${res.skippedCount} ürüne dokunulmadı.`, { duration: 10_000 });
+      else toast.success(`${res.restoredCount} ürünün fiyatı eski haline döndü.`);
       await invalidate();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -98,7 +100,7 @@ function MenuScreen({ menu }: { menu: PanelMenuResponse }) {
       {lastBatch ? (
         <Alert
           variant="success"
-          title={`Toplu fiyat uygulandı · ${lastBatch.count} ürün · ${formatTime(lastBatch.at)}`}
+          title={`Toplu fiyat uygulandı · ${lastBatch.count} ürün · ${formatDateTime(lastBatch.appliedAt)}`}
           action={
             <Button variant="secondary" onClick={() => void revert()} loading={reverting}>
               <RotateCcw aria-hidden />
@@ -154,10 +156,7 @@ function MenuScreen({ menu }: { menu: PanelMenuResponse }) {
             open={bulkOpen}
             onOpenChange={setBulkOpen}
             menu={menu}
-            onApplied={(id, count) => {
-              setLastBatch({ id, count, at: new Date() });
-              toast.success(`${count} ürünün fiyatı güncellendi.`);
-            }}
+            onApplied={(_id, count) => void toast.success(`${count} ürünün fiyatı güncellendi.`)}
           />
           <CsvImportDialog open={importOpen} onOpenChange={setImportOpen} />
         </>
@@ -199,8 +198,15 @@ function ProductsPanel({ menu, onEdit, onAdd }: { menu: PanelMenuResponse; onEdi
     }
   };
 
+  const suspects = menu.products.filter((p) => p.restrictionSuspect);
+
   return (
     <div className="flex flex-col gap-4">
+      {suspects.length ? (
+        <Alert variant="warning" title="Alkol ya da tütün olabilecek ürünler var">
+          İnternetten alkol ve tütün satışı yasaktır. Şu ürünleri açıp denetleyin: {suspects.map((p) => p.name).join(', ')}.
+        </Alert>
+      ) : null}
       {soldOut.length ? (
         <section aria-labelledby="tukenenler" className="rounded-lg border-2 border-warning/60 bg-warning-bg p-3">
           <h2 id="tukenenler" className="mb-2 flex items-center gap-2 text-base font-bold text-fg">
@@ -372,6 +378,11 @@ function ProductRow({
               Kapalı
             </Badge>
           ) : null}
+          {p.restrictionSuspect ? (
+            <Badge variant="warning" size="sm">
+              Alkol/tütün mü? Denetleyin
+            </Badge>
+          ) : null}
           {p.waRestricted ? (
             <Badge variant="danger" size="sm">
               <Ban aria-hidden />
@@ -411,6 +422,8 @@ function ProductRow({
 function InlinePrice({ product, editable, disabled, onSave }: { product: PanelProduct; editable: boolean; disabled?: boolean; onSave: (kurus: number) => Promise<boolean> }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
+  const [confirmFree, setConfirmFree] = useState(false);
+  const [saving, setSaving] = useState(false);
   const price = product.priceKurus ?? 0;
   if (!editable) return <span className="min-w-24 text-end text-base font-bold tabular-nums">{formatMoney(price)}</span>;
   if (!editing) {
@@ -429,35 +442,61 @@ function InlinePrice({ product, editable, disabled, onSave }: { product: PanelPr
       </button>
     );
   }
+  const save = async (k: number) => {
+    setSaving(true);
+    const ok = await onSave(k);
+    setSaving(false);
+    setConfirmFree(false);
+    if (ok) setEditing(false);
+  };
   const commit = async () => {
+    // Enter ve odak kaybı aynı anda gelebilir (onay penceresi odağı alır): tek kayıt
+    if (saving || confirmFree) return;
     const k = inputToKurus(value);
     if (k === null || k < 0) {
       toast.error('Fiyatı TL olarak yazın (ör. 125,50).');
       return;
     }
     if (k === price) return setEditing(false);
-    if (await onSave(k)) setEditing(false);
+    // Ücretsiz ürün olabilir (sos, ekmek) ama yanlışlıkla yazılan 0 anında satışa çıkmasın
+    if (k === 0) return setConfirmFree(true);
+    await save(k);
   };
   return (
-    <form
-      className="w-36"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void commit();
-      }}
-    >
-      <MoneyInput
-        aria-label={`${product.name} yeni fiyat`}
-        autoFocus
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={() => void commit()}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') setEditing(false);
+    <>
+      <form
+        className="w-36"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void commit();
         }}
-        enterKeyHint="done"
+      >
+        <MoneyInput
+          aria-label={`${product.name} yeni fiyat`}
+          autoFocus
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={() => void commit()}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setEditing(false);
+          }}
+          enterKeyHint="done"
+        />
+      </form>
+      <ConfirmDialog
+        open={confirmFree}
+        onOpenChange={(o) => {
+          if (o) return;
+          setConfirmFree(false);
+          setEditing(false);
+        }}
+        title={`${product.name} ücretsiz satılsın mı?`}
+        description="Fiyat 0,00 TL olarak kaydedilir ve hemen menüde görünür."
+        confirmLabel="Ücretsiz kaydet"
+        loading={saving}
+        onConfirm={() => void save(0)}
       />
-    </form>
+    </>
   );
 }
 
@@ -494,10 +533,12 @@ function GroupsPanel({ menu, onEdit }: { menu: PanelMenuResponse; onEdit: (id: s
                     <Badge variant={o.isActive ? 'outline' : 'neutral'} size="sm" className={cn(!o.isActive && 'line-through')}>
                       {o.name}
                       {o.priceDeltaKurus ? ` ${o.priceDeltaKurus > 0 ? '+' : '−'}${formatMoney(Math.abs(o.priceDeltaKurus))}` : ''}
+                      {o.waRestricted ? ' · internetten satılamaz' : ''}
                     </Badge>
                   </li>
                 ))}
               </ul>
+              {g.productCount && groupBlockedByRestriction(g) ? <Alert variant="warning">{RESTRICTED_GROUP_TEXT}</Alert> : null}
               <p className="text-sm text-fg-muted">{g.productCount ? `${g.productCount} üründe kullanılıyor` : 'Henüz bir ürüne bağlı değil'}</p>
             </li>
           ))}

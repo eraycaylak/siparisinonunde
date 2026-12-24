@@ -27,6 +27,8 @@ export interface ScheduleInput {
   specialDays?: readonly SpecialDayRow[] | null;
   pausedUntil?: Date | string | null;
   busyExtraMinutes?: number | null;
+  /** "Yoğunum" bitişi; geçtiyse ek süre yok sayılır (effectiveBusyMinutes). */
+  busyUntil?: Date | string | null;
 }
 
 export interface OrderingStateResult {
@@ -151,6 +153,20 @@ export function weekdayOf(dateStr: string): number {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 }
 
+/** Gün sonu kasasının varsayılan kapanış saati (04 §11.1). */
+export const DEFAULT_BUSINESS_DAY_CUTOFF = '05:00';
+
+/** `at` anının iş günü: sınır saatinden önceki sipariş ÖNCEKİ günündür (01.30 → dün). */
+export function businessDateString(at: Date, cutoff: string = DEFAULT_BUSINESS_DAY_CUTOFF, tz: string = DEFAULT_TIMEZONE): string {
+  const date = localDateString(at, tz);
+  return localTimeString(at, tz) < cutoff ? addDays(date, -1) : date;
+}
+
+/** İş gününün UTC yarı açık aralığı: [gün sınır saati, ertesi gün sınır saati). */
+export function businessDayRange(date: string, cutoff: string = DEFAULT_BUSINESS_DAY_CUTOFF, tz: string = DEFAULT_TIMEZONE): { from: Date; to: Date } {
+  return { from: zonedTimeToUtc(date, cutoff, tz), to: zonedTimeToUtc(addDays(date, 1), cutoff, tz) };
+}
+
 /** Yerel gün sonu (ertesi gün 00:00) — "bugün tükendi", "bugün kapalı" için. */
 export function endOfLocalDay(now: Date, tz: string = DEFAULT_TIMEZONE): Date {
   return zonedTimeToUtc(addDays(localDateString(now, tz), 1), '00:00', tz);
@@ -220,6 +236,17 @@ export function isOpenAt(input: ScheduleInput, at: Date): boolean {
   return scheduleIntervals(input, at, 2).some((iv) => iv.start <= at && at < iv.end);
 }
 
+/**
+ * Şu an geçerli "Yoğunum" ek süresi (04 §4.10). Ham kolon (`busy_extra_minutes`) hiçbir yerde doğrudan gösterilmez:
+ * bitişi geçmiş yoğunluk ertesi gün de süreleri uzatırdı. Bitişi yazılmamış kayıt (eski sürümden kalan) geçerli sayılır;
+ * bitişini bir dakika içinde `cron.branch_pause_end` yazar.
+ */
+export function effectiveBusyMinutes(b: { busyExtraMinutes?: number | null; busyUntil?: Date | string | null }, now: Date = new Date()): number {
+  const until = toDate(b.busyUntil);
+  if (until && until <= now) return 0;
+  return Math.max(0, b.busyExtraMinutes ?? 0);
+}
+
 /** Şube sipariş durumunu hesaplar (`closed` saklanmaz, burada hesaplanır). */
 export function computeOrderingState(input: ScheduleInput, now: Date = new Date()): OrderingStateResult {
   const intervals = scheduleIntervals(input, now, 15);
@@ -229,7 +256,7 @@ export function computeOrderingState(input: ScheduleInput, now: Date = new Date(
   const current = findCurrent(now);
   const pausedUntilRaw = toDate(input.pausedUntil);
   const pausedUntil = pausedUntilRaw && pausedUntilRaw > now ? pausedUntilRaw : null;
-  const busyExtraMinutes = Math.max(0, input.busyExtraMinutes ?? 0);
+  const busyExtraMinutes = effectiveBusyMinutes(input, now);
 
   if (pausedUntil) {
     const resumeOpen = findCurrent(pausedUntil) ? pausedUntil : findNextStart(pausedUntil);

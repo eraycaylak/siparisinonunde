@@ -1,6 +1,6 @@
 // Storefront bağlamı: slug → işletme + varsayılan şube, şubenin anlık sipariş alma durumu (00 §7 ordering_state).
 
-import { computeOrderingState, localDateString, type OrderingStateResult } from '@siparis/core';
+import { acceptsOrders, computeOrderingState, localDateString, type OrderingStateResult } from '@siparis/core';
 import { isOrderingBlockedStage } from '@siparis/core/admin/lifecycle';
 import { branches, openingHours, specialDays, tenants, type Database } from '@siparis/db';
 import { and, asc, desc, eq, gte } from 'drizzle-orm';
@@ -46,6 +46,7 @@ export async function computeBranchOrderingState(db: Database, branch: BranchRow
       specialDays: days,
       pausedUntil: branch.pausedUntil,
       busyExtraMinutes: branch.busyExtraMinutes,
+      busyUntil: branch.busyUntil,
     },
     now,
   );
@@ -59,4 +60,26 @@ export async function computeBranchOrderingState(db: Database, branch: BranchRow
  */
 export function tenantOrderingBlocked(tenant: TenantRow): boolean {
   return !tenant.orderingEnabled || isOrderingBlockedStage(tenant.lifecycleStage) || !tenant.webLiveAt;
+}
+
+/** Doğrulama kodu kapanıştan sonra gelirse tanınan pay: 22.58'de verilen sipariş 23.03'te de açılabilsin. */
+export const ACTIVATION_GRACE_MS = 10 * 60_000;
+
+/**
+ * Bekleyen sipariş (`awaiting_customer`) müşteri doğrulamasıyla ŞİMDİ açılabilir mi. Kapalı/duraklatılmış dükkanda açılırsa
+ * boş dükkanda alarm çalar, müşteri 15 dk boşuna bekler ve sipariş iptal olur. Kapanışta 10 dk pay vardır; duraklatmada
+ * yoktur (işletme bilerek durdurmuştur). Personelin "Telefonla doğruladım"ı bu kapıdan geçmez.
+ */
+export async function activationState(
+  db: Database,
+  tenant: TenantRow,
+  branch: BranchRow,
+  now: Date = new Date(),
+): Promise<{ ok: boolean; state: OrderingStateResult }> {
+  const state = await computeBranchOrderingState(db, branch, now);
+  if (tenantOrderingBlocked(tenant)) return { ok: false, state };
+  if (acceptsOrders(state.state)) return { ok: true, state };
+  if (state.state === 'paused') return { ok: false, state };
+  const before = await computeBranchOrderingState(db, branch, new Date(now.getTime() - ACTIVATION_GRACE_MS));
+  return { ok: acceptsOrders(before.state), state };
 }

@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { Receipt } from '@siparis/core/orders/contracts';
 import { Button, Spinner } from '@/components/ui';
 import { apiFetch, errorMessage, type ApiError } from '@/lib/api';
+import { closeAfterPrint } from '@/components/live/receipt-window';
 import { cn } from '@/lib/cn';
 import { formatMoney, trUpper } from '@/lib/format';
 
@@ -43,8 +44,12 @@ export function ReceiptPrint({ orderId }: { orderId: string }) {
   useEffect(() => {
     if (q.data && auto && !printed.current) {
       printed.current = true;
+      const stopClosing = closeAfterPrint(window);
       const t = setTimeout(() => window.print(), 150);
-      return () => clearTimeout(t);
+      return () => {
+        clearTimeout(t);
+        stopClosing();
+      };
     }
   }, [q.data, auto]);
 

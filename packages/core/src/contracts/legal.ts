@@ -1,6 +1,7 @@
 // İşletmenin sözleşme kabulleri (00 §9 "DPA kabul kaydı"; 08 §2.2, §7.4, §7.5; 14 §6.3).
 // GET  /panel/legal/dpa         → işletmenin DPA durumu (yalnız owner)
-// POST /panel/legal/dpa/accept  → yürürlükteki sürümü kabul (yalnız owner, kişisel oturum; denetim kaydı)
+// POST /panel/legal/dpa/accept  → yürürlükteki sürümü kabul: kullanım koşulları (`abonelik`) ve DPA BİRLİKTE (yalnız owner,
+//                                 kişisel oturum; denetim kaydı)
 // Admin işletme detayı (`adminTenantDetailSchema.dpa`) aynı durum nesnesini taşır.
 
 import { z } from 'zod';
@@ -25,6 +26,11 @@ export type DpaStatus = z.infer<typeof dpaStatusSchema>;
 export const panelDpaStatusResponseSchema = dpaStatusSchema.extend({
   /** Bu oturum kabul edebilir mi: owner + kişisel oturum (destek görünümü kabul edemez). */
   canAccept: z.boolean(),
+  /**
+   * Yeni sürüm bu işletme için henüz yürürlükte değil: duyuru bandı (tarih + özet) gösterilir, eski koşullar sürer.
+   * null: yürürlükte (kabul edilmediyse kabul bandı) ya da duyurulacak değişiklik yok.
+   */
+  upcoming: z.object({ effectiveAt: z.string(), summary: z.string() }).nullable(),
 });
 export type PanelDpaStatusResponse = z.infer<typeof panelDpaStatusResponseSchema>;
 
@@ -35,5 +41,10 @@ export type PanelDpaStatusResponse = z.infer<typeof panelDpaStatusResponseSchema
 export const dpaAcceptRequestSchema = z.object({
   version: z.string().trim().min(1).max(64),
   accept: z.literal(true),
+  /**
+   * Ekranda kullanım koşulları da gösterildi mi: true ise `abonelik` satırı da yazılır. Açık kalmış eski ekran göndermez;
+   * görmediği belgeyi kabul etmiş sayılmaz.
+   */
+  acceptTerms: z.literal(true).optional(),
 });
 export type DpaAcceptRequest = z.infer<typeof dpaAcceptRequestSchema>;

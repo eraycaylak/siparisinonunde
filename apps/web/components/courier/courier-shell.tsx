@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { KeyRound } from 'lucide-react';
 import { LogoMark } from '@/components/brand/logo';
 import { ScreenError, ScreenLoading } from '@/components/common/screen-state';
+import { StaffInvitations } from '@/components/common/staff-invitations';
 import { UserMenu } from '@/components/panel/user-menu';
 import { buttonVariants } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -54,6 +55,7 @@ function GuardedCourier({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main id="kurye-icerik" className="mx-auto w-full max-w-lg flex-1 px-3 py-4">
+        <StaffInvitations me={me.data} className="mb-4 flex flex-col gap-3" />
         {children}
       </main>
     </div>

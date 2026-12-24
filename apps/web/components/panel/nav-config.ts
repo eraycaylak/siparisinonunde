@@ -25,6 +25,7 @@ import {
   UserCog,
   UsersRound,
   UtensilsCrossed,
+  WalletCards,
   type LucideIcon,
   Landmark,
 } from 'lucide-react';
@@ -83,6 +84,8 @@ export const SETTINGS_NAV: readonly PanelNavItem[] = [
   { href: '/panel/ayarlar/personel', label: 'Personel', description: 'Kullanıcılar, roller, kurye giriş linki', icon: UserCog, roles: OM },
   { href: '/panel/ayarlar/fis', label: 'Fiş', description: 'Mutfak ve paket fişi ayarları', icon: Receipt, roles: OM },
   { href: '/panel/ayarlar/qr', label: 'QR ve paylaşım', description: 'QR kod, afiş ve menü linkini paylaşma rehberi', icon: QrCode, roles: OM },
+  // Paket, ödeme dönemi ve iptal yalnız işletme sahibinin iradesidir (04 §7.13; API de owner-only)
+  { href: '/panel/ayarlar/abonelik', label: 'Abonelik', description: 'Paketiniz, ödeme dönemi, iptal', icon: WalletCards, roles: ['owner'] },
   // Kendi hesabının iki adımlı doğrulaması (00 §12a madde 7): kişisel hesabı olan herkes; sahibe önerilir.
   { href: '/panel/ayarlar/guvenlik', label: 'Güvenlik', description: 'İki adımlı doğrulama (hesabınız için)', icon: ShieldCheck, roles: PERSONAL },
 ];

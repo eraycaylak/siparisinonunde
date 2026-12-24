@@ -7,15 +7,15 @@
 // o abonelik için ayrı `push.send` işi (subscriptionId ile) iş kurallarıyla (geri çekilme, en çok 3 deneme) yeniden
 // dener. Yeniden denemede sipariş artık `new` değilse gönderilmez.
 
-import { newOrderPushText, PUSH_TEST_TEXT } from '@siparis/core';
-import { PUSH_OPEN_URL, type PushPayload } from '@siparis/core/notifications/contracts';
+import { courierAssignedPushText, newOrderPushText, PUSH_TEST_TEXT } from '@siparis/core';
+import { COURIER_PUSH_OPEN_URL, PUSH_OPEN_URL, type PushPayload } from '@siparis/core/notifications/contracts';
 import { orderItems, orders, pushSubscriptions, type Database } from '@siparis/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Config } from '../../config';
 import { enqueueJob } from '../../lib/jobs';
 import { isPushAvailable, pushHost, sendWebPush, type PushSendResult } from './client';
-import { listPushRecipients, recordPushResult } from './subscriptions';
+import { listCourierPushRecipients, listPushRecipients, recordPushResult, type PushRecipient } from './subscriptions';
 
 export const PUSH_SEND_JOB = 'push.send';
 /** Push işlerinin deneme sınırı: geç kalan bildirim işe yaramaz, sonraki alarm basamakları devrededir. */
@@ -28,6 +28,8 @@ export interface PushSendPayload {
   tenantId: string;
   /** Verilirse yalnız bu abonelik (yeniden deneme işi) */
   subscriptionId?: string | null;
+  /** Verilirse "Yeni teslimat" bildirimi: yalnız bu kuryenin cihazlarına, sipariş hâlâ ondaysa */
+  courierUserId?: string | null;
   [key: string]: unknown;
 }
 
@@ -44,6 +46,23 @@ export async function enqueueNewOrderPush(tx: Database, order: { id: string; ten
     dedupeKey: pushOrderDedupeKey(order.id),
     maxAttempts: PUSH_MAX_ATTEMPTS,
     payload: { orderId: order.id, tenantId: order.tenantId },
+  });
+}
+
+/** Sipariş bir kuryeye atanınca (atamayla aynı transaction'da) kuryenin bildirimini kuyruğa atar; her atama için tek. */
+export async function enqueueCourierAssignedPush(
+  tx: Database,
+  order: { id: string; tenantId: string; version: number; testKind: string | null },
+  courierUserId: string,
+): Promise<void> {
+  if (order.testKind === 'canary') return;
+  await enqueueJob(tx, {
+    queue: 'notify',
+    type: PUSH_SEND_JOB,
+    tenantId: order.tenantId,
+    dedupeKey: `push:courier:${order.id}:${courierUserId}:${order.version}`,
+    maxAttempts: PUSH_MAX_ATTEMPTS,
+    payload: { orderId: order.id, tenantId: order.tenantId, courierUserId },
   });
 }
 
@@ -81,6 +100,8 @@ export async function handlePushSend(deps: PushDeps, payload: PushSendPayload): 
       tenantId: orders.tenantId,
       branchId: orders.branchId,
       number: orders.number,
+      version: orders.version,
+      courierUserId: orders.courierUserId,
       status: orders.status,
       totalKurus: orders.totalKurus,
       testKind: orders.testKind,
@@ -90,6 +111,18 @@ export async function handlePushSend(deps: PushDeps, payload: PushSendPayload): 
     .where(and(eq(orders.id, payload.orderId), eq(orders.tenantId, payload.tenantId)));
   if (!order) return { ...outcome, reason: 'order_not_found' };
   if (order.testKind === 'canary') return { ...outcome, reason: 'canary' };
+  const test = order.testKind === 'onboarding_test';
+
+  if (payload.courierUserId) {
+    // Bu arada geri alınan ya da başkasına verilen, teslim ya da iptal edilen siparişin bildirimi eskimiştir
+    if (order.courierUserId !== payload.courierUserId || !COURIER_OPEN.has(order.status)) return { ...outcome, reason: 'not_assigned' };
+    const devices = await listCourierPushRecipients(db, { tenantId: order.tenantId, courierUserId: payload.courierUserId, subscriptionId: payload.subscriptionId });
+    if (!devices.length) return { ...outcome, reason: 'no_subscriptions' };
+    const text = courierAssignedPushText({ number: order.number, test });
+    const body: PushPayload = { kind: 'courier_assigned', ...text, url: COURIER_PUSH_OPEN_URL, tag: `kurye-${order.id}`, orderId: order.id };
+    return sendToRecipients(deps, order, devices, () => body, payload, outcome);
+  }
+
   // Bu arada onaylanan/reddedilen siparişin bildirimi eskimiştir
   if (order.status !== 'new' || order.rejectionScheduledAt) return { ...outcome, reason: 'not_waiting' };
 
@@ -100,16 +133,33 @@ export async function handlePushSend(deps: PushDeps, payload: PushSendPayload): 
     .select({ count: sql<number>`coalesce(sum(${orderItems.quantity}), 0)::int` })
     .from(orderItems)
     .where(and(eq(orderItems.orderId, order.id), eq(orderItems.tenantId, order.tenantId)));
-  const test = order.testKind === 'onboarding_test';
   const full = newOrderPushText({ number: order.number, itemCount: items?.count ?? 0, totalKurus: order.totalKurus, test });
   const kitchen = newOrderPushText({ number: order.number, itemCount: items?.count ?? 0, totalKurus: null, test });
-  const topic = order.id.replace(/-/g, '');
+  const bodyFor = (r: PushRecipient): PushPayload => ({
+    kind: 'new_order',
+    ...(r.role === 'kitchen' ? kitchen : full),
+    url: PUSH_OPEN_URL,
+    tag: order.id,
+    orderId: order.id,
+  });
+  return sendToRecipients(deps, order, recipients, bodyFor, payload, outcome);
+}
 
+/** Kuryenin elinde ya da sırasında olan paket. */
+const COURIER_OPEN: ReadonlySet<string> = new Set(['accepted', 'preparing', 'ready', 'on_the_way']);
+
+async function sendToRecipients(
+  { db, config, log }: PushDeps,
+  order: { id: string; tenantId: string; version: number },
+  recipients: PushRecipient[],
+  bodyFor: (r: PushRecipient) => PushPayload,
+  payload: PushSendPayload,
+  outcome: PushSendOutcome,
+): Promise<PushSendOutcome> {
+  const topic = order.id.replace(/-/g, '');
   const results = await Promise.all(
     recipients.map(async (r) => {
-      const text = r.role === 'kitchen' ? kitchen : full;
-      const body: PushPayload = { kind: 'new_order', title: text.title, body: text.body, url: PUSH_OPEN_URL, tag: order.id, orderId: order.id };
-      const result = await sendWebPush(config, r, body, { topic });
+      const result = await sendWebPush(config, r, bodyFor(r), { topic });
       await recordPushResult(db, order.tenantId, r.id, result);
       return { recipient: r, result };
     }),
@@ -142,9 +192,16 @@ export async function handlePushSend(deps: PushDeps, payload: PushSendPayload): 
         type: PUSH_SEND_JOB,
         tenantId: order.tenantId,
         delayMs: PUSH_RETRY_DELAY_MS,
-        dedupeKey: pushRetryDedupeKey(order.id, id),
+        dedupeKey: payload.courierUserId
+          ? `push:courier:${order.id}:${payload.courierUserId}:${order.version}:${id}`
+          : pushRetryDedupeKey(order.id, id),
         maxAttempts: PUSH_MAX_ATTEMPTS,
-        payload: { orderId: order.id, tenantId: order.tenantId, subscriptionId: id },
+        payload: {
+          orderId: order.id,
+          tenantId: order.tenantId,
+          subscriptionId: id,
+          ...(payload.courierUserId ? { courierUserId: payload.courierUserId } : {}),
+        },
       });
     }
     outcome.retrying = retryable.length;

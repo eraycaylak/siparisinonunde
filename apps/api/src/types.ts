@@ -21,6 +21,8 @@ export interface AuthSession {
   readOnly: boolean;
   impersonatorUserId: string | null;
   tenantId: string | null;
+  /** Kişinin parolayla açtığı kendi oturumu: destek görünümü ve kurye giriş bağlantısıyla açılan oturum değildir */
+  personal: boolean;
 }
 
 /** 14 §5: request.auth */

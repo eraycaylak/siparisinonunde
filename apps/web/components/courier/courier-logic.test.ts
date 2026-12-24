@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CourierOrder } from '@siparis/core/orders/contracts';
-import { DELIVER_UNDO_MS, canReportUndeliverable, deliverBody, deliverOptions, deliverReady, deliveryFailureText } from './courier-logic';
+import { DELIVER_UNDO_MS, canReportUndeliverable, deliverBody, deliverOptions, deliverReady, deliveryFailureText, mealCardBrandOptions } from './courier-logic';
 
 function order(patch: Partial<CourierOrder> = {}): CourierOrder {
   return {
@@ -29,6 +29,9 @@ function order(patch: Partial<CourierOrder> = {}): CourierOrder {
     onTheWayAt: null,
     deliveryAttempts: 0,
     lastDeliveryFailure: null,
+    branchCity: 'Yozgat',
+    branchDistrict: 'Merkez',
+    acceptedMealCardBrands: [],
     version: 3,
     ...patch,
   };
@@ -52,6 +55,11 @@ describe('kurye teslim seçenekleri', () => {
     expect(deliverReady('meal_card_on_delivery', '')).toBe(false);
     expect(deliverReady('meal_card_on_delivery', 'multinet')).toBe(true);
     expect(deliverReady('as_ordered', '')).toBe(true);
+  });
+
+  it('marka listesi işletmenin kabul ettikleriyle sınırlıdır; kısıt yoksa hepsi (KY-05)', () => {
+    expect(mealCardBrandOptions(order({ acceptedMealCardBrands: ['multinet'] })).map((b) => b.value)).toEqual(['multinet']);
+    expect(mealCardBrandOptions(order()).length).toBeGreaterThan(3);
   });
 
   it('gövde: olduğu gibi teslimde boş, farklı yöntemde paidWith', () => {

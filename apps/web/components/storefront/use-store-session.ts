@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StoreSessionView } from '@siparis/core/menu/contracts';
 import { apiFetch } from '@/lib/api';
+import { clearCheckoutDraft } from './checkout/draft';
 
 export type StoreSessionState =
   | { status: 'loading'; data: null }
@@ -39,8 +40,9 @@ export function useStoreSession(slug: string) {
       .catch(() => setState({ status: 'error', data: null }));
   }, [slug]);
 
-  /** "Ben değilim" / "Bu cihazı unut": çerezleri siler, bağlamı temizler. */
+  /** "Ben değilim" / "Bu cihazı unut": çerezleri ve yazılmış ödeme formunu siler, bağlamı temizler. */
   const forget = useCallback(async () => {
+    clearCheckoutDraft(slug);
     await apiFetch(`/store/${encodeURIComponent(slug)}/session`, { method: 'DELETE' });
     setState({ status: 'ready', data: EMPTY_SESSION });
   }, [slug]);

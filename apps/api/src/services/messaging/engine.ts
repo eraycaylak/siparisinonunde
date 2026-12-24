@@ -58,8 +58,10 @@ import {
   paymentText,
   trackingStatusLabel,
   formatClockTR,
+  formatNextOpenTR,
   type MessageKind,
   type WaDraft,
+  effectiveBusyMinutes,
 } from '@siparis/core';
 import {
   cancellationRequests,
@@ -79,6 +81,8 @@ import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Config } from '../../config';
 import { appendBranchEvent } from '../../lib/events';
+import { rememberOrderAddress } from '../orders/create-order';
+import { activationState } from '../orders/store-context';
 import { emitOrderUpdated } from '../orders/summary';
 import { transitionOrder } from '../orders/transition';
 import type { WaAccountRow } from '../../wa/registry';
@@ -105,7 +109,8 @@ import {
   type TenantRow,
 } from './context';
 import { humanModeActive, upsertConversation, upsertWaCustomer, type ConversationRow, type CustomerRow } from './customers';
-import { draftToSpec, emitConversationUpdated, ensureBotState, previewText, queueOutbound, type OutboundSpec } from './outbound';
+import { draftToSpec, emitConversationUpdated, ensureBotState, previewText, queueOutbound, type OutboundPayload, type OutboundSpec } from './outbound';
+import { enqueueSmsFallback } from './send';
 import { reserveStatusBudget } from './budget';
 import { detectIntent, isHandoffRequest, isOptIn, isOptOut, matchOrderCode } from './text';
 
@@ -607,7 +612,7 @@ async function respond(ctx: Ctx): Promise<void> {
   }
 
   // 8) Açık sipariş → durum kartı (15 dk'da 1; şube kapalıyken de)
-  const active = await findActiveOrder(ctx.tx, ctx.tenant.id, ctx.customer.id);
+  const active = await findActiveOrder(ctx.tx, ctx.tenant.id, ctx.customer.id, ctx.now);
   if (active) {
     // Konum: işletme panelde haritada görür; müşteriye de "ilettik" yanıtı gider (M30c, 30 dk'da 1)
     if (m.kind === 'location') {
@@ -678,7 +683,7 @@ async function respond(ctx: Ctx): Promise<void> {
  */
 async function shopSelected(ctx: Ctx, silent: boolean, opts: { repeat?: boolean } = {}): Promise<void> {
   if (silent) return;
-  const active = await findActiveOrder(ctx.tx, ctx.tenant.id, ctx.customer.id);
+  const active = await findActiveOrder(ctx.tx, ctx.tenant.id, ctx.customer.id, ctx.now);
   if (active) {
     // İptal isteği soğuma içindeyse (15 dk) seçim yanıtsız kalmasın: durum kartı gider
     if (ctx.msg.kind === 'text' && detectIntent(ctx.msg.text) === 'cancel' && (await cancelIntent(ctx, active))) return;
@@ -726,7 +731,7 @@ async function welcome(ctx: Ctx, opts: { force: boolean }): Promise<void> {
   let draft: WaDraft;
   if (last) {
     const items = await orderMessageItems(ctx.tx, last.id);
-    const zs = await zoneSummary(ctx.tx, ctx.branch);
+    const zs = await zoneSummary(ctx.tx, ctx.branch, ctx.now);
     draft = m02Returning({
       ad: ctx.customer.name,
       sonTarih: formatDayMonthTR(last.placedAt),
@@ -737,7 +742,7 @@ async function welcome(ctx: Ctx, opts: { force: boolean }): Promise<void> {
     });
     if (busy && zs.etaAralik) draft = { ...draft, body: `${draft.body}\nŞu an yoğunuz, tahmini teslimat ${zs.etaAralik}.` };
   } else {
-    const zs = await zoneSummary(ctx.tx, ctx.branch);
+    const zs = await zoneSummary(ctx.tx, ctx.branch, ctx.now);
     const pickupOnly = !ctx.branch.acceptsDelivery && ctx.branch.acceptsPickup;
     draft = m01Welcome({
       ad: ctx.customer.name,
@@ -746,7 +751,7 @@ async function welcome(ctx: Ctx, opts: { force: boolean }): Promise<void> {
       etaAralik: zs.etaAralik,
       minSepet: zs.minSepet,
       pickupOnly,
-      pickupMinutes: ctx.branch.defaultPrepMinutes + (ctx.branch.busyExtraMinutes ?? 0),
+      pickupMinutes: ctx.branch.defaultPrepMinutes + effectiveBusyMinutes(ctx.branch, ctx.now),
       busy,
       // Aydınlatma satırı yalnız ilk temasta (03 §9.2). Veri sorumlusu işletme olduğundan link işletmenin kendi
       // aydınlatma metnine gider (08 §2.4-B; storefront /s/<slug>/yasal/aydinlatma), platformun metnine değil.
@@ -785,7 +790,7 @@ async function faqDraft(ctx: Ctx, intent: 'hours' | 'address' | 'zones' | 'payme
       return m28bAddress({ subeAdres: adres, haritaLink: `https://maps.google.com/?q=${ctx.branch.lat},${ctx.branch.lng}`, menuUrl: await menuLink(ctx) });
     }
     case 'zones': {
-      const zs = await zoneSummary(ctx.tx, ctx.branch);
+      const zs = await zoneSummary(ctx.tx, ctx.branch, ctx.now);
       if (!zs.ucretAralik || !zs.minAralik) return null;
       return m28cZones({ ucretAralik: zs.ucretAralik, minAralik: zs.minAralik, menuUrl: await menuLink(ctx) });
     }
@@ -814,6 +819,7 @@ async function statusCard(ctx: Ctx, order: OrderRow): Promise<WaDraft> {
     durumEtiketi: label,
     saat: showEta ? eta : null,
     trackingUrl: orderTrackingUrl(ctx.deps.config, order.id),
+    menuUrl: await menuLink(ctx),
   });
 }
 
@@ -887,6 +893,21 @@ async function linkOrderByCode(ctx: Ctx, code: string): Promise<void> {
 
   const isAwaiting = order.status === 'awaiting_customer';
   if (isAwaiting && !vc.usedAt && vc.expiresAt > ctx.now) {
+    // Dükkan kapandıktan ya da durdurduktan sonra gelen kod siparişi AÇMAZ (boş dükkanda alarm çalar, müşteri boşuna
+    // bekler). Kod tüketilmez; sipariş 30 dk dolunca `customer_timeout` ile kapanır. Bilgi soğumasız gider.
+    const branch = (await loadBranch(ctx.tx, ctx.tenant.id, order.branchId)) ?? ctx.branch;
+    const activation = await activationState(ctx.tx, ctx.tenant, branch, ctx.now);
+    if (!activation.ok && order.testKind !== 'canary') {
+      const { state, pausedUntil, nextOpenAt } = activation.state;
+      const menuUrl = await menuLink(ctx);
+      const draft =
+        state === 'closed'
+          ? m03Closed({ isletme: ctx.tenant.name, acilis: nextOpenAt ? formatNextOpenTR(nextOpenAt, ctx.now, branch.timezone) : null, menuUrl })
+          : m04Paused({ devamSaati: pausedUntil ? formatClockTR(pausedUntil) : null, menuUrl });
+      await send(ctx, { ...draft, body: `${draft.body}\nSiparişiniz işletmeye iletilmedi.` });
+      await markSent(ctx, state === 'closed' ? 'closed' : 'paused');
+      return;
+    }
     await ctx.tx.update(orderVerificationCodes).set({ usedAt: ctx.now }).where(eq(orderVerificationCodes.id, vc.id));
     const res = await transitionOrder(ctx.tx, {
       orderId: order.id,
@@ -901,6 +922,8 @@ async function linkOrderByCode(ctx: Ctx, code: string): Promise<void> {
       },
       now: ctx.now,
     });
+    // Adres ancak şimdi, kodu gönderen kişinin defterine (sipariş oluşurken müşteri kaydına dokunulmaz)
+    await rememberOrderAddress(ctx.tx, res.order, ctx.customer.id);
     // order_count / last_order_at'i sipariş kancası (jobs/order: awaiting_customer → new) artırır; burada yalnız ad.
     await ctx.tx
       .update(customers)
@@ -1227,10 +1250,13 @@ export async function handleEcho(
 const STATUS_RANK_SQL = (col: unknown) => sql`(case coalesce(${col}, 'queued') when 'queued' then 0 when 'sent' then 1 when 'delivered' then 2 when 'read' then 3 else 9 end)`;
 const NEW_RANK: Record<'sent' | 'delivered' | 'read' | 'failed', number> = { sent: 1, delivered: 2, read: 3, failed: 4 };
 
+type StatusRow = { id: string; conversation_id: string; order_id: string | null; payload: Record<string, unknown> | null };
+
 /** Durum olayı: sent < delivered < read; failed yalnız teslimden önce (02 §7.4). */
 export async function applyStatus(deps: EngineDeps, account: WaAccountRow, ev: Extract<NormalizedWaEvent, { type: 'status' }>): Promise<boolean> {
   const rank = NEW_RANK[ev.status];
-  const rows = await deps.db.execute<{ id: string; conversation_id: string }>(sql`
+  const updated = await deps.db.transaction(async (tx) => {
+    const rows = await tx.execute<StatusRow>(sql`
     update messages
        set status = ${ev.status},
            error_code = coalesce(${ev.errorCode ?? null}, error_code),
@@ -1239,8 +1265,12 @@ export async function applyStatus(deps: EngineDeps, account: WaAccountRow, ev: E
        and tenant_id = ${account.tenantId}
        and ${STATUS_RANK_SQL(messages.status)} < ${rank}
        and not (${ev.status} = 'failed' and status in ('delivered', 'read'))
-     returning id, conversation_id`);
-  const updated = (rows as unknown as { id: string; conversation_id: string }[])[0];
+     returning id, conversation_id, order_id, payload`);
+    const row = (rows as unknown as StatusRow[])[0];
+    // Sağlayıcı kabul etti ama sonradan teslim edemedi (131026 vb.): onay/ret/iptal bilgisi SMS'le gider
+    if (row && ev.status === 'failed') await enqueueSmsFallback(tx, { tenantId: account.tenantId, orderId: row.order_id }, (row.payload ?? {}) as unknown as OutboundPayload);
+    return row;
+  });
   // BSUID her status'ta gelir → telefona gönderilen mesajda müşteriye bağlanır (02 §7.4)
   if (updated && ev.recipient?.bsuid) {
     await deps.db.execute(sql`

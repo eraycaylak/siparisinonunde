@@ -1,9 +1,10 @@
 // `wa.send` işi: kuyruktaki giden mesajı sağlayıcıya gönderir ve messages.status'u günceller (02 §7.5, §10.1).
-// Hata eşlemesi: 131047 → şablona düş; 131026 → teslim edilemez; 190 / 131042 → hesap 'error' + platform uyarısı
-// (+ kritik durum için SMS yedeği); geçici hatalar → yeniden dene; tükenince 'failed'. Ortak numara satırı
+// Hata eşlemesi: 131047 → şablona düş; 131026 → teslim edilemez; 190 / 131042 → hesap 'error' + platform uyarısı;
+// geçici hatalar → yeniden dene; tükenince 'failed'. Kalıcı her hatada kritik durum mesajının SMS yedeği gider. Ortak numara satırı
 // ('shared') platform sağlayıcısıyla gönderir (wa/registry.ts providerForAccount).
 
-import { customers, conversations, messages, waAccounts, type Database } from '@siparis/db';
+import type { OrderStatus } from '@siparis/core';
+import { customers, conversations, messages, orders, waAccounts, type Database } from '@siparis/db';
 import { eq } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Config } from '../../config';
@@ -15,6 +16,7 @@ import { acquireNumberSlot } from '../../wa/throttle';
 import type { WaAccountRef, WaRecipient, WhatsAppProvider } from '../../wa/types';
 import { releaseStatusBudget } from './budget';
 import { windowOpen } from './customers';
+import { isSuperseded } from './order-notify';
 import type { OutboundPayload, OutboundSpec } from './outbound';
 import { rememberSharedTenant } from './shared-router';
 import { renderTemplateBody } from './template-bodies';
@@ -76,14 +78,25 @@ async function markFailed(db: Database, messageId: string, payload: OutboundPayl
     .where(eq(messages.id, messageId));
 }
 
-async function enqueueSmsFallback(db: Database, tenantId: string, orderId: string | null, fb: OutboundPayload['smsFallback']): Promise<void> {
+/**
+ * Kritik durum mesajı (onay, ret, iptal) WhatsApp'tan KALICI olarak gidemedi → mesajın yanında hazır bekleyen SMS.
+ * Eşzamanlı hata (performWaSend) ve sağlayıcının sonradan bildirdiği hata (engine applyStatus) aynı yolu ve aynı tekillik
+ * anahtarını kullanır: en çok bir SMS gider. Sipariş bu arada ileri bir duruma geçtiyse eskimiş bilgi gönderilmez.
+ */
+export async function enqueueSmsFallback(db: Database, msg: { tenantId: string; orderId: string | null }, payload: OutboundPayload): Promise<void> {
+  const fb = payload.smsFallback;
   if (!fb) return;
+  const event = payload.orderEvent as OrderStatus | null | undefined;
+  if (msg.orderId && event) {
+    const [o] = await db.select({ status: orders.status, fulfillmentType: orders.fulfillmentType }).from(orders).where(eq(orders.id, msg.orderId));
+    if (o && isSuperseded(event, o.status, o.fulfillmentType === 'pickup')) return;
+  }
   await enqueueJob(db, {
     queue: 'notify',
     type: 'sms.send',
-    payload: { tenantId, to: fb.to, body: fb.body, purpose: 'status', countsTowardQuota: true, ...(orderId ? { orderId } : {}) },
-    dedupeKey: orderId ? `sms_fallback:${orderId}:${fb.body.length}:${fb.body.slice(0, 24)}` : null,
-    tenantId,
+    payload: { tenantId: msg.tenantId, to: fb.to, body: fb.body, purpose: 'status', countsTowardQuota: true, ...(msg.orderId ? { orderId: msg.orderId } : {}) },
+    dedupeKey: msg.orderId ? `sms_fallback:${msg.orderId}:${fb.body.length}:${fb.body.slice(0, 24)}` : null,
+    tenantId: msg.tenantId,
   });
 }
 
@@ -163,14 +176,19 @@ export async function performWaSend(ctx: SendContext, messageId: string): Promis
   const [account] = await db.select().from(waAccounts).where(eq(waAccounts.id, conv.waAccountId));
   const [customer] = await db.select().from(customers).where(eq(customers.id, conv.customerId));
 
+  /** Yeniden denenmeyecek hata: 'failed' + varsa SMS yedeği. */
+  const failPermanently = async (code: string, message: string) => {
+    await markFailed(db, msg.id, payload, code, message);
+    await enqueueSmsFallback(db, msg, payload);
+  };
+
   if (!account || account.status !== 'connected') {
-    await markFailed(db, msg.id, payload, 'account_unavailable', 'WhatsApp hesabı bağlı değil ya da hatalı');
-    await enqueueSmsFallback(db, msg.tenantId, msg.orderId, payload.smsFallback);
+    await failPermanently('account_unavailable', 'WhatsApp hesabı bağlı değil ya da hatalı');
     return 'failed';
   }
   const to = customer ? recipientOf(customer) : null;
   if (!to) {
-    await markFailed(db, msg.id, payload, 'no_recipient', 'Alıcı telefonu ya da BSUID yok');
+    await failPermanently('no_recipient', 'Alıcı telefonu ya da BSUID yok');
     return 'failed';
   }
 
@@ -227,11 +245,11 @@ export async function performWaSend(ctx: SendContext, messageId: string): Promis
             return 'sent';
           } catch (err2) {
             const e2 = isWaSendError(err2) ? err2 : new WaSendError('unknown', String(err2));
-            await markFailed(db, msg.id, payload, e2.code, e2.message);
+            await failPermanently(e2.code, e2.message);
             return 'failed';
           }
         }
-        await markFailed(db, msg.id, payload, err.code, waErrorSummary(err));
+        await failPermanently(err.code, waErrorSummary(err));
         return 'failed';
       }
       case 'account_token':
@@ -239,17 +257,16 @@ export async function performWaSend(ctx: SendContext, messageId: string): Promis
         // Ortak numara platformundur: işletmenin satırı duraklatılmaz, işletmeye "bağlantı sorunu" uyarısı gitmez
         if (account.provider === 'shared') log.error({ code: err.code, messageId: msg.id }, 'ortak numara hesabı hatası (platform)');
         else await pauseAccount(db, account, err);
-        await markFailed(db, msg.id, payload, err.code, waErrorSummary(err));
-        await enqueueSmsFallback(db, msg.tenantId, msg.orderId, payload.smsFallback);
+        await failPermanently(err.code, waErrorSummary(err));
         return 'failed';
       case 'retry':
         if (ctx.lastAttempt) {
-          await markFailed(db, msg.id, payload, err.code, waErrorSummary(err));
+          await failPermanently(err.code, waErrorSummary(err));
           return 'failed';
         }
         throw err;
       default:
-        await markFailed(db, msg.id, payload, err.code, waErrorSummary(err));
+        await failPermanently(err.code, waErrorSummary(err));
         return 'failed';
     }
   }

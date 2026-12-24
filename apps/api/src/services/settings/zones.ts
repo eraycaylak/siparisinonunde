@@ -13,6 +13,7 @@ import { branches, deliveryZones, type Database } from '@siparis/db';
 import { and, asc, eq, isNull, ne } from 'drizzle-orm';
 import { notFound } from '../../lib/errors';
 import { assertNoIssues, validationError } from './common';
+import { assertPlanAllows } from './plan-limits';
 
 export type ZoneRow = typeof deliveryZones.$inferSelect;
 type BranchRow = typeof branches.$inferSelect;
@@ -101,6 +102,7 @@ export async function createZone(tx: Database, tenantId: string, branch: BranchR
     polygon: (body.polygon as GeoJsonPolygon | null | undefined) ?? null,
     radiusM: body.radiusM ?? null,
   });
+  if (body.isActive ?? true) await assertPlanAllows(tx, tenantId, 'zone');
   let sort = body.sort;
   if (sort === undefined) {
     const existing = await listZones(tx, tenantId, branch.id);
@@ -148,6 +150,7 @@ export async function updateZone(tx: Database, tenantId: string, branch: BranchR
     if (body[k] !== undefined) (patch as Record<string, unknown>)[k] = body[k];
   }
   if (Object.keys(patch).length === 0) return zone;
+  if (patch.isActive === true && !zone.isActive) await assertPlanAllows(tx, tenantId, 'zone');
   const [row] = await tx
     .update(deliveryZones)
     .set({ ...patch, version: zone.version + 1 })

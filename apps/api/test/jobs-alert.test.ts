@@ -52,9 +52,12 @@ function stubFetch(opts: { status?: number; throws?: boolean } = {}) {
 }
 
 // Geliştirici makinesinde tanımlı olabilecek ortam değişkeni testi etkilemesin (sendAlert ortama düşer)
+let savedGateway: string | undefined;
 let savedEnv: { url?: string | undefined; min?: string | undefined };
 beforeEach(() => {
   savedEnv = { url: process.env.ALERT_WEBHOOK_URL, min: process.env.ALERT_MIN_SEVERITY };
+  savedGateway = process.env.EMAIL_GATEWAY_URL;
+  delete process.env.EMAIL_GATEWAY_URL;
   delete process.env.ALERT_WEBHOOK_URL;
   delete process.env.ALERT_MIN_SEVERITY;
   resetAlertCooldown();
@@ -64,6 +67,7 @@ afterEach(() => {
   else process.env.ALERT_WEBHOOK_URL = savedEnv.url;
   if (savedEnv.min === undefined) delete process.env.ALERT_MIN_SEVERITY;
   else process.env.ALERT_MIN_SEVERITY = savedEnv.min;
+  if (savedGateway !== undefined) process.env.EMAIL_GATEWAY_URL = savedGateway;
   setHttpFetch(null);
   resetAlertCooldown();
 });
@@ -173,5 +177,50 @@ describe('sendAlert', () => {
     expect(() => alert({ log, config: cfg() }, { kind: 'a', severity: 'critical', message: 'm' })).not.toThrow();
     await new Promise((r) => setTimeout(r, 20));
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('kritik uyarının e-posta yolu (18 §5)', () => {
+  const GATEWAY = 'http://eposta.internal';
+  const critical = { kind: 'db_dustu', severity: 'critical' as const, message: 'Veritabanı yanıt vermiyor', data: { adet: 3 } };
+
+  it('kanal boşken kritik uyarı Worker’ın e-posta ucuna gider; kritik olmayan gitmez', async () => {
+    const { log } = captureLog();
+    const calls = stubFetch({ status: 200 });
+    const config = cfg({ ALERT_WEBHOOK_URL: undefined, EMAIL_GATEWAY_URL: `${GATEWAY}/` });
+    expect((await sendAlert({ log, config }, critical)).outcome).toBe('emailed');
+    expect((await sendAlert({ log, config }, critical)).outcome).toBe('cooldown');
+    expect((await sendAlert({ log, config }, { kind: 'x', severity: 'warning', message: 'm' })).outcome).toBe('no_channel');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(`${GATEWAY}/v1/uyari`);
+    expect(calls[0]!.body).toMatchObject({ kind: 'db_dustu', severity: 'critical', data: { adet: 3 } });
+  });
+
+  it('kanal yanıt vermezse e-postaya düşer, yanıt verirse düşmez; ikisi de bozuksa hata atmaz', async () => {
+    const { log } = captureLog();
+    const urls: string[] = [];
+    let webhookStatus = 500;
+    let mailStatus = 200;
+    setHttpFetch(async (url) => {
+      urls.push(url);
+      return new Response('', { status: url === WEBHOOK ? webhookStatus : mailStatus });
+    });
+    const config = cfg({ EMAIL_GATEWAY_URL: GATEWAY });
+    const input = { ...critical, cooldownMs: 0 };
+    expect((await sendAlert({ log, config }, input)).outcome).toBe('emailed');
+    webhookStatus = 200;
+    expect((await sendAlert({ log, config }, input)).outcome).toBe('sent');
+    expect(urls).toEqual([WEBHOOK, `${GATEWAY}/v1/uyari`, WEBHOOK]);
+    webhookStatus = 500;
+    mailStatus = 503;
+    expect(await sendAlert({ log, config }, input)).toMatchObject({ outcome: 'failed', status: 503 });
+  });
+
+  it('gövdede Slack/Telegram (text) ve Discord (content) için tek satır metin vardır', async () => {
+    const { log } = captureLog();
+    const calls = stubFetch();
+    await sendAlert({ log, config: cfg() }, critical);
+    expect(calls[0]!.body.text).toBe('Yemek Gelsin: Veritabanı yanıt vermiyor (db_dustu)');
+    expect(calls[0]!.body.content).toBe(calls[0]!.body.text);
   });
 });

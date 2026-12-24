@@ -23,7 +23,7 @@ import {
   uploadResponseSchema,
   type MenuImportRow,
 } from '@siparis/core/menu/contracts';
-import { auditLog, categories, priceChangeBatches, products, tenants, type Database } from '@siparis/db';
+import { categories, priceChangeBatches, products, tenants, type Database } from '@siparis/db';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -31,13 +31,15 @@ import { z } from 'zod';
 import { alert } from '../../lib/alert';
 import { audit, auditActor } from '../../lib/audit';
 import { AppError, badRequest, conflict, notFound } from '../../lib/errors';
+import { RATE_LIMITS, createRateLimiter, enforceRateLimit } from '../../lib/rate-limit';
 import { requireTenantRole, tenantAuth } from '../../plugins/auth';
 import { batchValue, computeBulkPrice } from '../../services/menu/bulk-price';
 import { formatMenuCsv, nameKey, parseMenuCsv } from '../../services/menu/csv';
-import { ImageProcessingError, saveImage, sniffImageType } from '../../services/menu/uploads';
+import { createUploadGate, enforceUploadQuota, isDiskLow, readBodyWithTimeout, readDiskFree } from '../../services/menu/upload-guard';
+import { ImageProcessingError, ImageTooLargeError, saveImage, sniffImageType } from '../../services/menu/uploads';
+import { PRICE_REVERT_WINDOW_MS, ownerClearedProducts } from '../../services/menu/tree';
 import { MENU_EDIT_ROLES, menuEditGuard } from './menu-guards';
 
-const REVERT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_IMPORT_ROWS = 2000;
 
 /**
@@ -84,28 +86,8 @@ async function buildImportPlan(db: Database, t: string, parsed: ReturnType<typeo
   const catByKey = new Map(catRows.map((c) => [nameKey(c.name), c]));
   const prodByKey = new Map(prodRows.map((p) => [`${p.categoryId}|${nameKey(p.name)}`, p]));
 
-  // İşletme yetkilisinin sebep yazarak bayraksız bıraktığı ürünler (son kayıt `to: false`): CSV bunları yeniden
-  // bayraklamaz (00 §9 "Kırmızı çizgi korumaları" madde 4). Yalnız bu işletmenin denetim kayıtları okunur.
-  const ownerCleared = new Set<string>();
-  const unflaggedIds = prodRows.filter((p) => !p.waRestricted).map((p) => p.id);
-  if (unflaggedIds.length) {
-    const decisions = await db
-      .select({ entityId: auditLog.entityId, data: auditLog.data })
-      .from(auditLog)
-      .where(
-        and(
-          eq(auditLog.tenantId, t),
-          eq(auditLog.action, 'menu.product_restriction_change'),
-          inArray(auditLog.entityId, unflaggedIds),
-        ),
-      )
-      .orderBy(asc(auditLog.createdAt), asc(auditLog.id));
-    for (const d of decisions) {
-      if (!d.entityId) continue;
-      if (d.data?.to === false) ownerCleared.add(d.entityId);
-      else ownerCleared.delete(d.entityId);
-    }
-  }
+  // İşletme yetkilisinin sebep yazarak bayraksız bıraktığı ürünleri CSV yeniden bayraklamaz
+  const ownerCleared = await ownerClearedProducts(db, t, prodRows.filter((p) => !p.waRestricted).map((p) => p.id));
 
   const seen = new Map<string, number>();
   const newCategories = new Map<string, string>();
@@ -154,6 +136,9 @@ async function buildImportPlan(db: Database, t: string, parsed: ReturnType<typeo
 
 const menuToolsRoutes: FastifyPluginAsyncZod = async (app) => {
   const editGuard = menuEditGuard(app.db);
+  const uploadPerUser = createRateLimiter(RATE_LIMITS.uploadPerUser);
+  const uploadPerTenant = createRateLimiter(RATE_LIMITS.uploadPerTenant);
+  const gate = createUploadGate();
 
   // Kapsüllü: multipart ayrıştırıcısı yalnız bu eklentinin rotalarında etkin.
   await app.register(multipart, {
@@ -208,6 +193,7 @@ const menuToolsRoutes: FastifyPluginAsyncZod = async (app) => {
             value: batchValue(body.kind, body.value),
             productIds: changed.map((i) => i.productId),
             previousPrices: Object.fromEntries(changed.map((i) => [i.productId, i.oldPriceKurus])),
+            newPrices: Object.fromEntries(changed.map((i) => [i.productId, i.newPriceKurus])),
             appliedByUserId: auth.userId,
           })
           .returning({ id: priceChangeBatches.id });
@@ -241,31 +227,54 @@ const menuToolsRoutes: FastifyPluginAsyncZod = async (app) => {
         .where(and(eq(priceChangeBatches.id, request.params.batchId), eq(priceChangeBatches.tenantId, auth.tenantId)));
       if (!batch) throw notFound('Toplu fiyat değişikliği bulunamadı.');
       if (batch.revertedAt) throw conflict('already_reverted', 'Bu toplu değişiklik zaten geri alındı.');
-      if (Date.now() - batch.createdAt.getTime() > REVERT_WINDOW_MS) {
+      if (Date.now() - batch.createdAt.getTime() > PRICE_REVERT_WINDOW_MS) {
         throw conflict('revert_window_passed', 'Toplu fiyat değişikliği yalnız 24 saat içinde geri alınabilir.');
       }
       const previous = batch.previousPrices ?? {};
-      const restoredCount = await app.db.transaction(async (tx) => {
-        let n = 0;
+      const applied = batch.newPrices ?? null;
+      const { restoredCount, skippedCount } = await app.db.transaction(async (tx) => {
+        // Çift tıklama: kaydı ilk işaretleyen geri alır
+        const [claimed] = await tx
+          .update(priceChangeBatches)
+          .set({ revertedAt: new Date() })
+          .where(and(eq(priceChangeBatches.id, batch.id), eq(priceChangeBatches.tenantId, auth.tenantId), isNull(priceChangeBatches.revertedAt)))
+          .returning({ id: priceChangeBatches.id });
+        if (!claimed) throw conflict('already_reverted', 'Bu toplu değişiklik zaten geri alındı.');
+        let restored = 0;
+        const untouched: string[] = [];
         for (const [productId, price] of Object.entries(previous)) {
           const res = await tx
             .update(products)
             .set({ priceKurus: price, version: sql`${products.version} + 1` })
-            .where(and(eq(products.id, productId), eq(products.tenantId, auth.tenantId), isNull(products.deletedAt)))
+            .where(
+              and(
+                eq(products.id, productId),
+                eq(products.tenantId, auth.tenantId),
+                isNull(products.deletedAt),
+                // Toplu işlemden sonra elle verilen fiyat korunur (eski kayıtlarda alan yok: eski davranış)
+                applied?.[productId] !== undefined ? eq(products.priceKurus, applied[productId]) : undefined,
+              ),
+            )
             .returning({ id: products.id });
-          n += res.length;
+          if (res.length) restored += 1;
+          else untouched.push(productId);
         }
-        await tx.update(priceChangeBatches).set({ revertedAt: new Date() }).where(eq(priceChangeBatches.id, batch.id));
+        const skipped = untouched.length
+          ? await tx
+              .select({ id: products.id })
+              .from(products)
+              .where(and(eq(products.tenantId, auth.tenantId), inArray(products.id, untouched), isNull(products.deletedAt)))
+          : [];
         await audit(tx, {
           ...auditActor(request),
           action: 'menu.bulk_price_revert',
           entityType: 'price_change_batch',
           entityId: batch.id,
-          data: { restoredCount: n },
+          data: { restoredCount: restored, skippedCount: skipped.length },
         });
-        return n;
+        return { restoredCount: restored, skippedCount: skipped.length };
       });
-      return { ok: true as const, restoredCount };
+      return { ok: true as const, restoredCount, skippedCount };
     },
   );
 
@@ -277,54 +286,80 @@ const menuToolsRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!request.isMultipart()) {
         throw new AppError(415, 'unsupported_media_type', 'Görseli dosya olarak gönderin (multipart/form-data).');
       }
-      let buf: Buffer;
-      try {
-        const file = await request.file();
-        if (!file) throw badRequest('Bir görsel seçin.', undefined, 'file_required');
-        buf = await file.toBuffer();
-      } catch (err) {
-        if (isFileTooLarge(err)) throw new AppError(413, 'payload_too_large', 'Görsel en fazla 5 MB olabilir.');
-        throw err;
+      const { tenantId, userId } = tenantAuth(request);
+      enforceRateLimit(uploadPerUser, userId);
+      enforceRateLimit(uploadPerTenant, tenantId);
+      await enforceUploadQuota(app.db, tenantId);
+      if (isDiskLow(await readDiskFree(app.config.uploadDirAbs))) {
+        alert(
+          { log: request.log, config: app.config },
+          { kind: 'upload_disk_low', severity: 'critical', message: 'Disk azaldığı için görsel yükleme durduruldu; veritabanı aynı diski kullanıyor. docs/17 §2.6' },
+        );
+        throw new AppError(503, 'storage_low', 'Görsel yükleme şu an kullanılamıyor. Biraz sonra yeniden deneyin.');
       }
-      if (!buf.length) throw badRequest('Dosya boş.', undefined, 'file_required');
-      const type = sniffImageType(buf);
-      if (!type) throw new AppError(415, 'unsupported_media_type', 'Yalnız JPEG, PNG ya da WebP görsel yükleyebilirsiniz.');
-
-      let saved;
+      // Yer, gövde belleğe alınmadan ÖNCE ayrılır
+      const leave = gate.enter(tenantId);
       try {
-        saved = await saveImage(app.config.uploadDirAbs, buf, type);
-      } catch (err) {
-        if (!(err instanceof ImageProcessingError)) throw err;
-        if (err.engineUnavailable) {
-          // Dağıtım arızası: sharp hiç yüklenemiyor. Özgün dosyayı olduğu gibi kaydetmeye DÜŞMÜYORUZ — bu,
-          // EXIF/GPS'li 5 MB'lık kareyi herkese açık dizine koymak olurdu (CLAUDE.md kural 7). Yükleme reddedilir
-          // ve operasyon uyarılır; panel kullanıcısına "adres gir" yolu açık kalır (image-field.tsx).
-          alert(
-            { log: request.log, config: app.config },
-            { kind: 'image_engine_unavailable', severity: 'critical', message: 'Görsel işleyici (sharp) yüklenemedi; görsel yükleme kapalı.' },
+        let buf: Buffer;
+        try {
+          let file: Awaited<ReturnType<typeof request.file>>;
+          buf = await readBodyWithTimeout(
+            async () => {
+              file = await request.file();
+              if (!file) throw badRequest('Bir görsel seçin.', undefined, 'file_required');
+              return file.toBuffer();
+            },
+            () => file?.file.destroy(),
           );
-          throw new AppError(503, 'image_engine_unavailable', 'Görsel yükleme şu an kullanılamıyor. Görselin adresini yapıştırabilirsiniz.');
+        } catch (err) {
+          if (isFileTooLarge(err)) throw new AppError(413, 'payload_too_large', 'Görsel en fazla 5 MB olabilir.');
+          throw err;
         }
-        request.log.warn({ err, contentType: type, bytes: buf.length }, 'gorsel islenemedi');
-        throw new AppError(415, 'unsupported_media_type', 'Görsel okunamadı. Başka bir dosya deneyin.');
-      }
+        if (!buf.length) throw badRequest('Dosya boş.', undefined, 'file_required');
+        const type = sniffImageType(buf);
+        if (!type) throw new AppError(415, 'unsupported_media_type', 'Yalnız JPEG, PNG ya da WebP görsel yükleyebilirsiniz.');
 
-      await audit(app.db, {
-        ...auditActor(request),
-        action: 'menu.upload',
-        entityType: 'upload',
-        data: {
-          url: saved.url,
-          contentType: saved.contentType,
-          size: saved.size,
-          sourceBytes: saved.source.bytes,
-          sourceWidth: saved.source.width,
-          sourceHeight: saved.source.height,
-          variants: saved.files.length,
-        },
-      });
-      reply.status(201);
-      return { url: saved.url, contentType: saved.contentType, size: saved.size };
+        let saved;
+        try {
+          saved = await gate.run(() => saveImage(app.config.uploadDirAbs, buf, type));
+        } catch (err) {
+          if (err instanceof ImageTooLargeError) {
+            throw new AppError(415, 'image_too_large', 'Görsel çok büyük. Görseli küçültüp yeniden yükleyin.');
+          }
+          if (!(err instanceof ImageProcessingError)) throw err;
+          if (err.engineUnavailable) {
+            // Dağıtım arızası: sharp hiç yüklenemiyor. Özgün dosyayı olduğu gibi kaydetmeye DÜŞMÜYORUZ — bu,
+            // EXIF/GPS'li 5 MB'lık kareyi herkese açık dizine koymak olurdu (CLAUDE.md kural 7). Yükleme reddedilir
+            // ve operasyon uyarılır; panel kullanıcısına "adres gir" yolu açık kalır (image-field.tsx).
+            alert(
+              { log: request.log, config: app.config },
+              { kind: 'image_engine_unavailable', severity: 'critical', message: 'Görsel işleyici (sharp) yüklenemedi; görsel yükleme kapalı.' },
+            );
+            throw new AppError(503, 'image_engine_unavailable', 'Görsel yükleme şu an kullanılamıyor. Görselin adresini yapıştırabilirsiniz.');
+          }
+          request.log.warn({ err, contentType: type, bytes: buf.length }, 'gorsel islenemedi');
+          throw new AppError(415, 'unsupported_media_type', 'Görsel okunamadı. Başka bir dosya deneyin.');
+        }
+
+        await audit(app.db, {
+          ...auditActor(request),
+          action: 'menu.upload',
+          entityType: 'upload',
+          data: {
+            url: saved.url,
+            contentType: saved.contentType,
+            size: saved.size,
+            sourceBytes: saved.source.bytes,
+            sourceWidth: saved.source.width,
+            sourceHeight: saved.source.height,
+            variants: saved.files.length,
+          },
+        });
+        reply.status(201);
+        return { url: saved.url, contentType: saved.contentType, size: saved.size };
+      } finally {
+        leave();
+      }
     },
   );
 

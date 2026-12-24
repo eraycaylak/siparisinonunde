@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { pageMetadata } from '@/lib/seo';
 import { LegalPage } from '@/components/marketing/legal-page';
-import { LEGAL_ENTITY, SITE_NAME } from '@/lib/site';
+import { LEGAL_ENTITY, SITE_NAME, WA_DEFAULT_NOTICE } from '@/lib/site';
 
 export const metadata: Metadata = pageMetadata({
   title: 'KVKK aydınlatma metni',
@@ -17,7 +18,11 @@ export default function KvkkPage() {
         <p>
           6698 sayılı Kişisel Verilerin Korunması Kanunu’nun 10. maddesi uyarınca, {SITE_NAME} internet sitesi ziyaretçileri, demo talep
           edenler, işletme panelini kullanan yetkililer ve internet trafik kaydı bakımından işletme vitrinlerini ziyaret edenler
-          bilgilendirilir. Bu metin bir rıza metni değildir ve onay istenmez; işletme hesabı açılırken okunduğu kayda geçer.
+          bilgilendirilir. Personel ve kuryeler için ayrı bir{' '}
+          <Link href="/yasal/panel-kullanicilari" className="font-semibold underline underline-offset-4">
+            aydınlatma metni
+          </Link>{' '}
+          vardır. Bu metin bir rıza metni değildir ve onay istenmez; işletme hesabı açılırken okunduğu kayda geçer.
         </p>
       }
       sections={[
@@ -33,10 +38,10 @@ export default function KvkkPage() {
           title: 'İşlenen veriler ve amaçlar',
           body: (
             <ul>
-              <li>Kimlik ve iletişim (ad soyad, telefon, e-posta): demo talebinin karşılanması, hesabın açılması, destek ve bilgilendirme.</li>
+              <li>Kimlik ve iletişim (ad soyad, telefon, e-posta): demo talebinin karşılanması, hesabın açılması, destek ve bilgilendirme. İsterseniz telefon numaranızın size ait olduğunun SMS koduyla doğrulanması.</li>
               <li>İşletme bilgileri (işletme adı, il/ilçe, işletme türü): hizmete uygunluğun değerlendirilmesi ve teklif hazırlanması.</li>
               <li>İşlem güvenliği (oturum, IP, cihaz bilgisi, denetim kayıtları): hesabın ve hizmetin güvenliğinin sağlanması.</li>
-              <li>Abonelik ve fatura bilgileri: sözleşmenin kurulması ve ifası, yasal yükümlülüklerin yerine getirilmesi.</li>
+              <li>Abonelik, ödeme ve fatura bilgileri (seçilen paket, tutar, dönem; kart bilgisi alınmaz): sözleşmenin kurulması ve ifası, yasal yükümlülüklerin yerine getirilmesi.</li>
               <li>
                 İnternet trafik kaydı (IP adresi, bağlantı zamanı, istenen adres, tarayıcı bilgisi): 5651 sayılı Kanun kapsamında yer
                 sağlayıcı olarak trafik bilgisi saklama yükümlülüğünün yerine getirilmesi ve yetkili mercilerin taleplerinin karşılanması. Bu
@@ -60,7 +65,9 @@ export default function KvkkPage() {
             <p>
               Barındırma hizmet sağlayıcısı Cloudflare, Inc. (yurt dışı; internet sitesi, işletme paneli, veritabanı ve yedeklerin
               barındırılması; işletme yetkilisine hizmet e-postalarının iletilmesi), yurt içi SMS hizmet sağlayıcısı, WhatsApp mesaj iletimi için Meta Platforms ve WhatsApp iş çözümü
-              sağlayıcıları Twilio Inc. (ABD) ile 360dialog GmbH (Almanya) (yurt dışı), muhasebe ve e-fatura hizmet sağlayıcısı ile yetkili kamu kurumları. Aktarımlar yalnız belirtilen amaçlarla sınırlıdır.
+              sağlayıcıları Twilio Inc. (ABD) ile 360dialog GmbH (Almanya) (yurt dışı), panel bildirimini açan kullanıcının tarayıcısına göre Google LLC, Apple Inc.,
+              Mozilla Corporation ya da Microsoft Corporation bildirim servisi (yurt dışı; yalnız cihazın bildirim adresi ve IP adresi), paneldeki
+              harita için OpenFreeMap (yurt dışı; yalnız IP adresi), muhasebe ve e-fatura hizmet sağlayıcısı ile yetkili kamu kurumları. Aktarımlar yalnız belirtilen amaçlarla sınırlıdır.
             </p>
           ),
         },
@@ -109,9 +116,8 @@ export default function KvkkPage() {
           body: (
             <p>
               İşletmelerin web menüsünden veya WhatsApp üzerinden sipariş veren müşteriler için veri sorumlusu siparişi verdikleri işletmedir.
-              Bu kişilere yönelik aydınlatma metni, ilgili işletmenin sipariş sayfasında işletme bilgileriyle birlikte yayımlanır. İşletmenin
-              menü bağlantısını paylaştığı ve müşterileriyle yazıştığı WhatsApp hesabı işletmenin kendi kanalıdır: bu yazışmalar işletme ile
-              Meta (WhatsApp) arasındadır ve Meta, bu kullanımda {SITE_NAME}’in alt işleyeni değildir. Vitrin ziyaretlerinin internet trafik
+              Bu kişilere yönelik aydınlatma metni, ilgili işletmenin sipariş sayfasında işletme bilgileriyle birlikte yayımlanır. {WA_DEFAULT_NOTICE} İşletmenin telefonundaki
+              kendi WhatsApp hesabındaki yazışmalar ise işletme ile Meta arasındadır. Vitrin ziyaretlerinin internet trafik
               kaydı ise yukarıda yazıldığı gibi {SITE_NAME}’in sorumluluğundadır.
             </p>
           ),

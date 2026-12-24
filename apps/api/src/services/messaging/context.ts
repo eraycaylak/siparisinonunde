@@ -10,6 +10,8 @@ import {
   weekdayOf,
   type MessageItem,
   type OrderingStateResult,
+  effectiveBusyMinutes,
+  STALE_OPEN_ORDER_MS,
 } from '@siparis/core';
 import { isOrderingBlockedStage } from '@siparis/core/admin/lifecycle';
 import {
@@ -24,7 +26,7 @@ import {
   tenants,
   type Database,
 } from '@siparis/db';
-import { and, asc, desc, eq, gte, inArray, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Config } from '../../config';
 import { randomToken, sha256Hex } from '../../lib/tokens';
 import { trackingUrl } from '../../lib/tracking';
@@ -82,7 +84,7 @@ export async function branchSchedule(db: Database, branch: BranchRow, now: Date)
       .where(and(eq(specialDays.branchId, branch.id), gte(specialDays.date, localDateString(new Date(now.getTime() - 86_400_000), tz)))),
   ]);
   const state = computeOrderingState(
-    { timezone: tz, hours, specialDays: days, pausedUntil: branch.pausedUntil, busyExtraMinutes: branch.busyExtraMinutes },
+    { timezone: tz, hours, specialDays: days, pausedUntil: branch.pausedUntil, busyExtraMinutes: branch.busyExtraMinutes, busyUntil: branch.busyUntil },
     now,
   );
   const weekday = weekdayOf(localDateString(now, tz));
@@ -112,12 +114,12 @@ function range(values: number[], fmt: (n: number) => string): string | null {
   return lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`;
 }
 
-export async function zoneSummary(db: Database, branch: BranchRow): Promise<ZoneSummary> {
+export async function zoneSummary(db: Database, branch: BranchRow, now: Date): Promise<ZoneSummary> {
   const zones = await db
     .select({ eta: deliveryZones.etaMinutes, fee: deliveryZones.feeKurus, min: deliveryZones.minOrderKurus })
     .from(deliveryZones)
     .where(and(eq(deliveryZones.branchId, branch.id), eq(deliveryZones.isActive, true), isNull(deliveryZones.deletedAt)));
-  const extra = Math.max(0, branch.busyExtraMinutes ?? 0);
+  const extra = effectiveBusyMinutes(branch, now);
   const etas = zones.map((z) => z.eta + extra);
   const etaAralik = etas.length ? `${range(etas, (n) => String(n))} dk` : null;
   const minVals = zones.map((z) => z.min).filter((n) => n > 0);
@@ -194,8 +196,11 @@ export async function orderMessageItems(db: Database, orderId: string): Promise<
   }));
 }
 
-/** Müşterinin en yeni açık siparişi (awaiting_customer ve canary hariç). */
-export async function findActiveOrder(db: Database, tenantId: string, customerId: string): Promise<OrderRow | undefined> {
+/**
+ * Müşterinin en yeni SÜREN siparişi (awaiting_customer ve canary hariç). İşletmenin kapatmayı unuttuğu sipariş
+ * (`isStaleOpenOrder`: tahmini saatinden 3 saat sonra hâlâ açık) sayılmaz; yoksa müşteri bir daha menü bağlantısı alamaz.
+ */
+export async function findActiveOrder(db: Database, tenantId: string, customerId: string, now: Date): Promise<OrderRow | undefined> {
   const [o] = await db
     .select()
     .from(orders)
@@ -204,6 +209,7 @@ export async function findActiveOrder(db: Database, tenantId: string, customerId
         eq(orders.tenantId, tenantId),
         eq(orders.customerId, customerId),
         inArray(orders.status, [...OPEN_CUSTOMER_ORDER_STATUSES]),
+        sql`(${orders.status} = 'new' or coalesce(${orders.estimatedReadyAt}, ${orders.acceptedAt}, ${orders.placedAt}) > ${new Date(now.getTime() - STALE_OPEN_ORDER_MS).toISOString()}::timestamptz)`,
         or(isNull(orders.testKind), ne(orders.testKind, 'canary')),
       ),
     )

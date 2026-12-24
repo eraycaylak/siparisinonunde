@@ -167,11 +167,13 @@ describe('POST .../reset-password — başarılı yol', () => {
     expect(JSON.stringify(note[0]!.payload)).not.toContain(body.password);
   });
 
-  it('başka işletmelerde de üye olan hesapta otherTenantCount dolu (parola her yerde değişti)', async () => {
+  it('başka işletmelerde de üye olan hesapta ayrı onay ister; onaylanınca otherTenantCount dolu (parola her yerde değişti)', async () => {
     const t = await ctx.createTenantWithOwner({ name: 'Paylaşılan Hesap' });
     const other = await ctx.createTenantWithOwner({ name: 'İkinci Dükkan' });
     await ctx.addMember(other.tenantId, t.owner.id, 'manager');
-    const res = await reset(await freshAdmin(), t.tenantId, t.owner.id);
+    const admin = await freshAdmin();
+    expectError(await reset(admin, t.tenantId, t.owner.id), 409, 'shared_account_confirm');
+    const res = await reset(admin, t.tenantId, t.owner.id, { reason: REASON, confirmOtherTenants: true });
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json().otherTenantCount).toBe(1);
   });

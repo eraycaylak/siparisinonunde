@@ -133,7 +133,7 @@ describe('künye', () => {
     expect(i.phone).toBe('[İşletme telefonu]');
     expect(i.taxNo).toBe('[Vergi kimlik no]');
     expect(i.email).toBe('[İşletme e-posta adresi]');
-    expect(i.kepAddress).toBe('[İşletme KEP adresi]');
+    expect(i.kepAddress).toBeNull();
     expect(i.professionalChamber).toBe('[Meslek odası]');
     expect(i.missing).toEqual([
       'İşletme türü (tacir ya da esnaf)',
@@ -141,14 +141,13 @@ describe('künye', () => {
       'VKN/TCKN',
       'Telefon',
       'E-posta',
-      'KEP adresi',
       'Meslek odası',
       'Adres',
     ]);
     const labels = imprintRows(i).map((r) => r.label);
-    // E-posta ve KEP zorunlu: yer tutucuyla gösterilir; isteğe bağlılar (vergi dairesi, MERSİS esnafta) gösterilmez
+    // E-posta zorunlu: yer tutucuyla gösterilir; KEP yalnız girildiyse, isteğe bağlılar (vergi dairesi, MERSİS esnafta) gösterilmez
     expect(labels).toContain('E-posta');
-    expect(labels).toContain('KEP adresi');
+    expect(labels).not.toContain('KEP adresi');
     expect(labels).not.toContain('Vergi dairesi');
     expect(labels).not.toContain('MERSİS no');
     expect(labels).not.toContain('İşletme türü');
@@ -293,7 +292,22 @@ describe('aydınlatma metni (08 §2.4-B)', () => {
     const empty = buildStoreLegalDocument('aydinlatma', store({ legal: { legalName: null, taxNo: null, address: null, phone: null, email: null, kepAddress: null }, branch: { address: null, phone: null } }));
     expect(empty.imprint.missing.length).toBeGreaterThan(0);
     expect(allText(empty)).toContain('[İşletme unvanı]');
-    expect(allText(empty)).toContain('[İşletme adresi] adresine, [İşletme e-posta adresi] e-posta adresine ya da [İşletme KEP adresi] KEP adresine');
+    expect(allText(empty)).toContain('[İşletme adresi] adresine ya da [İşletme e-posta adresi] e-posta adresine');
+  });
+
+  it("KEP'i olmayan ama başka eksiği olmayan esnafın dört belgesinde de köşeli parantez kalmaz", () => {
+    const s = store({ legal: { legalEntityKind: 'tradesman', mersisNo: null, kepAddress: null } });
+    expect(storeImprint(s).missing).toEqual([]);
+    for (const doc of STORE_LEGAL_DOCS) {
+      const text = legalDocumentPlainText(buildStoreLegalDocument(doc, s));
+      expect(text, doc).not.toContain('[');
+      expect(text, doc).not.toContain('KEP');
+    }
+  });
+
+  it('sipariş sayfasının çerezleri süreleriyle anlatılır', () => {
+    const text = allText(buildStoreLegalDocument('aydinlatma', store()));
+    expect(text).toMatch(/en çok 2 saat[\s\S]*Bu cihazda hatırla[\s\S]*90 gün[\s\S]*Bu cihazı unut/);
   });
 });
 

@@ -102,6 +102,8 @@ flowchart LR
 | Bildirim zili | Okunmamış sayısı | P-40 bildirim merkezi |
 | Kullanıcı | Ad; paylaşılan cihazda "PIN ile değiştir" | Hesap / PIN ekranı |
 
+- **Yapışkan alanda yalnız "şimdi bakın" uyarıları durur** (24.12.2026): yeni sipariş, iptal / iptal talebi / teslim edilemedi, ses kapalı, bağlantı, eski tarayıcı ve salt-okunur destek oturumu. Hesap bantları (DPA, künye, deneme, abonelik, destek erişimi, parola) sayfa akışındadır ve kaydırılınca gider. Kırmızı bant yalnız sipariş, ses ve bağlantı içindir; künye bandı sarı ve tek cümledir ("Künyenizde 3 eksik alan var"), liste işletme bilgileri sayfasındadır.
+
 ### 2.3 Rol bazlı ekran görünürlüğü
 
 Roller [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §4'ten. ✓ tam, ◐ kısıtlı (kısıt hücrede yazılı), — görünmez. İzinler API'de `authorize()` ile uygulanır; UI yalnız gizler (D06 §6.5).
@@ -320,6 +322,9 @@ Tarayıcılar sesli oynatmayı kullanıcı jesti olmadan engeller ve Wake Lock s
 - **Planlı sipariş şeridi [Faz 2]:** "Bugün 19.30 için 3 sipariş" (A05 P-LIVE-13).
 - **Telefon (dikey):** üstte durum sekmeleri "Yeni (2) · Hazırlanıyor (5) · Hazır/Yolda (3) · Tamam"; yeni sipariş geldiğinde "Yeni" sekmesi otomatik açılır ve titreşir (destekleyen cihazda).
 
+- **Dar ekran (1280 px altı, yatay tablet dahil; 24.12.2026):** sütunlar yan yana dizilmez. Üstte sayaçlı durum düğmeleri (Yeni, Onaylandı, Hazır, Yolda) hep görünür; seçilen durumun kartları gösterilir (768 px ve üstünde iki sıra). Yeni sipariş gelince "Yeni" açılır.
+- **Liste sınırı:** `new` ve `awaiting_customer` siparişler her zaman eksiksiz gelir; süreçteki siparişlerin en yeni 300'ü gelir. Daha eskisi varsa "Açık kalan siparişler" kutusu bunu söyler.
+
 ### 4.3 Tel kafes (tablet, yatay)
 
 ```
@@ -383,6 +388,8 @@ Zamanlamalar [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §10'daki **ka
 - Otomatik sesli arama (TTS) kanonik zincirde **yoktur**; ancak [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §10 güncellenirse [Faz 2]'de eklenebilir (§15 #21).
 
 - **"Gördüm" (sessize al):** karta dokunmak ya da banttaki "Gördüm" butonu o siparişin döngüsel sesini susturur ve ack kaydı (`order_acks`) oluşturur (D06 §7.4). Sipariş `new` kaldıkça 30 sn'de bir kısa hatırlatma tonu çalar; panel dışı eskalasyon **onay/ret olana kadar sürer** (görüldü ≠ onaylandı).
+- **Diğer uyarılar (24.12.2026):** müşteri iptal istedi, sipariş iptal oldu, kurye teslim edemedi. Her ekranda kırmızı bant + kısa ses; banda dokununca karta gidilir, "Gördüm" ile kapanır (sekme başına). Uyarı olaydan değil sipariş verisinden türetilir: bağlantı kopsa da kaybolmaz. İptal uyarısı 60 dakika geriye bakar; cihazın kendi yaptığı iptal uyarı olmaz.
+- **Mutfak ekranı:** onaylandıktan sonra iptal edilen sipariş 15 dakika boyunca, "Gördüm" denene kadar en üstte büyük "#1024 İPTAL, YAPMAYIN" kartı olarak durur.
 - **Ayrı sesler:** yeni sipariş (döngüsel), yetkili talebi (farklı ton), müşteri iptali / iptal talebi, olumsuz değerlendirme, planlı sipariş (kısa) (A05 §8.1). Ayarlarda her birinin testi var.
 - **Başka ekrandayken:** menü, sohbet veya ayar ekranında da kırmızı bant ve ses çalışır; banda dokununca ilgili karta gidilir.
 - **[Faz 2]** Planlı sipariş geldiğinde kısa ses çalar, hazırlık zamanında tam alarm yeniden kurulur; otomatik kabul açıksa zincir `ack` üzerine kurulur, görülmeyen sipariş yine eskale edilir (D06 §7.6, §13).
@@ -425,9 +432,10 @@ Zamanlamalar [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §10'daki **ka
 | `on_the_way` | **[Teslim edildi]** → `delivered` (ya da kurye kendi ekranından) | — | 5 sn |
 | `delivered`, `rejected`, `cancelled` | Birincil buton yok; ⋯ Yazdır (KOPYA), Detay | Aynı | — |
 
-- **5 sn geri al:** istemci aksiyonu 5 sn bekletir, alt şeritte "Hazır olarak işaretlendi · **[Geri al]**" görünür; süre dolunca API çağrılır. Böylece `delivered → on_the_way` gibi kanonik olmayan geçişe gerek kalmaz. Bağlantı yoksa buton pasiftir (§4.17).
+- **5 sn geri al:** istemci aksiyonu 5 sn bekletir, alt şeritte "Hazır olarak işaretlendi · **[Geri al]**" görünür; süre dolunca API çağrılır. Şerit panelin her sayfasındadır: başka sayfaya geçmek, sekmeyi kapatmak ya da çıkış yapmak bekleyen geçişi kaybettirmez (hemen gönderilir), yenileme sonrası kaldığı yerden sürer; gönderilemezse şerit kalır ve bağlantı gelince kendiliğinden gönderilir. Böylece `delivered → on_the_way` gibi kanonik olmayan geçişe gerek kalmaz. Bağlantı yoksa buton pasiftir (§4.17).
 - Her geçiş iyimser kilitle (`version`) gönderilir; çakışmada (409) kart güncel durumla yenilenir ve "Bu siparişi Elif az önce Hazır yaptı" gösterilir (D07 §1.9).
 - Müşteri mesajları durum geçişinin yan etkisidir; hangilerinin gideceği P-20 ayarındadır (§7.8).
+- **Açık kalan siparişler:** tahmini saatinin üzerinden 3 saatten çok geçmiş açık siparişler sütunlardan çıkar, üstteki "Açık kalan siparişler" kutusunda toplanır; tek tek ya da toplu "Teslim edildi" / "İptal et" ile kapatılır (`POST /panel/orders/close-stale`). Kendiliğinden kapanmaz; kapatırken müşteriye mesaj gitmez. "Teslim edildi" ödemeyi alınmış sayar ve ciroya yazar; onay penceresi bunu söyler. Tek seferde en çok 100 sipariş kapanır.
 
 ### 4.9 Onay sonrası iptal ve müşteri iptal talebi
 - **İşletme iptali** (`accepted` ve sonrası): ⋯ → **İptal et** → sebep çipleri → **onay penceresi** (geri alınamaz):
@@ -458,6 +466,8 @@ Zamanlamalar [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §10'daki **ka
 | [gri nokta] Kapalı | `closed` | Elle seçilmez; saatlerden ve özel günlerden hesaplanır | "Bugün kapalıyız" = `paused` bugün sonuna kadar [T] |
 
 - **Yoğunluk önerisi [T]:** "Yeni" sütununda ≥ 4 sipariş bekliyorsa ya da son 30 dk'da ortalama onay süresi > 2 dk ise panel kısa öneri çıkarır: "Yoğun moda geçilsin mi? (+15 dk)" [Evet] [Hayır].
+- **Yoğunluğun bitişi:** "Yoğun" seçilen sürenin sonunda, "bugün" seçildiyse o günün kapanışında biter (`branches.busy_until`); ertesi güne kalmaz.
+- **Gecikme bildiriminin sonucu:** panel yalnız gerçekten mesaj yazıldıysa "Müşteriye bildirildi" der; mesaj gidemiyorsa "Müşteriyi arayın" uyarısı çıkar.
 - **Kabul kriterleri (durdurma):** seçilen süre boyunca storefront checkout'u ve bot "sipariş alınmıyor" moduna geçer, sayaç gösterilir; süre bitince otomatik açılır ve panelde bildirim çıkar (A05 §4.3).
 
 ### 4.11 Sipariş detay çekmecesi (P-05)
@@ -473,10 +483,13 @@ Tablette sağdan açılır (kanban görünür kalır), telefonda tam ekran.
 | Ödeme | Yöntem, yemek kartı markası, para üstü ("500 TL'ye → 215 TL para üstü"), `payment_status` |
 | Kurye | Atanan kurye, çıkış saati; [Kurye değiştir] |
 | Zaman çizelgesi | Oluşturuldu 14.01 · Görüldü (Kasa tableti) 14.01 · Onaylandı (Elif, 30 dk) 14.02 · "Onaylandı" mesajı ✓✓ · Yazdırıldı · Yola çıktı (Burak) 14.31 … |
+| Sözleşme örneği | owner/manager/cashier: müşterinin onayladığı, sipariş anında saklanan ön bilgilendirme + sözleşme, alıcı bilgileriyle; yazdırılır (`/receipt/{id}/sozlesme`). Telefon siparişinde yoktur; eski siparişte "saklanmış örnek yok" yazar |
 | Mesaj durumu | Her durum mesajının teslim durumu; "WhatsApp'a ulaşılamadı" / "Pencere dışı, şablonla gönderildi" / "Bildirim kapalı (müşteri durdurdu)" |
 | Aksiyonlar | Birincil buton + Yazdır, Düzenle, Gecikme bildir, İptal et |
 
 ### 4.12 Sipariş düzenleme
+
+**Uygulanan (24.12.2026):** detay çekmecesinde **[Düzelt]**: adres satırı, adres tarifi, telefon, iç not, ödeme yöntemi ve para üstü (`new` → `on_the_way`). Kartta ve bugün teslim edilen siparişin detayında **[Farklı yöntemle ödendi]**: yalnız ödeme yöntemi, `delivered` sonrasında aynı iş günü. Uç: `PATCH /panel/orders/:id` (`version` zorunlu, `owner`/`manager`/`cashier`). Mahalle, bölge, ücret, haritadaki işaret, müşteri kaydı ve toplam değişmez; önceden kartla ödenen siparişte yöntem kilitlidir. Zaman çizelgesi hangi alanın değiştiğini yazar, içeriğini yazmaz; denetim kaydında telefon maskelidir. İç notu mutfak görmez, fişe basılmaz, sipariş notuyla birlikte 30 gün sonra silinir. **Kalem çıkarma henüz uygulanmadı** (ayrı iş).
 
 | Değişiklik | Hangi durumlarda | Müşteri etkisi | Faz |
 |---|---|---|---|
@@ -502,6 +515,12 @@ Kasiyer **[+ Telefon siparişi]** der; hedef: sık müşteride 60 sn'nin altınd
 | 5 Ödeme | Kapıda nakit (para üstü çipleri: Tam para / 200 / 500 / 1.000 / Diğer), kapıda kart, yemek kartı (yalnız kabul edilen markalar), kasada öde | — |
 | 6 Süre ve bildirim | Süre çipleri (varsayılan onay süresi); **"Müşteri WhatsApp'tan bilgilendirilmeyi kabul etti"** kutusu (varsayılan **işaretsiz**; yanında sorulacak cümle: "Siparişinizin durumunu WhatsApp'tan bildirelim mi?") | Kutu işaretsizse şablon gitmez (D02 §9.1) |
 | 7 Kaydet | **[Siparişi kaydet · 485,00 TL]** | Sipariş tek transaction'da `new` → `accepted` olur (alarm çalmaz); kanal `manual`, `verification_method = staff`; bildirim açıksa ayrı "alındı" gitmez, tek "onaylandı + takip linki" mesajı gider (pencere açıksa serbest mesaj, kapalıysa `siparis_onaylandi_v2` şablonu) |
+
+**Bölge seçimi (24.12.2026):** "Mahalle ya da bölge" tek listedir: mahalleler, yarıçap/harita bölgeleri (ad + ücret; istekte `zoneId`) ve "Listede yok / bölge dışı". Seçim yapılmadan "bölge dışı" uyarısı çıkmaz, teslimat ve toplam "—" görünür, kayıtta "Mahalle ya da bölge seçin." hatası verilir. İstisna kutusu yalnız "Listede yok" seçilince açılır.
+
+**Müşteri değişince (24.12.2026):** önceki müşteriden dolan ad ve adres silinir (yeni müşterinin adresi yoksa alanlar boş kalır), kasiyerin elle yazdığı adres korunur.
+
+**Telefon (24.12.2026):** cep ya da sabit hat kabul edilir; sabit hatta WhatsApp bildirimi seçilemez.
 
 **Özel teslimat ücreti girdisi (FAZ 2.5, adım 4):** tutar Türkçe yazımla okunur — "1.000" **bin liradır**, "1.250,50" bin iki yüz elli lira elli kuruştur; ayrıştırma repo'nun kendi `parseTlToKurus` yardımcısıyla yapılır (kendi `Number(...)` çevirimi yasak: `Number('1.000') === 1` olduğu için kasiyer 1.000 TL yazarken siparişe 1,00 TL ücret giriyordu). Alan boş bırakılırsa istisna **ücretsiz** kaydedilir. Geçersiz tutarda (harf, eksi, bozuk ayırıcı) alan hata gösterir ve **önizlemedeki teslimat ile toplam "—" olur**; düğmede uydurma bir toplam yazmaz. Düğme **pasifleşmez**: basıldığında ücret alanının hatası gösterilir ve sipariş oluşmaz, yani kasiyer bilmediği bir tutarı onaylamadan da çıkışsız kalmaz (B11 ile aynı ilke). Panelde üst sınır 10.000 TL'dir (kuruş toplamları `int4`; sınırsız serbest alan taşma yoludur) — bu sınır bugün **yalnız istemcide** uygulanır, `outOfZoneFeeKurus` sözleşmesi (`nonNegativeKurusSchema`) hâlâ üst sınırsızdır; sunucu tarafı sınır ayrı bir maddedir.
 
@@ -549,7 +568,7 @@ Kasiyer **[+ Telefon siparişi]** der; hedef: sık müşteride 60 sn'nin altınd
   - **Mutfak fişi:** büyük sipariş no, teslim türü, planlı saat, kalemler ve seçenekler, **ÇIKARILACAKLAR** büyük/kalın, notlar; **fiyat yok**, **kişisel veri yok** (müşteri adı, telefonu, adresi basılmaz).
   - **Kasa/kurye fişi:** + işletme adı, tarih, müşteri adı, **teslimat telefonu maskeli** (yalnız son 4 hane: "0 5•• ••• •• 12"), paket fişinde adres + adres tarifi tam, tutarlar, KDV dahil toplam, ödeme yöntemi ve para üstü, takip/harita QR'ı, **"Mali değeri yoktur"** (mali müşavir teyidi). Fiş pakete iliştirilip üçüncü kişilere ulaşabileceği için tam telefon basılmaz; kurye müşteriyi kurye görünümündeki [Müşteriyi ara] ile arar (§9.2).
   - Kural ve şablon: [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §7 "Fişte kişisel veri", [D06 §9.2](06-teknik-mimari.md). Logo, "Bir sonraki siparişinizi WhatsApp'tan verin" satırı ve KVKK kısa notu önerisi: [12](12-marka-tasarim-ve-kullanilabilirlik.md) §7.4.
-- **Ne zaman:** ayara göre "Onaylanınca yazdırma penceresini otomatik aç" (varsayılan açık) veya elle ⋯ → Yazdır. Yeniden baskıda **"KOPYA"** ibaresi.
+- **Ne zaman:** ayara göre "Onaylanınca yazdırma penceresini otomatik aç" (varsayılan açık; telefonda cihaz seçimi yapılana kadar kapalı) veya elle ⋯ → Yazdır. "Onaylı olarak kaydet" denen telefon siparişinde de aynı fişler açılır. Bilgisayarda fiş penceresi baskı bitince kendiliğinden kapanır. Yeniden baskıda **"KOPYA"** ibaresi.
 - **Diyalogsuz yazdırma:** Chrome `--kiosk-printing` kısayolu kurulum rehberinde adım adım (teyit edilmeli).
 - **Ayarlar (P-22):** kağıt genişliği, hangi fişler, kopya sayısı, yazı boyutu (Normal/Büyük), **[Test fişi yazdır]** (Türkçe karakter kontrol satırı: "ĞÜŞİÖÇ ğüşıöç").
 - **[Faz 2]** Android/Sunmi uygulamasında ve Windows ajanında **otomatik sessiz baskı**, yazıcı yönlendirme (mutfak/bar/kasa), yazıcı hatası uyarısı: "Yazıcı hatası: kağıt bitti olabilir. [Tekrar bas]" (D06 §9.4–9.5). **[Faz 3]** Star CloudPRNT.
@@ -557,7 +576,7 @@ Kasiyer **[+ Telefon siparişi]** der; hedef: sık müşteride 60 sn'nin altınd
 ### 4.15 Kurye atama
 - **[Yola çıkar]** veya ⋯ → **Kurye ata** alt sayfası: kurye listesi (ad, durum: [yeşil nokta] Müsait / [paket servis ikonu] Yolda · 2 sipariş / [gri nokta] Pasif), seçenekler:
   - **Ata ve yola çıkar:** sipariş hemen `on_the_way`; müşteriye "Yolda" mesajı (kurye adı ayara göre).
-  - **Yalnız ata:** sipariş durumunu değiştirmez; kurye K-02'de görür ve kendisi "Yola çıktım" der (push bildirimi gider).
+  - **Yalnız ata:** sipariş durumunu değiştirmez; kurye K-02'de görür ve kendisi "Yola çıktım" der ("Yeni teslimat #1051" push bildirimi gider; müşteri adı, telefonu ve adresi yazmaz).
   - **Kuryesiz / kendim götürüyorum:** `on_the_way`, kurye adı yerine işletme adı.
 - Birden çok siparişi aynı turda götürme ve sıra önerisi **[Faz 2]** (A05 P-CUR-04).
 - Kurye telefonu müşteriye paylaşılmaz; varsayılan olarak işletme telefonu verilir (A05 M09 notu).
@@ -688,6 +707,7 @@ Kurallar [12](12-marka-tasarim-ve-kullanilabilirlik.md) §11.1'dedir; burada can
 | KDV oranı | Varsayılan %10 (restoran hizmeti; mali müşavir teyidi); ürün bazında değişir |
 | Porsiyon / gramaj | Opsiyonel metin ("200 gr", "1,5 porsiyon") |
 | Alerjen etiketleri | 14 ana alerjen çipi (gluten, süt, yumurta, fıstık, susam…); ürün özelliğidir, müşteri verisi değildir |
+| Alerjen beyanı | Üç hâl: işaretli liste, "Alerjen içermez" beyanı ya da boş (bildirilmedi). Boş bırakılan ürün vitrinde "girilmemiş" yazar, "yok" yazmaz |
 | Görsel | Opsiyonel; yükleme, kare kırpma, otomatik küçültme (WebP/AVIF); yoksa kategori ikonu |
 | Seçenek grupları | Kütüphaneden bağla; sıralama |
 | Satış durumu | Satışta / Bugün tükendi / Süresiz kapalı |
@@ -695,6 +715,8 @@ Kurallar [12](12-marka-tasarim-ve-kullanilabilirlik.md) §11.1'dedir; burada can
 | WhatsApp'ta satılamaz | Bayrak + sebep (`alcohol`, `tobacco`, `pharma`, `hazardous`, `other`) (§6.8) |
 
 ### 6.3 Seçenek grupları (P-11)
+
+- **Alkol/tütün seçeneği:** adı (ya da grubunun adı) yasak ürün kelimesine uyan seçenek kendiliğinden "internetten satılamaz" olur, vitrinde ve telefon siparişinde görünmez. Yanlışsa işletme sebep yazarak açar (denetim kaydı). Zorunlu grupta satılabilir seçenek kalmazsa panel uyarır; ürün vitrinde "tükendi" görünür. Daha önce eklenmiş şüpheli **ürünler** otomatik kapatılmaz, "Denetleyin" rozetiyle gösterilir.
 - Grup: ad, tür (**tek seçim** / **çoklu seçim**), **min**, **max**, zorunlu (min ≥ 1), seçenekler (ad, fiyat farkı ±, varsayılan, tükendi).
 - Hazır şablonlar: Porsiyon (1/1), Ekmek (1/1), Ekstralar (0/5), **Çıkarılacaklar** (0/10, fiyat 0, fişte büyük harf), Acı (0/1), Menü içeceği (1/1) (A05 §3.5).
 - Bir grup birden çok ürüne bağlanır; grupta yapılan değişiklik bağlı tüm ürünlere yansır ("Bu grup 12 üründe kullanılıyor").
@@ -715,7 +737,7 @@ Enflasyon ortamında esnafın paneli her gün açmasının ikinci nedeni (A05 §
 3. **Yuvarlama:** Yok / 0,50 / 1 / 5 / 10 TL; yukarı veya en yakın.
 4. **Önizleme tablosu:** ürün, eski fiyat, yeni fiyat, fark; filtre "Yalnız değişenler". Uyarılar: 0 veya negatif fiyat engellenir; %50'yi aşan değişimde ikinci onay.
 5. **[Uygula]** → tek işlem; her değişiklik fiyat geçmişine yazılır; audit log.
-6. **Geri al:** 24 saat içinde tek tuşla ("Son toplu değişikliği geri al · 142 ürün"). Arada elle değiştirilen ürünler geri alınmaz ve listede gösterilir.
+6. **Geri al:** 24 saat içinde tek tuşla ("Son toplu değişikliği geri al · 142 ürün"). Bant sunucudaki son işlemden çizilir: sayfadan çıkınca ya da başka cihazda da görünür. Arada elle değiştirilen ürünler geri alınmaz, kaç ürüne dokunulmadığı söylenir.
 - Aktif sepetlerde fiyat değiştiyse storefront checkout'ta "Fiyatlar güncellendi" uyarısı çıkar (A05 §4.3).
 - Fiyat geçmişi, ileride üstü çizili fiyatın "son 30 günün en düşük fiyatı" kuralıyla otomatik hesaplanmasına veri sağlar **[Faz 2]** ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.5).
 
@@ -771,7 +793,7 @@ Enflasyon ortamında esnafın paneli her gün açmasının ikinci nedeni (A05 §
 | P-28 Yasal metinler ve KVKK | Metinler, saklama ayarı, başvuru kutusu, veri dışa aktarma | owner, manager | 1 |
 | P-29 Denetim kaydı | Kim, neyi, ne zaman değiştirdi | owner, manager (şube) | 1 |
 
-Salt-okunur abonelik modunda (G+10) menü, fiyat, ayar, bölge, personel ekranları kilitlenir; sipariş alma, onay, durum, sohbet, tükendi ve yazdırma açık kalır ([08](08-mevzuat-kvkk-odeme-fatura.md) §6.3). Kilitli ekranda bant: "Ödemeniz alınamadı. Siparişleriniz alınmaya devam ediyor; ayarlar kilitli. [Ödeme yap]".
+Salt-okunur abonelik modunda (G+10 ya da deneme bitişi + 3 gün) **online sipariş alma durur** (00 §9); menü, fiyat, ayar, bölge, personel ve telefon siparişi kaydı kilitlenir. Alınmış siparişlerin onayı, durumu, sohbet, tükendi, yazdırma ve dışa aktarma açık kalır ([08](08-mevzuat-kvkk-odeme-fatura.md) §6.3). Bant metinleri tek yerdedir: `apps/web/lib/panel-bands.ts`; sahibe "Aboneliği aç" bağlantısı verir, öteki rollere işletme sahibine haber vermelerini söyler.
 
 ### 7.2 İşletme bilgileri ve künye (P-26)
 - Görünen ad, logo, kapak görseli, kısa tanıtım, müşteriye gösterilen telefon, şube adresi (harita pini + yazılı), gel-al tarifi.
@@ -782,7 +804,7 @@ Salt-okunur abonelik modunda (G+10) menü, fiyat, ayar, bölge, personel ekranla
   - Boyut yetersizse yükleme reddedilmez; "Bu görsel bulanık görünebilir" uyarısı çıkar. Önizleme telefon çerçevesinde gösterilir ([Müşteri gibi gör], §6.9).
   - Tek şubeli işletmede marka alanları işletme düzeyindedir. Şube bazında farklı logo ve renk çoklu şubeyle **[Faz 2]** gelir ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §7 "Storefront imzası").
   - Storefront altbilgisindeki ~~"Altyapı: Yemek Gelsin" imzası~~ işletmeci beyanı ("Bu sayfa {İşletme} tarafından işletilir; Yemek Gelsin yalnız yazılım altyapısı sağlar."; [00](00-kararlar-ve-sozluk.md) §7, §12a madde 11; uygulandı O3) işletme ayarıyla kaldırılamaz ([03](03-musteri-deneyimi-ve-storefront.md) §4.0).
-- **Künye** (6563 m.3; [00](00-kararlar-ve-sozluk.md) §9 "İşletme künyesi"): işletme türü (çip: tacir / esnaf), unvan (tacir) ya da ad-soyad (esnaf), VKN/TCKN, vergi dairesi, MERSİS no (tacirde zorunlu), adres, **e-posta (zorunlu)**, **KEP adresi**, **meslek odası**; isteğe bağlı davranış kuralları bağlantısı (https) ve gıda işletmesi kayıt/onay no. Eksik zorunlu alan varsa Kapı 1 açılmaz (storefront yayına alınmaz) ve formun üstünde eksikler listelenir; vitrini zaten açık işletmede sipariş kesilmez, panelin üstünde kırmızı "Künyeniz eksik" bandı durur ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.7).
+- **Künye** (6563 m.3; [00](00-kararlar-ve-sozluk.md) §9 "İşletme künyesi"): işletme türü (çip: tacir / esnaf), unvan (tacir) ya da ad-soyad (esnaf), VKN/TCKN, vergi dairesi, MERSİS no (tacirde zorunlu), adres, **e-posta (zorunlu)**, **KEP adresi** (eksikse uyarı, yayını durdurmaz; 24.12.2026), **meslek odası**; isteğe bağlı davranış kuralları bağlantısı (https) ve gıda işletmesi kayıt/onay no. Eksik zorunlu alan varsa Kapı 1 açılmaz (storefront yayına alınmaz) ve formun üstünde eksikler listelenir; vitrini zaten açık işletmede sipariş kesilmez, panelin üstünde kırmızı "Künyeniz eksik" bandı durur (yalnız KEP eksikse bant sarıdır) ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.7).
 - **ETBİS kaydı rehberi** (`/panel/ayarlar/etbis`, owner/manager): web siparişi alan işletmenin ETBİS'e kaydolma yükümlülüğünü sade Türkçe anlatır, formda sorulan bilgileri (vitrin adresi, altyapı sağlayıcı "Yemek Gelsin", sunucu ülkesi, ödeme yöntemleri, künye) kopyala düğmeleriyle verir ve kaydı işletme adına yapmadığımızı açıkça yazar. ETBİS'in verdiği doğrulama kodu yapıştırılır; yalnız doğrulama kimliği saklanır, rozet vitrinde bizim ürettiğimiz bağlantıyla görünür ([08](08-mevzuat-kvkk-odeme-fatura.md) §4.3).
 - **Slug** değişikliği uyarılı: "Adresiniz değişecek; basılı QR'lar eski adrese yönlenir (30 gün yönlendirme) ve WhatsApp şablonları yeniden onaya girer" (D02 §5.1) [T].
 
@@ -889,15 +911,16 @@ Salt-okunur abonelik modunda (G+10) menü, fiyat, ayar, bölge, personel ekranla
 - `manager` kartı salt okunur görür; aksiyonlar `owner`'dadır. [Bağlantıyı kaldır] onay penceresi ister ve taze oturum gerektirir.
 
 ### 7.13 Abonelik ve faturalar (P-27)
+> **Uygulanan (24.12.2026; `/panel/ayarlar/abonelik`, yalnız `owner`; [00](00-kararlar-ve-sozluk.md) §9 "Abonelik yaşam döngüsü"):** durum ve kesin gün; SMS kullanımı (kanal açıksa); aylık / yıllık peşin seçimi ve paketlerin KDV hariç + dahil tutarı; paket talebi (tutar, yenileme kuralı ve koşullar onaylanır, ücret doğurmaz); kayıtlı ödemeler; iki adımlı iptal ("İptal edince ne olur?" → "Aboneliği iptal ediyor musunuz?") ve dönem sonuna kadar "İptalden vazgeç"; iptal beklerken paket seçmek iptal talebini geri alır, onay ekranı bunu söyler. Ödeme ekranı, kart ve IBAN yoktur: ödeme bilgisi yazılı gönderilir. Aşağıdaki kart, "Havale ile öde" ve yeniden deneme bantları PSP bağlanınca geçerli olur.
 - **[Faz 1]** Plan adı, durum (Deneme · 9 gün kaldı / Pilot · 3 ay ücretsiz / Kurucu üye · %30 indirim oranı, 12 ay; liste fiyatı TÜFE ile güncellenebilir), liste fiyatı KDV hariç ve dahil, "Paket seç" (Faz 1'de havale/EFT veya ekip üzerinden), fatura profili (unvan, VKN/TCKN, vergi dairesi, adres, fatura e-postası), **SMS kotası göstergesi** ("Bu ay SMS: 64 / 100 · Esnaf"; Esnaf 100, Pro 300, Zincir şube başına 300 SMS/ay; [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §4; bu dokümanda §3.6).
 - **[Faz 2]** Ek SMS paketi satın alma (kota aşımında).
 - **[Faz 2]** Kartla otomatik ödeme, fatura listesi ve indirme (e-Arşiv/e-Fatura, Paraşüt), plan değişikliği (kıst hesap), ödeme bilgisi güncelleme.
 - **Deneme bitişi** ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §9): 14. günden sonra plan seçilmediyse **3 gün uyarı bandı** ("Deneme süreniz bitti. 3 gün içinde paket seçmezseniz online sipariş alma durur.") → `trial_ends_at` + 3 gün dolunca aşama **`read_only`** olur (`cron.trial_watch`): storefront ve bot "şu an online sipariş alınmıyor, lütfen arayın" moduna geçer, panel ve geçmiş okunabilir kalır, menü/ayar/personel düzenleme **ve telefon siparişi kaydı** kapanır (§4.13) → 90 gün içinde plan seçilirse veriler aynen döner, sonra silinir.
-- **Dunning bantları** ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §9, [08](08-mevzuat-kvkk-odeme-fatura.md) §6.3): G (ödeme günü) ve G+1/G+3 yeniden denemelerinde sarı "Kartınızı güncelleyin", G+7 (son yeniden deneme) kırmızı + "Havale ile öde" referans kodu, **G+10 salt-okunur** ("Online sipariş alma durdu. Ödeme yapınca dakikalar içinde açılır." — `read_only`, panel okunur kalır), **G+21 askı** (`suspended`, panel de kapanır), G+45 kapanış ön bildirimi (hesap G+75'te kapanır): panelde yalnız "Öde ve devam et" + "Verilerimi dışa aktar" (30 günlük dışa aktarma penceresi), **G+75** hesap kapatma ve veri silme süreci.
+- **Dunning bantları** ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §9, [08](08-mevzuat-kvkk-odeme-fatura.md) §6.3): G (ödeme günü) ve G+1/G+3 yeniden denemelerinde sarı "Kartınızı güncelleyin", G+7 (son yeniden deneme) kırmızı + "Havale ile öde" referans kodu, **G+10 salt-okunur** ("Online sipariş alma durdu. Ödeme yapınca dakikalar içinde açılır." — `read_only`, panel okunur kalır), **G+21 askı** (`suspended`, panel salt-okunur kalır), G+45 kapanış ön bildirimi (hesap G+75'te kapanır): panelde yalnız "Öde ve devam et" + "Verilerimi dışa aktar" (30 günlük dışa aktarma penceresi), **G+75** hesap kapatma ve veri silme süreci.
 
 ### 7.14 Yasal metinler, KVKK ve veri (P-28)
 - **İşletme adına metinler** (otomatik üretilir, işletme bilgileriyle dolar, önizlenir): son müşteri aydınlatma metni, ön bilgilendirme formu, mesafeli satış sözleşmesi şablonu, **işlem rehberi** (`/s/<slug>/yasal/islem-rehberi`, 12.12.2026; dördüncü yasal sayfa) ve künye (vitrin ile takip sayfasında "İletişim" bölümü + "Talep ve şikâyet" kutusu). Sürüm ve yayın tarihi görünür ([08](08-mevzuat-kvkk-odeme-fatura.md) §7.4).
-- **Bizimle sözleşmeler:** kabul edilen abonelik sözleşmesi, DPA ve alt işleyen listesi, sürüm, kabul tarihi, kabul eden kullanıcı; yeni sürümde click-wrap. *Uygulanan (11.12.2026):* yürürlükteki sürüm için DPA kabulü yoksa `owner`'a panelde kapatılamayan bant ("Metni oku", "Okudum, kabul ediyorum"; `POST /panel/legal/dpa/accept`, yalnız kişisel oturum, destek görünümü kabul edemez). Sözleşme listesi ekranı ve panelden abonelik iptali düğmesi henüz yoktur (iptal e-postayla geçerli fesih bildirimidir; 08 §7.4).
+- **Bizimle sözleşmeler:** kabul edilen abonelik sözleşmesi, DPA ve alt işleyen listesi, sürüm, kabul tarihi, kabul eden kullanıcı; yeni sürümde click-wrap. *Uygulanan (11.12.2026):* yürürlükteki sürüm için DPA kabulü yoksa `owner`'a panelde kapatılamayan bant ("Metni oku", "Okudum, kabul ediyorum"; `POST /panel/legal/dpa/accept`, yalnız kişisel oturum, destek görünümü kabul edemez). Sözleşme listesi ekranı henüz yoktur. İptal panelden ya da kayıtlı e-postadan yapılır (08 §7.4).
 - **Müşteri verisi saklama süresi:** hareketsiz müşteri anonimleştirme süresi 6–24 ay (varsayılan 24) ([08](08-mevzuat-kvkk-odeme-fatura.md) §2.8 satır 6); değişiklik audit log'a.
 - **KVKK başvuru kutusu:** başvuru kaydı (tarih, kanal, talep türü, müşteri, **son tarih = başvuru + 30 gün**, durum); son tarihe 7 gün kala uyarı; müşteri profilindeki işlemlere bağlantı ([08](08-mevzuat-kvkk-odeme-fatura.md) §2.10). Storefront'tan self-servis başvuru **[Faz 2]**.
 - **İşletme verisini dışa aktar:** menü, müşteriler, siparişler, sohbet meta verisi (JSON + CSV); `owner`, taze oturum. Hesap kapanışından önceki 30 günlük dışa aktarma penceresi (dunning G+45 → G+75, §7.13) bu butonla kullanılır. (Tek müşteriye ait KVKK dışa aktarma/silme talepleri bundan ayrıdır: P-31'de `owner` ve `manager`, [00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §4.)
@@ -942,7 +965,8 @@ Salt-okunur abonelik modunda (G+10) menü, fiyat, ayar, bölge, personel ekranla
 
 ### 9.1 Giriş (K-01)
 - `owner`/`manager` P-24'ten **[Giriş linki gönder]** der; kurye telefonuna platform WhatsApp şablonu (yoksa SMS) ile `panel.yemekgelsin.net/kurye/giris?t=…` gelir. Link tek kullanımlıktır ve 15 dk içinde açılmalıdır (D06 §6.4); açılan kurye oturumu **12 saat** (vardiya) sürer ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §4). Süre dolunca kurye ekranında "Oturum süreniz doldu. İşletmenizden yeni giriş linki isteyin." yazar. Şifre yok.
-- Kurye görünümü SSE kullanmaz: 30 sn yoklama + atamada Web Push. İlk açılışta "Bildirimlere izin ver" ve "Ana ekrana ekle" rehberi.
+- Kurye görünümü SSE kullanmaz: 30 sn yoklama + atamada Web Push. Bildirim açık değilse ekranda "Bildirimleri aç" kutusu durur (izin yalnız bu dokunuşta istenir). Ekran açıkken yeni sipariş düşerse kısa ses ve titreşim verir. iPhone/iPad'de ana ekrana eklenmemiş sayfada bildirim yoktur, kutu gösterilmez.
+- Bağlantı zayıfken giriş bağlantısı açılamazsa ekran aynı kodla "Tekrar dene" sunar; kod yalnız sunucu kabul edince tükenir.
 
 ### 9.2 Atanan siparişler (K-02) ve detay (K-03)
 
@@ -953,7 +977,7 @@ Salt-okunur abonelik modunda (G+10) menü, fiyat, ayar, bölge, personel ekranla
 │ #1051 · Caferağa             │     │ No 12 · Kat 3 · Daire 7      │
 │ NAKİT 285 TL · 500'e 215 üstü│     │ Tarif: Eczanenin üstü,       │
 │ Hazır · Sizi bekliyor        │     │        zile 2 kez basın      │
-│ [       YOLA ÇIKTIM        ] │     │ [Google] [Yandex] [Apple]    │
+│ [       YOLA ÇIKTIM        ] │     │ [       Haritada aç        ] │
 ├──────────────────────────────┤     │ [    Müşteriyi ara    ]      │
 │ #1049 · Moda                 │     │ 2× Tavuk Dürüm · 1× Ayran    │
 │ KAPIDA KART 520 TL           │     │ Tahsil: 285,00 TL · NAKİT    │
@@ -964,7 +988,7 @@ Salt-okunur abonelik modunda (G+10) menü, fiyat, ayar, bölge, personel ekranla
 ```
 
 - **Liste:** yalnız kendine atanan açık siparişler; kart: no, mahalle, ödeme tipi + tahsil edilecek tutar + para üstü, durum, birincil buton.
-- **Detay:** tam adres + kat/daire + **adres tarifi** (vurgulu), **navigasyon** (Google Maps / Yandex / Apple Haritalar derin linki; koordinat varsa koordinatla), **[Müşteriyi ara]** (teslimat telefonu), kalemler (fiyatsız liste + toplam tahsilat), ödeme tipi büyük harfle (NAKİT / KART / MULTINET), sipariş notu.
+- **Detay:** tam adres + kat/daire + **adres tarifi** (vurgulu), **"Haritada aç"** (Google Haritalar; koordinat varsa koordinatla, yoksa mahalle + adres + şubenin ilçesi ve ili. Adres başka harita sağlayıcısına gitmez: her sağlayıcı aydınlatma metninde yazılı olmalıdır, 08 §2.4), **[Müşteriyi ara]** (teslimat telefonu), kalemler (fiyatsız liste + toplam tahsilat), ödeme tipi büyük harfle (NAKİT / KART / MULTINET), sipariş notu.
 - **Yola çıktım** → `on_the_way`; müşteriye "Yolda" mesajı (kurye adıyla). **Teslim ettim** → `delivered`; ödeme alt sayfası: "285 TL nakit alındı ✓" (varsayılan) / "Farklı yöntemle ödendi" (kart / yemek kartı markası) → `payment_status = paid`. Değerlendirme mesajı tetiklenir.
 - **Uygulama notu (ödeme yöntemi, denetim H10/H11):** "Farklı yöntemle" seçenekleri sunucudan gelir (`allowedPaymentMethods`) ve yalnız **şubede açık** + **kapıda tahsil edilen** üç yöntemdir: kapıda nakit, kapıda kart, kapıda yemek kartı (markası zorunlu ve işletmenin kabul ettiği markalardan). `online_card` (önceden ödenmiş) ve `pay_at_counter` (kasada) kurye ekranında çıkmaz, uç nokta da kabul etmez; bu yöntemlerle verilen siparişin yöntemi kapıda **değiştirilemez** (422 `payment_method_locked`) — böyle siparişte `allowedPaymentMethods` boş döner, yani ekran reddedilecek bir seçenek hiç önermez. Yöntem değişirse eski değer `order_events.payment_method_changed` olayına (eski→yeni, kim, ne zaman) yazılır — işletmenin tahsilat kaydı sessizce değişmez; gün sonu kasa raporunun kurye kırılımı (§11.1) bu olayla denetlenir.
 - **Uygulama notu ("Geri al", §4.8 ile aynı):** "Teslim ettim" onayından sonra ekranın altında **5 sn** "Geri al" şeridi çıkar; istek ancak süre dolunca gönderilir. Bu yüzden yanlışlıkla basılan teslimde müşteriye mesaj gitmez ve ödeme "alındı" yazılmaz.
@@ -980,6 +1004,7 @@ Salt-okunur abonelik modunda (G+10) menü, fiyat, ayar, bölge, personel ekranla
 - Kurye hesap kapatma (aynı fazda): kasiyer "Nakit teslim alındı" işaretler, fark varsa not; tur (çoklu sipariş) ve sıra önerisi.
 
 ### 9.4 Çevrimdışı davranış
+- **Uygulama notu:** "Yola çıktım", "Teslim ettim" ve "Teslim edilemedi" her zaman önce telefonun `localStorage` kuyruğuna yazılır (işletme + kurye başına; içinde müşteri adı, telefonu, adresi yoktur), sonra gönderilir. Aynı siparişin işlemleri sırayla gider. Yalnız 2xx'te silinir; ağ hatası, 5xx, 429 ve kapanmış oturumda durur ve açılışta, bağlantı gelince, ekrana dönünce ve her yoklamada yeniden denenir; 404/409/422'de silinir ve nedeni kartta kalır. `occurredAt` düğmeye basılan andır; sunucu en çok 12 saat geriye ve sipariş zaman çizgisine sıkıştırır. Yoklama başarısız olursa eldeki liste ekranda kalır, üstünde "Bağlantı yok · son güncelleme 13.00" yazar.
 - Kurye aksiyonları çevrimdışıyken **kuyruğa alınır** (gerçekleşme zamanıyla), bağlantı gelince gönderilir; ekranda "Gönderilmeyi bekliyor (1)" rozeti. Çakışmada (sipariş bu arada iptal edildi) kurye "Bu sipariş iptal edildi" görür (A05 §4.3).
 
 ### 9.5 Faz 3: Kurye uygulaması
@@ -1021,7 +1046,7 @@ Expo tabanlı native uygulama: arka plan konum, müşteriye canlı konum ve "kur
 ## 11. Raporlar
 
 ### 11.1 Gün sonu kasa özeti (P-32) **[Faz 1]**
-- İş günü seçimi (gece yarısını geçen işletmede `business_day_cutoff`).
+- İş günü seçimi (gece yarısını geçen işletmede `business_day_cutoff`, varsayılan 05.00, Ayarlar → Şube): 01.30'daki sipariş önceki iş gününe yazılır; gün sonu, raporlar ve dışa aktarma aynı sınırı kullanır.
 - Kartlar: teslim edilen sipariş sayısı, **ciro (KDV dahil)**, ortalama sepet, teslimat ücreti toplamı, ret ve iptal sayısı/tutarı (sebep kırılımıyla).
 - **Ödeme yöntemine göre:** kapıda nakit, kapıda kart, yemek kartı (marka bazında), kasada; [Faz 2] online kart.
 - **Kurye bazında:** teslimat sayısı, nakit tahsilat, kart, yemek kartı. Faz 1'de kuryenin gün sonu nakit teslimi kasada bu kırılımla kontrol edilir (K-04 Faz 2, §9.3).
@@ -1295,7 +1320,8 @@ Toplam: Faz 1'de 41 panel + 3 kurye ekranı; Faz 2'de 6 yeni panel ekranı (P-42
 | Boş durum (sohbet, WhatsApp'sız) | "WhatsApp bağlanınca sohbetler burada görünecek. [WhatsApp'ı bağla]" |
 | Müşteri notu yardımı | "Örn: acısız sever. Sağlık bilgisi (alerji, hastalık) yazmayın." |
 | Telefon siparişi bildirimi | "Müşteri WhatsApp'tan bilgilendirilmeyi kabul etti" · "Sorun: 'Siparişinizin durumunu WhatsApp'tan bildirelim mi?'" |
-| Salt-okunur | "Ödemeniz alınamadı. Siparişleriniz alınmaya devam ediyor; ayarlar kilitli. [Ödeme yap]" |
+| Ödeme gecikti (`past_due`) | Ödemenin ulaşmadığı ve online siparişin duracağı **kesin gün** (`apps/web/lib/panel-bands.ts`) |
+| Salt-okunur | Online sipariş almanın **durduğu**, geçmişin ve dışa aktarmanın açık olduğu; sahibe abonelik sayfası bağlantısı |
 | Askı | "Online sipariş alma durdu. Ödeme yapınca dakikalar içinde açılır. [Ödeme yap]" |
 | Deneme bitti | "Deneme süreniz bitti. 3 gün içinde paket seçmezseniz online sipariş alma durur. [Paketimi seç]" |
 | SMS kotası | "Bu ay SMS: {kullanilan} / {kota}" · "SMS kotanızın %80'i kullanıldı. WhatsApp'ı bağlayarak SMS ihtiyacını azaltabilirsiniz." · "Bu ayki SMS kotanız doldu. [Ayrıntılar]" |

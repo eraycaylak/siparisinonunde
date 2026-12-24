@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { FAQ } from './faq';
+import * as plans from './plans';
 
 describe('FAQ', () => {
   it('"baska-dukkan" maddesi yok; hiçbir soru/cevap aynı numarada başka dükkanlar ya da dükkan listesi anlatmaz', () => {
@@ -10,6 +11,14 @@ describe('FAQ', () => {
     for (const f of FAQ) {
       expect(`${f.q} ${f.a}`, f.id).not.toMatch(/başka dükkan|aynı numarada|dükkan listesi|dükkanlar” der/i);
     }
+  });
+
+  it('doğrulanamayan KVKK uygunluğu iddia edilmez (aktarım sözleşmesi imzalanıp bildirilmeden)', () => {
+    const texts = [...FAQ.map((f) => `${f.q} ${f.a}`), JSON.stringify(plans)];
+    for (const t of texts) for (const sentence of t.split(/[.!?;]\s/)) expect(sentence).not.toMatch(/(?=.*KVKK)(?=.*uy(gun|um))/i);
+    const data = FAQ.find((f) => f.id === 'veriler')!.a;
+    expect(data).toContain('yurt dışında');
+    expect(data).toContain('hazırlanıyor');
   });
 
   it('kimlikler tekil', () => {

@@ -55,6 +55,8 @@ export type SupportAccessNoticesResponse = z.infer<typeof supportAccessNoticesRe
 export const adminPasswordResetRequestSchema = z.object({
   /** Gerekçe zorunlu (05 §A.1 #6); denetim kaydına yazılır. */
   reason: adminReasonSchema,
+  /** Hesap başka işletmelerde de etkinse ayrıca onaylanır: parola hepsinde değişir (yoksa 409 `shared_account_confirm`). */
+  confirmOtherTenants: z.boolean().optional(),
 });
 export type AdminPasswordResetRequest = z.input<typeof adminPasswordResetRequestSchema>;
 

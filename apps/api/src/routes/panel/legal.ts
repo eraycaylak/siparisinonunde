@@ -1,6 +1,7 @@
 // İşletmenin sözleşme kabulleri (00 §9 "DPA kabul kaydı"; 08 §2.2, §7.4; 14 §6.3).
 // GET  /panel/legal/dpa         → işletmenin DPA durumu + bu oturum kabul edebilir mi (yalnız owner)
-// POST /panel/legal/dpa/accept  → yürürlükteki sürümü kabul (yalnız owner, kişisel oturum; denetim kaydı)
+// POST /panel/legal/dpa/accept  → yürürlükteki sürümü kabul (yalnız owner, kişisel oturum; denetim kaydı).
+//   `acceptTerms: true` ise kullanım koşulları (`abonelik`) satırı da yazılır (ekran iki belgeyi birlikte gösterir)
 //
 // Tenant yalıtımı: işletme kimliği yalnız oturumdan (`request.auth.tenantId`) gelir; gövdede tenant alanı yoktur
 // (bilinmeyen alanlar atılır). Başka işletmede owner olmayan kullanıcı o işletmeye geçse bile 403 alır.
@@ -12,6 +13,7 @@ import { conflict, forbidden } from '../../lib/errors';
 import { clientIp } from '../../lib/rate-limit';
 import { requireTenantRole, tenantAuth } from '../../plugins/auth';
 import { acceptDpa, loadDpaStatus } from '../../services/legal/acceptances';
+import { upcomingLegalChange } from '../../services/legal/notices';
 
 const OWNER_ONLY = ['owner'] as const;
 
@@ -22,7 +24,7 @@ const panelLegalRoutes: FastifyPluginAsyncZod = async (app) => {
     async (request) => {
       const auth = tenantAuth(request);
       const status = await loadDpaStatus(app.db, auth.tenantId);
-      return { ...status, canAccept: auth.session.kind === 'user' && !auth.readOnly };
+      return { ...status, canAccept: auth.session.kind === 'user' && !auth.readOnly, upcoming: await upcomingLegalChange(app.db, auth.tenantId, status) };
     },
   );
 
@@ -48,8 +50,9 @@ const panelLegalRoutes: FastifyPluginAsyncZod = async (app) => {
         ip: clientIp(request),
         userAgent: typeof ua === 'string' ? ua : null,
         version: LEGAL_DOCUMENT_VERSION,
+        alsoTerms: request.body.acceptTerms === true,
       });
-      return { ...status, canAccept: true };
+      return { ...status, canAccept: true, upcoming: null };
     },
   );
 };

@@ -12,6 +12,8 @@ export interface SetupReminderData {
   /** Kalan işler, yapılacağı sırayla; `missing`: o adımda eksik alanlar */
   remaining: readonly { code: SetupGuideCode; missing: readonly string[] }[];
   trialEndsAt: Date | null;
+  /** KEP adresi girilmedi: yayını bekletmez, ama hatırlatılır (00 §9 "İşletme künyesi") */
+  kepMissing?: boolean;
 }
 
 export function setupReminderEmail(d: SetupReminderData): EmailContent {
@@ -44,6 +46,18 @@ export function setupReminderEmail(d: SetupReminderData): EmailContent {
       { kind: 'button', label: 'Kuruluma devam et', href: setup },
       { kind: 'steps', items: steps },
       ...(d.trialEndsAt ? [{ kind: 'p' as const, text: `Deneme süreniz ${dateTR(d.trialEndsAt)} günü biter.` }] : []),
+      ...(d.kepMissing
+        ? [
+            {
+              kind: 'note' as const,
+              tone: 'warn' as const,
+              text: [
+                { b: 'KEP adresiniz eksik. ' },
+                'Sayfanızın yayına çıkmasını bekletmez. KEP (kayıtlı elektronik posta) yasal olarak zorunludur ve bu yükümlülük size aittir: yetkili bir KEP sağlayıcısından alıp Ayarlar › İşletme bilgileri sayfasına yazın.',
+              ],
+            },
+          ]
+        : []),
       { kind: 'note', tone: 'info', text: 'Bizim onayımızı beklemezsiniz: eksik kalmayınca sayfanız kendiliğinden yayına çıkar.' },
     ],
   };

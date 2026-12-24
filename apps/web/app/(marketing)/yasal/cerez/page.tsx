@@ -13,7 +13,12 @@ export default function CookiePage() {
   return (
     <LegalPage
       title="Çerez politikası"
-      intro={<p>Bu sitede ve işletme panelinde yalnız hizmetin çalışması için zorunlu çerezler ve benzeri teknolojiler kullanılır.</p>}
+      intro={
+        <p>
+          Bu sitede, sipariş sayfalarında ve işletme panelinde yalnız hizmetin çalışması için gereken çerezler ve sizin seçiminizle çalışan bir
+          hatırlama çerezi kullanılır.
+        </p>
+      }
       sections={[
         {
           title: 'Zorunlu çerezler',
@@ -23,7 +28,24 @@ export default function CookiePage() {
                 <strong>sid</strong>: işletme paneli oturumu (HttpOnly, güvenli). Giriş yapıldığında oluşur; çıkışta ya da süre dolunca silinir.
               </li>
               <li>
-                <strong>sfs</strong>: sipariş sayfasında WhatsApp’tan gelen menü bağlantısının oturumu. Kısa ömürlüdür.
+                <strong>sid_admin</strong>: yalnız {SITE_NAME} destek ekibinin tarayıcısında, bir işletme hesabını görüntülerken oluşur; görüntüleme
+                bitince silinir. İşletme ve müşteri tarayıcılarında oluşmaz.
+              </li>
+              <li>
+                <strong>sf_link_…</strong> (sonunda işletmenin adresi yazar): sipariş sayfasını WhatsApp’tan gelen menü bağlantısıyla açtığınızda sizi
+                tanır; numaranızı yeniden doğrulamazsınız. En çok 2 saat sonra silinir.
+              </li>
+            </ul>
+          ),
+        },
+        {
+          title: 'Sizin seçiminizle: “Bu cihazda hatırla”',
+          body: (
+            <ul>
+              <li>
+                <strong>sf_cust_…</strong> (sonunda işletmenin adresi yazar): yalnız sipariş verirken “Bu cihazda hatırla”yı seçerseniz oluşur. Sonraki
+                siparişte ad, telefon ve adres alanlarını doldurur. 90 gün sonra silinir; daha önce silmek için sipariş sayfasında “Bu cihazı unut”a
+                basın.
               </li>
             </ul>
           ),
@@ -31,10 +53,12 @@ export default function CookiePage() {
         {
           title: 'Tarayıcı depolaması',
           body: (
-            <p>
-              Tema tercihiniz (açık/koyu) tarayıcınızın yerel depolamasında “theme” anahtarıyla tutulur ve sunucuya gönderilmez. Sipariş sayfasındaki
-              sepet, siparişi tamamlayana kadar tarayıcınızda tutulur.
-            </p>
+            <ul>
+              <li>Tema tercihiniz (açık/koyu): “theme” anahtarı; sunucuya gönderilmez.</li>
+              <li>Sipariş sayfasındaki sepet: siparişi tamamlayana ya da sepeti boşaltana kadar tutulur. Ad, telefon ve adres burada tutulmaz.</li>
+              <li>Siparişin iki kez gönderilmesini önleyen anahtar: sekme kapanınca silinir.</li>
+              <li>İşletme panelinde cihaz adı, otomatik fiş ve bildirim tercihleri: yalnız paneli kullanan cihazda tutulur.</li>
+            </ul>
           ),
         },
         {
@@ -48,7 +72,12 @@ export default function CookiePage() {
         },
         {
           title: 'Çerezleri yönetme',
-          body: <p>Tarayıcı ayarlarından çerezleri silebilir veya engelleyebilirsiniz. Zorunlu çerezler engellenirse panele giriş yapılamaz.</p>,
+          body: (
+            <p>
+              Tarayıcı ayarlarından çerezleri silebilir veya engelleyebilirsiniz. Zorunlu çerezler engellenirse panele giriş yapılamaz; sipariş
+              sayfasından yine sipariş verebilirsiniz, yalnız numaranızı doğrulamanız istenir.
+            </p>
+          ),
         },
       ]}
     />

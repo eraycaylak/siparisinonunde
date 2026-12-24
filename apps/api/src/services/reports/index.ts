@@ -1,18 +1,22 @@
 // Raporlar (04 §11): gün sonu kasa özeti, dönem özeti (seri, kanal, saat×gün ısı haritası), tasarruf raporu.
-// Test siparişleri (test_kind) her raporda hariç; gün sınırları Europe/Istanbul.
+// Test siparişleri (test_kind) her raporda hariç. "Gün" = İŞ GÜNÜ: şubenin `business_day_cutoff` saatinden (varsayılan
+// 05.00, Europe/Istanbul) ertesi günün aynı saatine kadar; 01.30'daki sipariş akşamın kasasında kalır.
 
-import { DEFAULT_TIMEZONE, formatTL, localDateString, zonedTimeToUtc, type OrderChannel, type PaymentMethod } from '@siparis/core';
+import { businessDateString, businessDayRange, DEFAULT_BUSINESS_DAY_CUTOFF, DEFAULT_TIMEZONE, formatTL, type OrderChannel, type PaymentMethod } from '@siparis/core';
 import { OWN_CHANNELS, type DailyReport, type SavingsReport, type SummaryReport } from '@siparis/core/settings/contracts';
 import { isValidDateString } from '@siparis/core/settings/validation';
-import { tenants, type Database } from '@siparis/db';
-import { eq, sql, type SQL } from 'drizzle-orm';
+import { branches, tenants, type Database } from '@siparis/db';
+import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import { notFound } from '../../lib/errors';
 import { validationError } from '../settings/common';
 import { avoidedCommissionKurus, resolveCommissionBp, withVatKurus } from './savings-rate';
 
 const TZ = DEFAULT_TIMEZONE;
-/** Doğrulanmış (awaiting_customer değil, doğrulama süresi dolup iptal olmamış) sipariş. */
-const RECEIVED = sql.raw(`(o.status <> 'awaiting_customer' and not (o.status = 'cancelled' and o.cancel_reason = 'customer_timeout'))`);
+/**
+ * İşletmeye ULAŞMIŞ (doğrulanmış) sipariş. Müşterinin kodu göndermeden vazgeçtiği ya da süresi dolan sipariş işletmede hiç
+ * görünmedi: ne alınan ne iptal sayılır. `accepted_at`: verified_at'ı boş eski/tohum kayıtlar için.
+ */
+const RECEIVED = sql.raw(`(coalesce(o.verified_at, o.accepted_at) is not null)`);
 const SOLD_STATUSES = sql.raw(`o.status in ('accepted','preparing','ready','on_the_way','delivered')`);
 /** 04 §11.1: 2 dk'yı aşan onay. */
 export const SLOW_ACK_SECONDS = 120;
@@ -22,17 +26,25 @@ export function addDays(dateStr: string, days: number): string {
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
-export function dayRange(date: string): { from: Date; to: Date } {
-  return { from: zonedTimeToUtc(date, '00:00', TZ), to: zonedTimeToUtc(addDays(date, 1), '00:00', TZ) };
+/** Kapsamın iş günü sınırı: şubeninki; şube seçilmemişse varsayılan şubeninki. */
+export async function businessDayCutoff(db: Database, scope: Scope): Promise<string> {
+  const [b] = await db
+    .select({ cutoff: branches.businessDayCutoff })
+    .from(branches)
+    .where(and(eq(branches.tenantId, scope.tenantId), scope.branchId ? eq(branches.id, scope.branchId) : undefined))
+    .orderBy(desc(branches.isDefault), branches.createdAt)
+    .limit(1);
+  return b?.cutoff ?? DEFAULT_BUSINESS_DAY_CUTOFF;
 }
 
-export function todayIstanbul(now = new Date()): string {
-  return localDateString(now, TZ);
+/** Şu anki iş günü ('YYYY-MM-DD'). */
+export function businessToday(cutoff: string = DEFAULT_BUSINESS_DAY_CUTOFF, now = new Date()): string {
+  return businessDateString(now, cutoff, TZ);
 }
 
 const num = (v: unknown) => Number(v ?? 0);
 
-interface Scope {
+export interface Scope {
   tenantId: string;
   branchId?: string | null;
 }
@@ -77,7 +89,8 @@ async function channelBreakdown(db: Database, where: SQL) {
 
 export async function dailyReport(db: Database, scope: Scope, date: string): Promise<DailyReport> {
   if (!isValidDateString(date)) throw validationError('Geçerli bir tarih seçin (YYYY-AA-GG).', 'date');
-  const { from, to } = dayRange(date);
+  const cutoff = await businessDayCutoff(db, scope);
+  const { from, to } = businessDayRange(date, cutoff, TZ);
   const where = scopeSql(scope, from, to);
 
   const statusRows = await rows<{ status: string; count: string | number }>(
@@ -96,8 +109,8 @@ export async function dailyReport(db: Database, scope: Scope, date: string): Pro
           coalesce(sum(o.delivery_fee_kurus) filter (where o.status = 'delivered'), 0) as delivery_fee,
           count(*) filter (where o.status = 'rejected') as rejected,
           coalesce(sum(o.total_kurus) filter (where o.status = 'rejected'), 0) as rejected_kurus,
-          count(*) filter (where o.status = 'cancelled' and o.cancel_reason is distinct from 'customer_timeout') as cancelled,
-          coalesce(sum(o.total_kurus) filter (where o.status = 'cancelled' and o.cancel_reason is distinct from 'customer_timeout'), 0) as cancelled_kurus,
+          count(*) filter (where o.status = 'cancelled' and ${RECEIVED}) as cancelled,
+          coalesce(sum(o.total_kurus) filter (where o.status = 'cancelled' and ${RECEIVED}), 0) as cancelled_kurus,
           count(*) filter (where o.status = 'cancelled' and o.cancel_reason = 'tenant_no_response') as missed,
           avg(extract(epoch from (coalesce(o.first_acked_at, o.accepted_at) - coalesce(o.verified_at, o.created_at))))
             filter (where coalesce(o.first_acked_at, o.accepted_at) is not null) as avg_ack,
@@ -114,7 +127,7 @@ export async function dailyReport(db: Database, scope: Scope, date: string): Pro
   const cancelReasons = await rows<{ reason: string; count: string | number }>(
     db,
     sql`select o.cancel_reason as reason, count(*) as count from orders o
-         where ${where} and o.status = 'cancelled' and o.cancel_reason is distinct from 'customer_timeout'
+         where ${where} and o.status = 'cancelled' and ${RECEIVED}
          group by o.cancel_reason order by count(*) desc`,
   );
   const byPayment = await rows<{ payment_method: PaymentMethod; meal_card_brand: string | null; count: string | number; total: string | number }>(
@@ -139,6 +152,7 @@ export async function dailyReport(db: Database, scope: Scope, date: string): Pro
   const revenue = num(agg?.revenue);
   return {
     date,
+    businessDayCutoff: cutoff,
     from: from.toISOString(),
     to: to.toISOString(),
     byStatus,
@@ -179,14 +193,15 @@ export async function summaryReport(db: Database, scope: Scope, fromDate: string
   const days = Math.round((Date.parse(toDate) - Date.parse(fromDate)) / 86_400_000) + 1;
   if (days > MAX_SUMMARY_DAYS) throw validationError(`En fazla ${MAX_SUMMARY_DAYS} günlük dönem seçilebilir.`, 'to');
 
-  const from = zonedTimeToUtc(fromDate, '00:00', TZ);
-  const to = zonedTimeToUtc(addDays(toDate, 1), '00:00', TZ);
+  const cutoff = await businessDayCutoff(db, scope);
+  const from = businessDayRange(fromDate, cutoff, TZ).from;
+  const to = businessDayRange(toDate, cutoff, TZ).to;
   const where = scopeSql(scope, from, to);
   const localDay = sql.raw(`(o.placed_at at time zone '${TZ}')`);
 
   const seriesRows = await rows<{ day: string; received: string | number; delivered: string | number; revenue: string | number }>(
     db,
-    sql`select to_char(${localDay}::date, 'YYYY-MM-DD') as day,
+    sql`select to_char((${localDay} - ${cutoff}::interval)::date, 'YYYY-MM-DD') as day,
                count(*) filter (where ${RECEIVED}) as received,
                count(*) filter (where o.status = 'delivered') as delivered,
                coalesce(sum(o.total_kurus) filter (where o.status = 'delivered'), 0) as revenue
@@ -205,7 +220,7 @@ export async function summaryReport(db: Database, scope: Scope, fromDate: string
     { receivedCount: 0, deliveredCount: 0, revenueKurus: 0 },
   );
 
-  const prevFrom = zonedTimeToUtc(addDays(fromDate, -days), '00:00', TZ);
+  const prevFrom = businessDayRange(addDays(fromDate, -days), cutoff, TZ).from;
   const [prev] = await rows<Record<string, string | number | null>>(
     db,
     sql`select count(*) filter (where ${RECEIVED}) as received,
@@ -251,8 +266,9 @@ export async function savingsReport(db: Database, scope: Scope, month: string, o
   const commissionBp = resolveCommissionBp(tenant.bp);
   const [y, m] = month.split('-').map(Number) as [number, number];
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
-  const from = zonedTimeToUtc(`${month}-01`, '00:00', TZ);
-  const to = zonedTimeToUtc(`${next}-01`, '00:00', TZ);
+  const cutoff = await businessDayCutoff(db, scope);
+  const from = businessDayRange(`${month}-01`, cutoff, TZ).from;
+  const to = businessDayRange(`${next}-01`, cutoff, TZ).from;
   const channels: string[] = [...OWN_CHANNELS, ...(opts.includePhone ? ['manual'] : [])];
   const r = await rows<{ channel: OrderChannel; count: string | number; basket: string | number }>(
     db,
@@ -266,7 +282,7 @@ export async function savingsReport(db: Database, scope: Scope, month: string, o
   const orderCount = byChannel.reduce((s, x) => s + x.count, 0);
   const basket = byChannel.reduce((s, x) => s + x.basketKurus, 0);
   const avoided = avoidedCommissionKurus(basket, commissionBp);
-  const isCurrent = todayIstanbul(opts.now).slice(0, 7) === month;
+  const isCurrent = businessToday(cutoff, opts.now).slice(0, 7) === month;
   const period = isCurrent ? 'Bu ay' : `${MONTH_NAMES_TR[m - 1]} ${y} ayında`;
   return {
     month,

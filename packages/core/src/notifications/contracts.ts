@@ -92,7 +92,7 @@ export type PushTestResponse = z.infer<typeof pushTestResponseSchema>;
 
 /** Service worker'a giden yük (panel-sw.js). Müşteri adı, telefonu, adresi yoktur. */
 export const pushPayloadSchema = z.object({
-  kind: z.enum(['new_order', 'test']),
+  kind: z.enum(['new_order', 'test', 'courier_assigned']),
   title: z.string(),
   body: z.string(),
   /** Bildirime dokununca açılacak panel yolu */
@@ -105,3 +105,5 @@ export type PushPayload = z.infer<typeof pushPayloadSchema>;
 
 /** Yeni sipariş bildiriminin açtığı yol. */
 export const PUSH_OPEN_URL = '/panel';
+/** Kuryeye giden "Yeni teslimat" bildiriminin açtığı yol. */
+export const COURIER_PUSH_OPEN_URL = '/kurye';

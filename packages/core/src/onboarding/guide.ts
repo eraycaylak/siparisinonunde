@@ -35,18 +35,18 @@ export interface SetupGuideStep {
 export const SETUP_GUIDE: Record<SetupGuideCode, SetupGuideStep> = {
   business_info: {
     title: 'İşletme bilgilerinizi girin',
-    summary: 'Unvan ya da ad soyad, vergi numarası, adres, telefon, KEP adresi ve meslek odası. Tacirseniz MERSİS numarası da gerekir.',
+    summary: 'Unvan ya da ad soyad, vergi numarası, adres, telefon ve meslek odası. Tacirseniz MERSİS numarası da gerekir.',
     what: 'Sipariş sayfanızda satıcı olarak görünen künyeniz: kim olduğunuz ve size nasıl ulaşılacağı.',
     why: 'İnternetten satış yapan işletmenin bu bilgileri göstermesi yasal zorunluluktur. Künye tamamlanmadan sayfanız yayına çıkmaz.',
     open: 'Kurulum sayfasında “İşletme bilgileri” adımını açın.',
     how: [
       'İşletme türünüzü seçin: ticaret siciline kayıtlıysanız “Tacir”, değilseniz “Esnaf ve sanatkâr”.',
       'Alanları belgelerinizde yazdığı gibi doldurup kaydedin.',
-      'KEP adresiniz yoksa başvurun ve beklerken diğer adımları tamamlayın.',
+      'KEP adresiniz yoksa başvurun; çıkınca bu ekrana yazarsınız. Yayını bekletmez ama yasal olarak zorunludur.',
     ],
     where: [
       { text: 'Vergi levhası: unvan ya da ad soyad, vergi numarası, vergi dairesi, adres.', fields: [F.legalName, F.merchantName, F.tradesmanName, F.taxNo, F.address] },
-      { text: 'KEP (kayıtlı elektronik posta) adresi: yetkili bir KEP hizmet sağlayıcısından alınır; çıkması zaman alabilir.', fields: [F.kepAddress] },
+      { text: 'KEP (kayıtlı elektronik posta) adresi: yetkili bir KEP hizmet sağlayıcısından alınır; çıkması zaman alabilir. Yayını bekletmez.' },
       { text: 'Meslek odası: oda kayıt belgenizde yazar.', fields: [F.professionalChamber] },
       { text: 'MERSİS numarası (yalnız tacir): ticaret sicili belgelerinizde yazar; e-Devlet’te “MERSİS” diye aratarak da bulabilirsiniz.', fields: [F.mersisNo] },
     ],
@@ -173,7 +173,7 @@ export const WELCOME_STEPS: readonly SetupGuideCode[] = ['business_info', 'menu'
 /** Kuruluma oturmadan önce hazır bulundurulacaklar. */
 export const SETUP_CHECKLIST: readonly string[] = [
   'Vergi levhanız',
-  'KEP adresiniz (yoksa bugün başvurun; çıkması zaman alabilir)',
+  'KEP adresiniz (yoksa bugün başvurun; yayını bekletmez)',
   'Oda kayıt belgeniz',
   'Tacirseniz MERSİS numaranız',
   'Güncel menünüz ve fiyatlarınız',

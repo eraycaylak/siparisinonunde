@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { degerlendir } from '../../scripts/bagimlilik-denetimi.mjs';
 
 const ROOT = new URL('../../', import.meta.url);
 const read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
@@ -125,6 +126,38 @@ test('kapı ile dağıtım işleri aynı Node sürümünü kullanır', () => {
       assert.equal(v, '22', `${name}: node-version ${v}; depo 22 kullanıyor`);
     }
   }
+});
+
+test('kapı çalışma zamanı bağımlılıklarının yüksek/kritik açığında durur; kayıt defteri arızasında durmaz', () => {
+  assert.ok(has(step(gate, 'Bağımlılık güvenliği (yüksek ve kritik)'), 'node scripts/bagimlilik-denetimi.mjs'));
+  assert.ok(!has(step(gate, 'Bağımlılık güvenliği (yüksek ve kritik)'), 'continue-on-error'));
+  const rapor = (...a) => JSON.stringify({ metadata: { vulnerabilities: {} }, advisories: Object.fromEntries(a.map((x, i) => [i, { module_name: 'p', title: 't', ...x }])) });
+  const yuksek = { severity: 'high', github_advisory_id: 'GHSA-1' };
+  assert.equal(degerlendir(rapor()).durum, 'temiz');
+  assert.equal(degerlendir(rapor({ severity: 'moderate' })).durum, 'temiz');
+  assert.equal(degerlendir(rapor(yuksek)).durum, 'acik');
+  assert.equal(degerlendir(rapor({ severity: 'critical' })).durum, 'acik');
+  // İstisna yalnız gerekçeli ve süresi dolmamışsa sayılır
+  const istisna = { id: 'GHSA-1', gerekce: 'bize uygulanmaz', bitis: '2027-01-31' };
+  assert.equal(degerlendir(rapor(yuksek), [istisna], '2027-01-31').durum, 'temiz');
+  assert.equal(degerlendir(rapor(yuksek), [istisna], '2027-02-01').durum, 'acik');
+  assert.equal(degerlendir(rapor(yuksek), [{ ...istisna, gerekce: '' }], '2027-01-01').durum, 'acik');
+  for (const bozuk of ['', 'ECONNRESET', '{"error":{"code":"ERR_PNPM_AUDIT_BAD_RESPONSE"}}']) assert.equal(degerlendir(bozuk).durum, 'okunamadi');
+});
+
+test('Cloudflare dağıtımında gizli değer iş düzeyinde verilmez: npm ci ve testler token görmez', () => {
+  const text = src(CF);
+  const is = text.slice(text.indexOf('\n  deploy:\n'));
+  assert.ok(!has(is.slice(0, is.indexOf('\n    steps:')), '${{ secrets.'), 'deploy işinin env\'inde secret olmamalı');
+  assert.ok(!has(step(text, 'Worker kabuğu bağımlılıkları, tür denetimi ve testleri'), 'secrets.'), 'npm ci adımı secret almamalı');
+  // Her adım kullandığını almalı: wrangler çağıran adımda token, parolayı kullanan adımda parola
+  for (const m of is.matchAll(/\n {6}- name: (.+)/g)) {
+    const adim = step(text, m[1]);
+    const kod = adim.split('\n').filter((l) => !l.trim().startsWith('#') && !l.includes('echo ')).join('\n');
+    if (/npx wrangler|\$CLOUDFLARE_API_TOKEN/.test(kod)) assert.ok(has(adim, 'CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}'), `${m[1]}: token verilmemiş`);
+    if (/\$DEV_PASSWORD|scripts\/secrets\.mjs/.test(kod)) assert.ok(has(adim, 'DEV_PASSWORD: ${{ secrets.DEV_PASSWORD }}'), `${m[1]}: DEV_PASSWORD verilmemiş`);
+  }
+  assert.ok(has(step(text, 'Cloudflare hesabı ve alan adı erişimi'), 'echo "CLOUDFLARE_ACCOUNT_ID=$CLOUDFLARE_ACCOUNT_ID" >> "$GITHUB_ENV"'));
 });
 
 test('her iki dağıtım iş akışı kapıyı çağırır ve BEKLER', () => {
@@ -237,13 +270,11 @@ test('duman testi kırmızıysa GERİ ALMADAN ÖNCE container tanısı yazılır
     assert.match(satir, /\|\| true/, `hata yutulmuyor → ${satir.trim()}`);
   }
   assert.ok(has(adim, '$GITHUB_STEP_SUMMARY'), 'tanı iş akışı özetine yazılmalı');
-  assert.ok(!has(adim, '${{ secrets.'), 'tanı adımı gizli değer okumamalı');
-  // İş düzeyindeki env CLOUDFLARE_API_TOKEN ve DEV_PASSWORD'ü HER adıma verir: `${{ secrets.` aramak tek başına yetmez.
-  // Adım metni bu değişkenleri açmamalı, ortamı dökmemeli; ihtiyacı olmayan DEV_PASSWORD boşaltılmalı.
+  // Yalnız wrangler'ın token'ı verilir; adım metni onu açmamalı, ortamı dökmemeli
+  assert.deepEqual([...adim.matchAll(/\$\{\{ secrets\.(\w+)/g)].map((m) => m[1]), ['CLOUDFLARE_API_TOKEN'], 'tanı adımı yalnız CLOUDFLARE_API_TOKEN almalı');
   for (const yasak of ['$CLOUDFLARE_API_TOKEN', '${CLOUDFLARE_API_TOKEN', '$DEV_PASSWORD', '${DEV_PASSWORD', 'printenv', 'env |', 'set -x', 'export -p']) {
     assert.ok(!has(adim, yasak), `tanı adımı \`${yasak}\` içermemeli (gizli değer özete/günlüğe düşebilir)`);
   }
-  assert.ok(/\n {8}env:\n {10}DEV_PASSWORD: ''\n/.test(adim), 'tanı adımı DEV_PASSWORD\'ü boşaltmalı (ihtiyacı yok)');
   // Süreler geri almayı geciktirmeyecek kadar kısa: her wrangler çağrısı ≤ 60 sn, adım ≤ 5 dk
   for (const m of adim.matchAll(/timeout (\d+) npx wrangler/g)) assert.ok(Number(m[1]) <= 60, `wrangler süre sınırı ${m[1]} sn > 60`);
   const dk = adim.match(/timeout-minutes:\s*(\d+)/);

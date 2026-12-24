@@ -26,18 +26,26 @@ const tenant = (over: Partial<TenantSettings> = {}) =>
     ...over,
   }) as TenantSettings;
 
+const KEP = 'a@hs01.kep.tr';
+
 describe('imprintAlertModel', () => {
   it('künye tamsa uyarı yok', () => {
-    expect(imprintAlertModel({ imprintMissing: [], webLiveAt: '2026-12-01T10:00:00.000Z' })).toBeNull();
+    expect(imprintAlertModel({ imprintMissing: [], kepAddress: KEP, webLiveAt: '2026-12-01T10:00:00.000Z' })).toBeNull();
+  });
+  it('yalnız KEP eksikse sarı uyarı; yayını durdurduğu söylenmez', () => {
+    const m = imprintAlertModel({ imprintMissing: [], kepAddress: null, webLiveAt: null })!;
+    expect(m).toMatchObject({ variant: 'warning', title: 'KEP adresi eksik' });
+    expect(m.message).toContain('yasal olarak zorunludur');
+    expect(m.message).not.toContain('yayına alınmaz');
   });
   it('vitrin açıkken kırmızı; sipariş kesilmediğini söyler', () => {
-    const m = imprintAlertModel({ imprintMissing: ['KEP adresi', 'Meslek odası'], webLiveAt: '2026-12-01T10:00:00.000Z' })!;
+    const m = imprintAlertModel({ imprintMissing: ['E-posta', 'Meslek odası'], kepAddress: null, webLiveAt: '2026-12-01T10:00:00.000Z' })!;
     expect(m.variant).toBe('danger');
-    expect(m.message).toContain('KEP adresi, Meslek odası');
+    expect(m.message).toContain('E-posta, Meslek odası');
     expect(m.message).toContain('alınmaya devam ediyor');
   });
   it('vitrin açılmamışken sarı; yayına alınmaz', () => {
-    const m = imprintAlertModel({ imprintMissing: ['KEP adresi'], webLiveAt: null })!;
+    const m = imprintAlertModel({ imprintMissing: ['Meslek odası'], kepAddress: KEP, webLiveAt: null })!;
     expect(m.variant).toBe('warning');
     expect(m.message).toContain('yayına alınmaz');
   });
@@ -114,8 +122,9 @@ describe('parseEtbisInput (yapıştırılan HTML çizilmez, yalnız kimlik çık
 
 describe('imprintAdminBadge', () => {
   it('tam / eksik / eksik ve vitrin açık', () => {
-    expect(imprintAdminBadge([], true)).toEqual({ label: 'Tam', variant: 'success' });
-    expect(imprintAdminBadge(['KEP adresi'], false).variant).toBe('warning');
-    expect(imprintAdminBadge(['KEP adresi'], true)).toEqual({ label: 'Eksik (vitrin açık)', variant: 'danger' });
+    expect(imprintAdminBadge([], true, KEP)).toEqual({ label: 'Tam', variant: 'success' });
+    expect(imprintAdminBadge([], true, null)).toEqual({ label: 'KEP eksik', variant: 'warning' });
+    expect(imprintAdminBadge(['Meslek odası'], false, KEP).variant).toBe('warning');
+    expect(imprintAdminBadge(['Meslek odası'], true, KEP)).toEqual({ label: 'Eksik (vitrin açık)', variant: 'danger' });
   });
 });

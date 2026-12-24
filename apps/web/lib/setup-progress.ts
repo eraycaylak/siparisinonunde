@@ -2,7 +2,6 @@
 
 import { PUBLISH_MISSING_LABELS } from '@siparis/core/onboarding/publish';
 import { SETUP_GUIDE, type SetupGuideCode } from '@siparis/core/onboarding/guide';
-import { IMPRINT_FIELD_LABELS } from '@siparis/core/settings/imprint';
 import type { OnboardingStatus, OnboardingStepCode } from '@siparis/core/settings/contracts';
 
 export type PublishState =
@@ -40,25 +39,12 @@ export interface NextStep {
 
 const fromGuide = (step: OnboardingStepCode, code: SetupGuideCode): NextStep => ({ step, title: SETUP_GUIDE[code].title, text: SETUP_GUIDE[code].summary });
 
-/** Adımın tek eksiği KEP adresi mi: başvurusu günler sürebilir, işletmenin yapabileceği başka iş varken onu bekletmez. */
-const waitsOnlyForKep = (x: OnboardingStatus['steps'][number]): boolean =>
-  x.code === 'business_info' && x.missing.length === 1 && x.missing[0] === IMPRINT_FIELD_LABELS.kepAddress;
-
 /** Şu an yapılacak TEK iş; yapılacak bir şey kalmadıysa null. */
 export function nextStep(s: StatusSlice): NextStep | null {
   const state = publishState(s);
   if (state === 'blocked') return null;
-  const left = requiredLeft(s);
-  const first = left.find((x) => !waitsOnlyForKep(x));
+  const first = requiredLeft(s)[0];
   if (first) return fromGuide(first.code, first.code as SetupGuideCode);
-  if (left.length) {
-    if (!s.publish.approvedAt) return fromGuide('go_live', 'approval');
-    return {
-      step: 'business_info',
-      title: 'KEP adresiniz bekleniyor',
-      text: 'Kalan tek eksik KEP adresiniz. Yetkili bir KEP hizmet sağlayıcısından alınca “İşletme bilgileri” adımına yazın; sayfanız kendiliğinden yayına çıkar.',
-    };
-  }
   if (state === 'needs_approval') return fromGuide('go_live', 'approval');
   if (state === 'waiting') {
     return s.publish.missing.includes(PUBLISH_MISSING_LABELS.email) ? fromGuide('go_live', 'email') : null;

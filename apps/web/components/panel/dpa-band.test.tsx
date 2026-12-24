@@ -14,6 +14,7 @@ const status = (over: Partial<PanelDpaStatusResponse> = {}): PanelDpaStatusRespo
   acceptedByName: null,
   textDigest: null,
   canAccept: true,
+  upcoming: null,
   ...over,
 });
 
@@ -22,7 +23,8 @@ describe('DpaBandView', () => {
     const html = renderToStaticMarkup(<DpaBandView status={status()} />);
     expect(html).toContain('henüz kabul etmediniz');
     expect(html).toContain('href="/yasal/dpa"');
-    expect(html).toContain('Okudum, kabul ediyorum');
+    expect(html).toContain('href="/yasal/kullanim-kosullari"');
+    expect(html).toContain('İkisini de okudum, kabul ediyorum');
     expect(html).not.toMatch(/Kapat|aria-label="Kapat"/);
   });
 
@@ -35,9 +37,17 @@ describe('DpaBandView', () => {
     expect(html).toContain('yeni sürümü yayımlandı');
   });
 
+  it('yürürlüğe girmemiş değişiklikte tarih ve özet yazar (30 gün ön bildirim)', () => {
+    const html = renderToStaticMarkup(
+      <DpaBandView status={status({ acceptedVersion: 'eski', upcoming: { effectiveAt: '2027-02-01T09:00:00.000Z', summary: 'yeni alt işleyen eklendi' } })} />,
+    );
+    expect(html).toContain('Koşullar 1 Şubat 2027 tarihinde değişiyor: yeni alt işleyen eklendi.');
+    expect(html).toContain('eski koşullar geçerlidir');
+  });
+
   it('destek görünümünde kabul düğmesi yok, not var', () => {
     const html = renderToStaticMarkup(<DpaBandView status={status({ canAccept: false })} />);
-    expect(html).not.toContain('Okudum, kabul ediyorum');
+    expect(html).not.toContain('okudum, kabul ediyorum');
     expect(html).toContain('yalnız işletme sahibi kendi hesabıyla');
   });
 });

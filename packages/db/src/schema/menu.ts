@@ -1,6 +1,6 @@
 // Menü: kategori, ürün, seçenek grupları (14 §4).
 
-import { PRICE_CHANGE_KINDS, type PriceChangeKind } from '@siparis/core';
+import { ALLERGENS, PRICE_CHANGE_KINDS, type Allergen, type PriceChangeKind } from '@siparis/core';
 import { sql } from 'drizzle-orm';
 import { boolean, check, index, integer, jsonb, pgTable, primaryKey, text, uuid } from 'drizzle-orm/pg-core';
 import { createdAt, enumCheck, pk, tstz, updatedAt } from './_helpers';
@@ -44,6 +44,8 @@ export const products = pgTable(
     soldOutUntil: tstz('sold_out_until'),
     /** Alkol/tütün vb. — storefront'ta satılamaz (00 §6.10) */
     waRestricted: boolean('wa_restricted').notNull().default(false),
+    /** Alerjen bildirimi: null = bildirilmedi, [] = "alerjen içermez". Ekranda ikisi ASLA karıştırılmaz. */
+    allergens: text('allergens').array().$type<Allergen[]>(),
     sort: integer('sort').notNull().default(0),
     deletedAt: tstz('deleted_at'),
     version: integer('version').notNull().default(1),
@@ -53,6 +55,7 @@ export const products = pgTable(
   (t) => [
     index('products_tenant_category_sort_idx').on(t.tenantId, t.categoryId, t.sort),
     check('products_price_ck', sql`${t.priceKurus} >= 0`),
+    check('products_allergens_ck', sql`${t.allergens} is null or ${t.allergens} <@ array[${sql.raw(ALLERGENS.map((a) => `'${a}'`).join(', '))}]::text[]`),
   ],
 );
 
@@ -96,6 +99,8 @@ export const options = pgTable(
     /** Negatif olabilir; satır toplamı < 0 olamaz */
     priceDeltaKurus: integer('price_delta_kurus').notNull().default(0),
     isActive: boolean('is_active').notNull().default(true),
+    /** Alkol/tütün seçeneği: vitrinde gösterilmez, siparişe giremez (00 §6.10) */
+    waRestricted: boolean('wa_restricted').notNull().default(false),
     sort: integer('sort').notNull().default(0),
     deletedAt: tstz('deleted_at'),
     createdAt: createdAt(),
@@ -134,6 +139,8 @@ export const priceChangeBatches = pgTable(
     productIds: uuid('product_ids').array().notNull(),
     /** Geri alma için eski fiyatlar: { productId: priceKurus } */
     previousPrices: jsonb('previous_prices').$type<Record<string, number>>(),
+    /** Toplu işlemin yazdığı fiyatlar; geri alma yalnız fiyatı hâlâ bu olan ürüne dokunur. Eski kayıtlarda boş. */
+    newPrices: jsonb('new_prices').$type<Record<string, number>>(),
     appliedByUserId: uuid('applied_by_user_id'),
     revertedAt: tstz('reverted_at'),
     createdAt: createdAt(),

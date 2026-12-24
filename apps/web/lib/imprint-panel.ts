@@ -2,7 +2,7 @@
 // Saf mantık: bileşenler ve testler aynı fonksiyonları kullanır.
 
 import { PAYMENT_METHOD_LABELS, type PaymentMethod } from '@siparis/core/enums';
-import { LEGAL_ENTITY_KIND_LABELS, etbisVerificationUrl, findEtbisLink, parseEtbisVerification } from '@siparis/core/settings/imprint';
+import { LEGAL_ENTITY_KIND_LABELS, etbisVerificationUrl, findEtbisLink, parseEtbisVerification, tenantImprintWarnings } from '@siparis/core/settings/imprint';
 import type { TenantSettings } from '@siparis/core/settings/contracts';
 import { HOSTING_LOCATION_TEXT, HOSTING_PROVIDER_NAME } from '@/components/storefront/legal/store-legal';
 import { formatPhone } from '@/lib/format';
@@ -18,9 +18,12 @@ export interface ImprintAlertModel {
 /**
  * Künye uyarısı (00 §9 "İşletme künyesi" madde 2). Künye tamsa null. Vitrini zaten açık işletmede sipariş almayı
  * kesmeyiz: kırmızı uyarıyla tamamlamasını isteriz. Açılmamış vitrinde eksik künye yayına geçişi (Kapı 1) durdurur.
+ * Yalnız KEP eksikse sarı uyarıdır: yasal olarak zorunludur, yayını durdurmaz.
  */
-export function imprintAlertModel(t: Pick<TenantSettings, 'imprintMissing' | 'webLiveAt'> | null | undefined): ImprintAlertModel | null {
-  if (!t || t.imprintMissing.length === 0) return null;
+export function imprintAlertModel(t: Pick<TenantSettings, 'imprintMissing' | 'webLiveAt' | 'kepAddress'> | null | undefined): ImprintAlertModel | null {
+  if (!t) return null;
+  const warnings = tenantImprintWarnings(t);
+  if (t.imprintMissing.length === 0) return warnings.length ? { variant: 'warning', title: 'KEP adresi eksik', message: warnings.join(' ') } : null;
   const list = t.imprintMissing.join(', ');
   if (t.webLiveAt) {
     return {
@@ -134,8 +137,8 @@ export function parseEtbisInput(text: string): EtbisInputResult {
   return { kind: 'ok', id, url };
 }
 
-/** Admin işletme detayı ve listesindeki künye rozeti (00 §9 "İşletme künyesi" madde 2). */
-export function imprintAdminBadge(missing: readonly string[], webLive: boolean): { label: string; variant: 'success' | 'warning' | 'danger' } {
-  if (!missing.length) return { label: 'Tam', variant: 'success' };
+/** Admin işletme detayındaki künye rozeti (00 §9 "İşletme künyesi" madde 2); KEP eksiği ayrı söylenir. */
+export function imprintAdminBadge(missing: readonly string[], webLive: boolean, kepAddress: string | null): { label: string; variant: 'success' | 'warning' | 'danger' } {
+  if (!missing.length) return tenantImprintWarnings({ kepAddress }).length ? { label: 'KEP eksik', variant: 'warning' } : { label: 'Tam', variant: 'success' };
   return webLive ? { label: 'Eksik (vitrin açık)', variant: 'danger' } : { label: 'Eksik', variant: 'warning' };
 }

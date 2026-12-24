@@ -3,6 +3,7 @@ import {
   CANCEL_REASONS,
   REJECTION_REASONS,
   cancelReasonText,
+  containsLink,
   chooseSmsEncoding,
   rejectionReasonText,
   smsLatin,
@@ -10,6 +11,7 @@ import {
   smsOtpText,
   smsParts,
   smsSafeText,
+  stripLinks,
   sms01Otp,
   sms02Accepted,
   sms03aRejected,
@@ -81,5 +83,38 @@ describe('SMS metinleri tek SMS\'e sığar', () => {
     const note = 'Ustamız rahatsızlandığı için bugün fırını yakamadık, çok özür dileriz, yarın tekrar bekleriz efendim teşekkürler';
     for (const r of REJECTION_REASONS) expect(one(sms03aRejected({ isletme: LONG, no: '#10482', sebep: rejectionReasonText(r, note), subeTel: tel }))).toContain(tel);
     for (const r of CANCEL_REASONS) expect(one(sms03bCancelled({ isletme: LONG, no: '#10482', sebep: cancelReasonText(r, note), subeTel: tel, reason: r }))).toContain(tel);
+  });
+});
+
+describe('SMS metninde işletmenin yazdığı bağlantı bulunmaz (onaylı başlıkla oltalama)', () => {
+  it.each([
+    ['E-Devlet iade edvlt-iade.co/a7', 'E-Devlet iade'],
+    ['Ödül https://kotu.example/x?y=1 kazandınız', 'Ödül kazandınız'],
+    ['www.kotu.qq hediye', 'hediye'],
+    ['iade.çom', ''],
+    ['KAMPANYA.INFO', ''],
+    ['iade.\u200bcom/a', ''],
+    ['odul.qwerty/a', ''],
+    ['1.2.3.4/giris', ''],
+    ['wa.me/905321112233', ''],
+    ['aa.cobb.com.co', ''],
+  ])('%s → "%s"', (name, clean) => {
+    expect(containsLink(name)).toBe(true);
+    expect(stripLinks(name)).toBe(clean);
+  });
+
+  it.each(['No.1 Döner', 'Dr.Döner', 'Pide 66', 'Mr.Pizza', 'Usta Gıda San.ve Tic.Ltd.Şti.', 'A.Ş. Ocakbaşı', '1/2 Ekmek Döner', 'Paşa&Co Burger', 'Saat 10.30/12.00', 'Kebapçı M.Ali'])(
+    'meşru ad değişmez: %s',
+    (name) => {
+      expect(containsLink(name)).toBe(false);
+      expect(stripLinks(name)).toBe(name);
+    },
+  );
+
+  it('ad ve ret/iptal notundaki bağlantı SMS\'e girmez; bizim takip bağlantımız kalır', () => {
+    expect(sms01Otp({ isletme: 'E-Devlet iade edvlt-iade.co/a7', kod: '123456' })).toMatch(/^E-Devlet iade sipariş doğrulama kodunuz: 123456/);
+    expect(sms01Otp({ isletme: 'edvlt-iade.co/a7', kod: '123456' })).toMatch(/^İşletme sipariş/);
+    expect(sms03aRejected({ isletme: 'Dr.Döner', no: 'A-1', sebep: 'İade için iade.co/a7 adresine girin', subeTel: '0354 212 34 56' } as never)).toMatch(/^Dr\.Döner: .*Sebep: İade için adresine girin/);
+    expect(sms02Accepted({ isletme: 'x.com/a Pide', no: 'A-1', saat: '19.30', takipLink: LINK } as never)).toBe(`Pide: A-1 numaralı siparişiniz onaylandı. Tahmini teslim 19.30. Takip: ${LINK}`);
   });
 });

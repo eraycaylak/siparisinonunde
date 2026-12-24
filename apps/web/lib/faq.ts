@@ -1,8 +1,9 @@
 // SSS (05 C.3.4; kısa cevaplar). Hitap "sen" (05 C.3). "Aynı numarada başka dükkanlar" sorusu O2 ile kaldırıldı
-// (00 §12a madde 11: tek numarada çok dükkan izlenimi dizin/pazaryeri görünümüdür). 12.12.2026: "meta-ucreti",
-// "kart-ekleme" ve "kurulum-suresi" cevapları link modelini varsayılan, ortak numarayı geçiş dönemi olarak anlatır; menüyü
-// işletme girer (00 §9 "Platform künyesi…" madde 8, §12a madde 12). Fiyat/SMS kotası kararından (00 §13 madde 17)
-// sonra O7'de bütünüyle yeniden yazılır.
+// (00 §12a madde 11: tek numarada çok dükkan izlenimi dizin/pazaryeri görünümüdür). 24.12.2026: WhatsApp'ın
+// varsayılan hâli tek cümleden gelir (site.ts WA_DEFAULT_TEXT; kaydın yazdığı moda bağlıdır). Menüyü işletme girer.
+// Fiyat/SMS kotası kararından (00 §13 madde 17) sonra O7'de bütünüyle yeniden yazılır.
+
+import { WA_DEFAULT_TEXT } from './site';
 
 export interface FaqItem {
   id: string;
@@ -14,7 +15,7 @@ export const FAQ: readonly FaqItem[] = [
   {
     id: 'numara-gerekir-mi',
     q: 'WhatsApp numarası bağlamam gerekiyor mu?',
-    a: 'Hayır. Varsayılan olarak tüm dükkanlar tek Yemek Gelsin WhatsApp numarasını kullanır. Sana özel bir dükkan kodu, müşteri bağlantısı ve QR verilir; müşterin QR’ını okutunca ya da bağlantına dokununca sohbet senin dükkanınla açılır ve her mesaj dükkanının adıyla başlar. Telefonundaki WhatsApp’a dokunulmaz.',
+    a: `Hayır. ${WA_DEFAULT_TEXT} Sana özel bir dükkan kodu, müşteri bağlantısı ve QR verilir; müşterin QR’ını okutunca ya da bağlantına dokununca sohbet senin dükkanınla açılır ve her mesaj dükkanının adıyla başlar. Telefonundaki WhatsApp’a dokunulmaz.`,
   },
   {
     id: 'kendi-numara',
@@ -29,12 +30,12 @@ export const FAQ: readonly FaqItem[] = [
   {
     id: 'meta-ucreti',
     q: 'WhatsApp mesaj ücreti var mı, kim öder?',
-    a: 'Varsayılan kullanımda menü bağlantını kendi WhatsApp Business uygulamandan paylaşırsın; bunun için Meta’ya ayrı bir ücret ödemezsin ve kart tanımlaman gerekmez. Kendi numaranı üst pakette resmi API’ye bağlarsan Meta, gönderilen mesajlar için küçük bir ücret alır; ücret senin Meta hesabından çekilir ve aboneliğe dahil değildir, her numarada ayda ilk 1.000 servis mesajı ücretsizdir. Geçiş döneminde ortak numarayı kullanan dükkanlarda bu ücretin pakete yansıtılıp yansıtılmayacağı henüz kesinleşmedi; değişirse önceden bildiririz.',
+    a: `${WA_DEFAULT_TEXT} Bu numaradan giden mesajlar için Meta’ya sen ücret ödemezsin; ücretin ileride pakete yansıtılıp yansıtılmayacağı henüz kesinleşmedi, değişirse önceden bildiririz. Kendi numaranı resmi API’ye bağlarsan Meta, gönderilen mesajlar için küçük bir ücret alır; ücret senin Meta hesabından çekilir ve aboneliğe dahil değildir, her numarada ayda ilk 1.000 servis mesajı ücretsizdir. `,
   },
   {
     id: 'kart-ekleme',
     q: 'WhatsApp için kart tanımlamam gerekiyor mu?',
-    a: 'Varsayılan kullanımda hayır. Kendi numaranı resmi API’ye bağlarsan evet: Meta, müşterilerine kendi numarasından WhatsApp mesajı gönderen her işletmeden kendi hesabına ödeme yöntemi tanımlamasını ister. Kartı sen tanımlarsın; biz görmeyiz, bize kart vermezsin.',
+    a: 'Ortak numarayla başlarken hayır. Kendi numaranı resmi API’ye bağlarsan evet: Meta, müşterilerine kendi numarasından WhatsApp mesajı gönderen her işletmeden kendi hesabına ödeme yöntemi tanımlamasını ister. Kartı sen tanımlarsın; biz görmeyiz, bize kart vermezsin.',
   },
   {
     id: 'uygulama',
@@ -70,17 +71,17 @@ export const FAQ: readonly FaqItem[] = [
   {
     id: 'kurulum-suresi',
     q: 'Kurulum ne kadar sürer?',
-    a: 'Sipariş sayfan ve QR’ın hesabı açınca hazırdır, WhatsApp tarafında beklemen gerekmez; asıl süreyi menünün büyüklüğü ve künye için gereken belgeler (vergi levhası, KEP adresi, oda kaydı) belirler. Her adımın nasıl yapılacağı panelde yazar. Zorunlu adımlar tamamsa yayın onayını verdiğinde sayfan yayına çıkar; bizim onayımızı beklemezsin.',
+    a: 'Sipariş sayfan ve QR’ın hesabı açınca hazırdır, WhatsApp tarafında beklemen gerekmez; asıl süreyi menünün büyüklüğü ve künye için gereken belgeler (vergi levhası, oda kaydı) belirler. Her adımın nasıl yapılacağı panelde yazar. Zorunlu adımlar tamamsa yayın onayını verdiğinde sayfan yayına çıkar; bizim onayımızı beklemezsin.',
   },
   {
     id: 'taahhut',
     q: 'Taahhüt var mı, nasıl bırakırım?',
-    a: 'Aylık planda taahhüt yok; dönem sonunda iptal edersin. Müşteri listeni ve sipariş geçmişini istediğin zaman dışa aktarırsın.',
+    a: 'Aylık planda taahhüt yok. Panelde Abonelik ekranından istediğin an iptal edersin; ödediğin dönemin sonuna kadar hizmet sürer. Müşteri listeni ve sipariş geçmişini istediğin zaman dışa aktarırsın.',
   },
   {
     id: 'veriler',
     q: 'Müşteri verileri kimin?',
-    a: 'Senin. Biz yalnız hizmeti sağlamak için işleriz. Verilerin Cloudflare’in bulut altyapısında (yurt dışı) KVKK’nın yurt dışına aktarım kurallarına uygun olarak barındırılır, başka işletmelerle paylaşılmaz, müşterilerine biz pazarlama yapmayız.',
+    a: 'Senin. Biz yalnız hizmeti sağlamak için işleriz. Veriler Cloudflare’in bulut altyapısında, yurt dışında barındırılır; aktarım için gereken standart sözleşme ve Kurum bildirimi hazırlanıyor, güncel durum Alt işleyenler sayfasında yazılı. Başka işletmelerle paylaşılmaz, müşterilerine biz pazarlama yapmayız.',
   },
   {
     id: 'bot',

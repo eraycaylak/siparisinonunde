@@ -279,5 +279,5 @@ test('Kayıt kapalıyken (signup_open) kayıt sayfası "çok yakında" bilgisini
     await setFeatureFlag('signup_open', true);
   }
   await page.goto('/panel/kayit');
-  await expect(page.getByRole('heading', { name: 'İşletme hesabını aç', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'İşletme hesabınızı açın', level: 1 })).toBeVisible();
 });

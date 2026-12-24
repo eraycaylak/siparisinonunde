@@ -150,6 +150,8 @@ export interface ContainerInputs {
   WABA_CONVERSATION_CAP?: string;
   /** "1": tavana yaklaşıldığında ÖNEMSİZ durum mesajları düşürülür (sipariş mesajları düşmez). */
   WABA_SHED_NONCRITICAL?: string;
+  /** "1": ayrılan işletmenin verisi GERÇEKTEN silinir (geri alınamaz). Boşken iş yalnız ne yapacağını yazar (15 §13). */
+  TENANT_DELETION_ENABLED?: string;
 }
 
 /**
@@ -178,6 +180,7 @@ const PASSTHROUGH_KEYS: readonly (keyof ContainerInputs)[] = [
   'CANARY_STALE_ALERT',
   'WABA_CONVERSATION_CAP',
   'WABA_SHED_NONCRITICAL',
+  'TENANT_DELETION_ENABLED',
 ];
 
 /**

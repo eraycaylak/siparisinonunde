@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { MENU_LIMITS, type PanelOptionGroup } from '@siparis/core/menu/contracts';
+import { MENU_LIMITS, resolveOptionRestriction, type PanelOptionGroup } from '@siparis/core/menu/contracts';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialog';
@@ -31,12 +31,25 @@ const TEMPLATES: { name: string; min: number; max: number | null; options: strin
   { name: 'Menü içeceği', min: 1, max: 1, options: ['Ayran', 'Kola', 'Şalgam'] },
 ];
 
+/** Gruptaki satışa açık ve internetten satılabilir seçenek sayısı zorunlu seçimi karşılamıyor: ürün vitrinde tükendi görünür. */
+export function groupBlockedByRestriction(g: Pick<PanelOptionGroup, 'minSelect' | 'options'>): boolean {
+  const active = g.options.filter((o) => o.isActive);
+  return g.minSelect > 0 && active.some((o) => o.waRestricted) && active.filter((o) => !o.waRestricted).length < g.minSelect;
+}
+
+export const RESTRICTED_GROUP_TEXT =
+  'Bu zorunlu gruptaki seçenekler internetten satılamadığı için bağlı ürünler sipariş sayfanızda "tükendi" görünür. Satılabilir bir seçenek ekleyin ya da grubu isteğe bağlı yapın.';
+
 interface OptionDraft {
   key: string;
   id?: string;
   name: string;
   price: string;
   isActive: boolean;
+  /** Sunucudaki ad ve bayrak (yeni satırda yok). */
+  saved?: { name: string; waRestricted: boolean };
+  /** Alkol/tütün kelimesine uyan seçeneği satışa açma sebebi. */
+  reason?: string;
 }
 
 let draftSeq = 0;
@@ -67,7 +80,7 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
   const [minMulti, setMinMulti] = useState(String(group && group.maxSelect !== 1 ? group.minSelect : 1));
   const [maxMulti, setMaxMulti] = useState(group && group.maxSelect !== 1 && group.maxSelect !== null ? String(group.maxSelect) : '');
   const [opts, setOpts] = useState<OptionDraft[]>(
-    group?.options.map((o) => ({ key: newKey(), id: o.id, name: o.name, price: kurusToInput(o.priceDeltaKurus ?? 0), isActive: o.isActive })) ?? [
+    group?.options.map((o) => ({ key: newKey(), id: o.id, name: o.name, price: kurusToInput(o.priceDeltaKurus ?? 0), isActive: o.isActive, saved: { name: o.name, waRestricted: o.waRestricted } })) ?? [
       { key: newKey(), name: '', price: '0', isActive: true },
     ],
   );
@@ -83,6 +96,18 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
     setMinMulti(String(Math.max(1, t.min)));
     setMaxMulti(t.max && t.max !== 1 ? String(t.max) : '');
     setOpts(t.options.map((n) => ({ key: newKey(), name: n, price: '0', isActive: true })));
+  };
+
+  /** Sunucunun vereceği karar (aynı kural): sebep yazılmazsa satılamaz işaretlenir. */
+  const flagged = (o: OptionDraft): boolean => {
+    const d = resolveOptionRestriction({
+      previous: o.saved?.waRestricted,
+      name: o.name.trim(),
+      groupName: name.trim(),
+      textChanged: !o.saved || o.saved.name !== o.name.trim() || (group?.name ?? '') !== name.trim(),
+      reason: null,
+    });
+    return d.ok && d.restricted;
   };
 
   const limits = (): { minSelect: number; maxSelect: number | null } | string => {
@@ -105,7 +130,7 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
       if (!o.name.trim()) return setError('Her seçeneğin adını yazın ya da boş satırı silin.');
       const delta = o.price.trim() ? inputToKurus(o.price) : 0;
       if (delta === null) return setError(`"${o.name}" için fiyat farkını TL olarak yazın (ör. 25 ya da -10).`);
-      options.push({ ...(o.id ? { id: o.id } : {}), name: o.name.trim(), priceDeltaKurus: delta, isActive: o.isActive });
+      options.push({ ...(o.id ? { id: o.id } : {}), name: o.name.trim(), priceDeltaKurus: delta, isActive: o.isActive, ...(flagged(o) && o.reason?.trim() ? { waRestrictedReason: o.reason.trim() } : {}) });
     }
     const active = options.filter((o) => o.isActive).length;
     if (lim.minSelect > active) return setError(`Zorunlu grupta en az ${lim.minSelect} satışta seçenek olmalı.`);
@@ -209,7 +234,7 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
         <legend className="mb-1 text-sm font-semibold">Seçenekler</legend>
         <ul className="flex flex-col gap-2">
           {opts.map((o, i) => (
-            <li key={o.key} className="flex flex-col gap-2 rounded-md border border-border p-2 sm:flex-row sm:items-center">
+            <li key={o.key} className="flex flex-col gap-2 rounded-md border border-border p-2 sm:flex-row sm:flex-wrap sm:items-center">
               <Input
                 aria-label={`Seçenek ${i + 1} adı`}
                 placeholder="Seçenek adı"
@@ -246,6 +271,18 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
                   <Trash2 aria-hidden />
                 </Button>
               </div>
+              {flagged(o) ? (
+                <div className="flex w-full flex-col gap-1.5 rounded-md bg-warning-bg p-2 sm:basis-full">
+                  <p className="text-sm font-semibold">Alkol/tütün seçeneği internetten satılamaz; sipariş sayfanızda görünmez.</p>
+                  <Input
+                    aria-label={`${o.name || `Seçenek ${i + 1}`} için satışa açma sebebi`}
+                    placeholder="Yanlışsa sebebini yazın (ör. alkolsüz)"
+                    value={o.reason ?? ''}
+                    maxLength={200}
+                    onChange={(e) => setOpts((l) => l.map((x) => (x.key === o.key ? { ...x, reason: e.target.value } : x)))}
+                  />
+                </div>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -261,6 +298,13 @@ function GroupForm({ group, onDone }: { group: PanelOptionGroup | null; onDone: 
         <p className="text-sm text-fg-muted">Fiyat farkı TL: ücretsiz seçenek için 0, indirim için eksi (ör. -40).</p>
       </fieldset>
 
+      {required === 'yes' &&
+      groupBlockedByRestriction({
+        minSelect: kind === 'single' ? 1 : Number(minMulti || '1'),
+        options: opts.map((o) => ({ isActive: o.isActive, waRestricted: flagged(o) && !o.reason?.trim() })) as PanelOptionGroup['options'],
+      }) ? (
+        <Alert variant="warning">{RESTRICTED_GROUP_TEXT}</Alert>
+      ) : null}
       {error ? (
         <Alert variant="danger" title="Kaydedilemedi">
           {error}

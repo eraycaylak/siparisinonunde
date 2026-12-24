@@ -1,7 +1,7 @@
 // Kademeli alarm zinciri (00 §10, 04 §4.5) — sahte saatle işler: adımlar, iptal, bekleyen ret, test siparişleri,
 // awaiting_customer zaman aşımı.
 
-import { branchEvents, branches, orderEvents, orders } from '@siparis/db';
+import { branchEvents, branches, conversations, customers, orderEvents, orders, waAccounts } from '@siparis/db';
 import { and, eq, gt } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestContext, type TestContext } from './helpers';
@@ -37,9 +37,25 @@ async function alarmEvents(orderId: string) {
   return rows.filter((r) => (r.payload as { orderId: string }).orderId === orderId).map((r) => (r.payload as { step: number }).step);
 }
 
+/** Müşterinin WhatsApp konuşması var ve 24 saat penceresi açık: gecikme bilgisi (M13) gerçekten gidebilir. */
+let phoneSeq = 0;
+async function withOpenChat(o: { id: string }) {
+  const [acc] = await ctx.db.select().from(waAccounts).where(eq(waAccounts.branchId, s.branchId));
+  const [c] = await ctx.db
+    .insert(customers)
+    .values({ tenantId: s.tenantId, phoneE164: `+90535${String(1_000_000 + phoneSeq++).slice(-7)}` })
+    .returning();
+  const [conv] = await ctx.db
+    .insert(conversations)
+    .values({ tenantId: s.tenantId, branchId: s.branchId, waAccountId: acc!.id, customerId: c!.id, lastInboundAt: new Date() })
+    .returning();
+  await ctx.db.update(orders).set({ customerId: c!.id, conversationId: conv!.id }).where(eq(orders.id, o.id));
+}
+
 describe('zincir (varsayılan politika 15/10 dk)', () => {
   it('adımlar sırasıyla: 60 sn SSE, 2 dk platform uyarısı, 5 dk SMS, 10 dk müşteri, 15 dk otomatik iptal', async () => {
     const o = await createHookedOrder(ctx, s);
+    await withOpenChat(o);
     const planned = await jobsFor(ctx, o.id, 'order.alarm_step');
     const delays = planned
       .map((j) => [(j.payload as { step: number }).step, Math.round((j.runAt.getTime() - o.createdAt.getTime()) / 1000)] as const)
@@ -135,6 +151,7 @@ describe('zincir (varsayılan politika 15/10 dk)', () => {
       .where(eq(branches.id, s.branchId));
     try {
       const o = await createHookedOrder(ctx, s);
+      await withOpenChat(o);
       const steps = (await jobsFor(ctx, o.id, 'order.alarm_step')).map((j) => [
         (j.payload as { step: number }).step,
         Math.round((j.runAt.getTime() - o.createdAt.getTime()) / MIN),
@@ -164,6 +181,7 @@ describe('canlı ortamda taklit (mock) kanal: gönderilmiş sayılmaz (00 §12a 
 
   it('geliştirme/test (mock = simülatör): uyarılar gider, kart giden en yüksek bildirimi söyler', async () => {
     const o = await createHookedOrder(ctx, s);
+    await withOpenChat(o);
     await runJobsAt(ctx, 2 * MIN + 1000);
     expect(byOrder('platform.alert', o.id)).toHaveLength(1);
     expect(await noticeOf(o.id)).toEqual({ step: 3, notice: 'owner_wa' });
@@ -171,6 +189,21 @@ describe('canlı ortamda taklit (mock) kanal: gönderilmiş sayılmaz (00 §12a 
     expect(await noticeOf(o.id)).toEqual({ step: 4, notice: 'owner_sms' });
     await runJobsAt(ctx, 10 * MIN + 1000);
     expect(await noticeOf(o.id)).toEqual({ step: 5, notice: 'customer' });
+  });
+
+  it('kanal açık ama BU müşteriye mesaj gidemez (SMS ile doğrulandı / pencere kapalı): "müşteriye bilgi verildi" denmez', async () => {
+    const sms = await createHookedOrder(ctx, s);
+    await withOpenChat(sms);
+    await ctx.db.update(orders).set({ verificationMethod: 'sms_otp', statusNotifyChannel: 'sms' }).where(eq(orders.id, sms.id));
+    const closed = await createHookedOrder(ctx, s);
+    await withOpenChat(closed);
+    const row = await statusOf(closed.id);
+    await ctx.db.update(conversations).set({ lastInboundAt: new Date(Date.now() - 25 * 60 * MIN) }).where(eq(conversations.id, row.conversationId!));
+    await runJobsAt(ctx, 10 * MIN + 1000);
+    for (const o of [sms, closed]) {
+      expect(byOrder('order.notify_customer', o.id).filter((p) => p.event === 'approval_delay')).toHaveLength(0);
+      expect(await noticeOf(o.id)).toEqual({ step: 5, notice: 'owner_sms' });
+    }
   });
 
   it('NODE_ENV=production + DEPLOY_ENV=production + mock WhatsApp/SMS: uyarı, SMS ve müşteri bilgisi kuyruğa girmez; kart "gönderildi" demez', async () => {

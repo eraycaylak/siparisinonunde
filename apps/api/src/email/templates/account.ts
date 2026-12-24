@@ -13,9 +13,9 @@ export interface TemplateLink {
 }
 
 const LINK_LABEL: Record<AccountTokenPurpose, string> = {
-  set_password: 'Parolanı belirle',
+  set_password: 'Parolanızı belirleyin',
   verify_email: 'E-postamı doğrula',
-  reset_password: 'Yeni parola belirle',
+  reset_password: 'Yeni parolanızı belirleyin',
 };
 
 export interface AccountTemplateData {
@@ -92,6 +92,21 @@ export function welcomeEmail(d: WelcomeData): EmailContent {
       },
       // Adres henüz doğrulanmadı: başkası yanlış ya da bile bile bu adresi yazmış olabilir
       { kind: 'note', tone: 'warn', text: 'Bu hesabı siz açmadıysanız düğmeye basmayın, e-postayı silin.' },
+    ],
+  };
+}
+
+/** Platform yöneticisi: parolası e-postayla sıfırlanamaz, bu adres kritik uyarıları alır (18 §5). */
+export function verifyAdminEmail(d: AccountTemplateData): EmailContent {
+  return {
+    subject: 'E-posta adresinizi doğrulayın',
+    preheader: 'Kritik uyarılar doğruladığınız adrese gelir.',
+    heading: 'E-posta adresinizi doğrulayın',
+    blocks: [
+      greeting(d.name, 'bu adresin size ait olduğunu doğrulayın. Site ya da yedek arızası gibi kritik uyarılar bu adrese gelir.'),
+      { kind: 'button', label: LINK_LABEL.verify_email, href: d.link.url },
+      { kind: 'p', muted: true, text: linkValidity(d.link) },
+      { kind: 'note', tone: 'info', text: 'Bu isteği siz yapmadıysanız e-postayı yok sayın; hiçbir şey değişmez.' },
     ],
   };
 }

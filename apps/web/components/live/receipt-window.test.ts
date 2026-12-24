@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptWithAutoPrint, receiptUrl, receiptWindowName, type ReceiptWindowHost, type ReceiptWindowLike } from './receipt-window';
+import { acceptWithAutoPrint, closeAfterPrint, createWithAutoPrint, receiptUrl, receiptWindowName, type ReceiptWindowHost, type ReceiptWindowLike } from './receipt-window';
 
 /** Sahte pencere: açılış sırası ve yönlendirmeleri kaydeder. */
 function fakeHost(opts: { blocked?: boolean } = {}) {
@@ -92,5 +92,56 @@ describe('onayda otomatik fiş (açılır pencere engeline takılmadan)', () => 
     const { host, log } = fakeHost({ blocked: true });
     await expect(acceptWithAutoPrint(() => Promise.resolve('ok'), 'o-5', ['kitchen'], host)).resolves.toBe('ok');
     expect(log).toEqual(['open about:blank', 'open /receipt/o-5?type=kitchen&auto=1']);
+  });
+});
+
+describe('telefon siparişinde otomatik fiş', () => {
+  it('pencere istekten önce açılır, kimlik yanıttan okunur', async () => {
+    const { host, log, windows } = fakeHost();
+    const d = deferred<{ order: { id: string } }>();
+    const run = createWithAutoPrint(() => d.promise, 'anahtar-1', ['kitchen', 'delivery'], host);
+    expect(log).toEqual(['open about:blank']);
+    expect(windows[0]!.name).toBe('fis-yeni-anahtar-1');
+    d.resolve({ order: { id: 'o-9' } });
+    await run;
+    expect(windows[0]!.url).toBe(receiptUrl('o-9', ['kitchen', 'delivery']));
+  });
+
+  it('kayıt başarısızsa pencere kapanır', async () => {
+    const { host, windows } = fakeHost();
+    await expect(createWithAutoPrint(() => Promise.reject(new Error('422')), 'anahtar-2', ['kitchen'], host)).rejects.toThrow('422');
+    expect(windows[0]!.closed).toBe(true);
+  });
+});
+
+describe('fiş penceresinin kapanması', () => {
+  const printWindow = (fine: boolean) => {
+    const target = new EventTarget();
+    let closed = 0;
+    const win = {
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+      matchMedia: () => ({ matches: fine }),
+      close: () => void closed++,
+    } as unknown as Window;
+    return { win, print: () => target.dispatchEvent(new Event('afterprint')), closed: () => closed };
+  };
+
+  it('bilgisayarda baskı bitince kapanır, telefonda açık kalır', () => {
+    const pc = printWindow(true);
+    closeAfterPrint(pc.win);
+    pc.print();
+    expect(pc.closed()).toBe(1);
+    const phone = printWindow(false);
+    closeAfterPrint(phone.win);
+    phone.print();
+    expect(phone.closed()).toBe(0);
+  });
+
+  it('sayfadan çıkılınca dinleyici kalkar', () => {
+    const pc = printWindow(true);
+    closeAfterPrint(pc.win)();
+    pc.print();
+    expect(pc.closed()).toBe(0);
   });
 });

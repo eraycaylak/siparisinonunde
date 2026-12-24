@@ -58,13 +58,13 @@ async function signup(): Promise<Shop> {
 }
 
 const addProduct = (s: Shop) => createProduct(ctx.db, s.tenantId, { name: 'Kuşbaşılı Pide', priceKurus: 22000 });
-async function completeInfo(s: Shop) {
+async function completeInfo(s: Shop, kepAddress: string | null = 'eray@hs01.kep.tr') {
   const info = await panel('PATCH', '/tenant', s.cookie, {
     legalName: 'Eray Usta',
     taxNo: '12345678901',
     address: 'Yozgat Merkez',
     legalEntityKind: 'tradesman',
-    kepAddress: 'eray@hs01.kep.tr',
+    kepAddress,
     professionalChamber: 'Yozgat Esnaf ve Sanatkârlar Odası',
   });
   expect(info.statusCode, info.body).toBe(200);
@@ -132,6 +132,25 @@ describe('yayın onayı', () => {
     const store = await ctx.request({ method: 'GET', url: `/api/v1/store/${(await tenantOf(s.tenantId)).slug}` });
     expect(store.json()).toMatchObject({ live: true });
     expectError(await approve(s.cookie, false), 409, 'already_published');
+  });
+
+  it('KEP olmadan da yayınlanır: hem onayla hem kendiliğinden; vitrin künyesinde boş KEP alanı yoktur (24.12.2026 kararı)', async () => {
+    const byApproval = await signup();
+    await addProduct(byApproval);
+    await completeInfo(byApproval, null);
+    await completeZones(byApproval);
+    expect((await approve(byApproval.cookie)).json().webLiveAt).toEqual(expect.any(String));
+
+    const auto = await signup();
+    await addProduct(auto);
+    await approve(auto.cookie);
+    await completeInfo(auto, null);
+    await completeZones(auto);
+    expect(await tick()).toEqual([{ tenantId: auto.tenantId, webLive: true, live: false }]);
+    const t = await tenantOf(auto.tenantId);
+    expect(t.kepAddress).toBeNull();
+    const store = await ctx.request({ method: 'GET', url: `/api/v1/store/${t.slug}` });
+    expect(store.json()).toMatchObject({ live: true, orderingEnabled: true });
   });
 
   it('onay yayından önce geri alınabilir', async () => {

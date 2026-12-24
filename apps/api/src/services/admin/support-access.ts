@@ -13,7 +13,7 @@
 //     olur ama `end` çağrılmadığı için bitiş satırı yazılmaz. Bu yüzden bant `active`'e bakar, listeye bakmaz.
 
 import type { SupportAccessNotice, SupportAccessNoticesResponse } from '@siparis/core/admin/support-access';
-import { notifications, sessions, users, type Database } from '@siparis/db';
+import { memberships, notifications, sessions, users, type Database } from '@siparis/db';
 import { alias } from 'drizzle-orm/pg-core';
 import { and, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 import { iso } from './util';
@@ -66,6 +66,37 @@ export async function supportAccessNotice(tx: Database, input: SupportAccessNoti
       payload: { supportAgentName: input.supportAgentName, at: now.toISOString(), ...(input.data ?? {}) },
     })),
   );
+}
+
+/** İşletmenin etkin sahipleri (bildirim alıcıları). */
+export async function supportNoticeRecipients(tx: Database, tenantId: string): Promise<string[]> {
+  const rows = await tx
+    .select({ userId: memberships.userId })
+    .from(memberships)
+    .where(and(eq(memberships.tenantId, tenantId), eq(memberships.role, 'owner'), isNull(memberships.disabledAt)));
+  return rows.map((r) => r.userId);
+}
+
+/**
+ * Destek erişimi kapanış kaydı. Destek görevlisinin adı oturumu açan kullanıcıdan okunur: `end` çağrısı destek
+ * oturumundan gelebilir ve o oturumun `auth.user.name`'i aynı kişi olsa da, admin oturumundan toplu kapatmada
+ * başka tenant'ların kaydı da yazılır — ad tek yerden, `impersonator_user_id`den gelsin.
+ */
+export async function writeSupportEndNotice(
+  tx: Database,
+  tenantId: string,
+  impersonatorUserId: string,
+  sessionId: string,
+  endedBy: 'support_session' | 'admin_session' | 'logout',
+): Promise<void> {
+  const [agent] = await tx.select({ name: users.name }).from(users).where(eq(users.id, impersonatorUserId));
+  await supportAccessNotice(tx, {
+    tenantId,
+    kind: 'ended',
+    recipientUserIds: await supportNoticeRecipients(tx, tenantId),
+    supportAgentName: agent?.name ?? 'Destek ekibi',
+    data: { sessionId, endedBy },
+  });
 }
 
 function payloadString(payload: Record<string, unknown>, key: string): string | null {

@@ -61,6 +61,45 @@ export function smsLength(text: string, encoding: SmsEncoding, alphanumericSende
   return n;
 }
 
+// Serbest metindeki bağlantılar. SMS bizim onaylı başlığımızla gider; işletme adı ve ret/iptal notu gibi alanlardan
+// bağlantı geçerse başlığımızla oltalama yapılabilir. Kural yalnız bilinen uzantılar ve "alan adı/…" biçimidir:
+// "No.1 Döner", "Dr.Döner", "Pide 66" bağlantı sayılmaz.
+// Ad içinde de geçen kelimeler ("Mr.Pizza", "Dr.Cafe") uzantı listesinde yoktur; yol taşıyorlarsa ("x.pizza/a") yine silinirler.
+const LINK_TLDS =
+  'com|net|org|co|tr|me|ly|io|app|xyz|info|link|site|online|biz|gov|edu|shop|store|top|club|live|pro|vip|icu|cc|gg|tk|ml|ga|cf|gl|gd|to|su|ru|cn|eu|de|uk|web|website|space|fun|click|tech|ai|bet|win|loan|sbs|cfd|lol|cyou|buzz|news|today|world|life|mobi|tv|ws|pw|az|nl|fr';
+const LINK_SOURCES = [
+  '[a-z][a-z0-9+.-]*:\\/\\/\\S*',
+  '(?<![a-z0-9])www\\.\\S*',
+  // alan adı + yol ("edvlt-iade.qq/a7"); son parça harfle başlar ("10.30/12.00" saat aralığıdır)
+  '(?<![a-z0-9@.-])(?:[a-z0-9-]+\\.)+[a-z][a-z0-9-]+\\/\\S*',
+  '(?<![a-z0-9.])(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d+)?\\/\\S*',
+  `(?<![a-z0-9.-])(?:[a-z0-9-]*[a-z0-9]\\.)+(?:${LINK_TLDS})(?![a-z0-9-])(?::\\d+)?(?:[/?#]\\S*)?`,
+];
+const linkPattern = () => new RegExp(LINK_SOURCES.join('|'), 'gi');
+
+/** Metinden bağlantıları çıkarır (Türkçe harf Latin karşılığına dönünce bağlantı olanlar dahil: "iade.çom"). */
+export function stripLinks(text: string): string {
+  let out = smsSafeText(text);
+  for (let i = 0; i < 5; i++) {
+    // smsLatin uzunluğu korur: eşleşme konumları özgün metinde de geçerlidir
+    const ranges = [...smsLatin(out).matchAll(linkPattern())].map((m) => [m.index, m.index + m[0].length] as const);
+    if (!ranges.length) return out;
+    let next = '';
+    let at = 0;
+    for (const [from, to] of ranges) {
+      next += `${out.slice(at, from)} `;
+      at = to;
+    }
+    out = `${next}${out.slice(at)}`.replace(/ {2,}/g, ' ').trim();
+  }
+  return out;
+}
+
+/** Metinde bağlantı var mı (işletme adı doğrulaması; SMS süzgeciyle aynı kural). */
+export function containsLink(text: string): boolean {
+  return linkPattern().test(smsLatin(smsSafeText(text)));
+}
+
 /** Kaç SMS tutar (kontör / kota). Çok parçada her parça birleştirme başlığı yüzünden kısalır. */
 export function smsParts(text: string, encoding: SmsEncoding, alphanumericSender = true): number {
   if (!text) return 0;
@@ -85,7 +124,8 @@ export function shortenWords(text: string, max: number): string {
 
 /**
  * Metni tek SMS'e (DEFAULT kodlama) sığdırır: önce işletme adı, yetmezse serbest metin (ör. ret sebebi) kısalır. Sipariş
- * numarası, saat, bağlantı ve telefon hiçbir zaman kesilmez; onlarla yine sığmıyorsa metin uzun kalır.
+ * numarası, saat, bağlantı ve telefon hiçbir zaman kesilmez; onlarla yine sığmıyorsa metin uzun kalır. Ad ve serbest
+ * metindeki bağlantılar silinir (stripLinks); bizim bağlantımız `build` içinden gelir ve etkilenmez.
  */
 export function fitSingleSms(
   build: (name: string, free: string) => string,
@@ -94,8 +134,8 @@ export function fitSingleSms(
   limits: { minName?: number; minFree?: number; maxName?: number } = {},
 ): string {
   const { minName = 12, minFree = 24, maxName = 40 } = limits;
-  const cleanName = smsSafeText(name) || 'İşletme';
-  const cleanFree = smsSafeText(free);
+  const cleanName = stripLinks(name) || 'İşletme';
+  const cleanFree = stripLinks(free);
   const fits = (n: string, f: string) => smsParts(build(n, f), 'DEFAULT') <= 1;
   let n = shortenWords(cleanName, maxName);
   let f = cleanFree;

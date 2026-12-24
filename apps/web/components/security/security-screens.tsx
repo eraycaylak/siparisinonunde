@@ -1,6 +1,8 @@
 'use client';
 
 import { Alert } from '@/components/ui/alert';
+import { useAdminAccess } from '@/components/admin/common';
+import { OpsAlertCard } from '@/components/admin/ops-alert-card';
 import { PageHeader } from '@/components/ui/page-header';
 import { SettingsShell } from '@/components/settings/settings-shell';
 import { currentRole, needsTotpEnrollment, useMe } from '@/lib/auth';
@@ -10,15 +12,17 @@ import { TotpManager } from './totp-manager';
 export function AdminSecurityScreen() {
   const me = useMe();
   const mustEnroll = needsTotpEnrollment(me.data);
+  const { can } = useAdminAccess();
   return (
     <div className="mx-auto w-full max-w-3xl">
-      <PageHeader title="Güvenlik" description="Platform hesabınızın iki adımlı doğrulaması." />
+      <PageHeader title="Güvenlik" description="Platform hesabınızın iki adımlı doğrulaması ve kritik uyarılar." />
       {mustEnroll ? (
         <Alert variant="warning" title="Devam etmek için iki adımlı doğrulamayı açın" className="mb-4">
           Yönetim ekranları, hesabınızda iki adımlı doğrulama açılana kadar kapalıdır.
         </Alert>
       ) : null}
       <TotpManager />
+      {!mustEnroll && can('ops_alerts:setup') ? <OpsAlertCard /> : null}
     </div>
   );
 }

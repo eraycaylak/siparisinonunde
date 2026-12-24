@@ -14,6 +14,7 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { channelDelivers, mockDelivers, type Config } from '../../config';
 import { appendBranchEvent } from '../../lib/events';
 import { cancelJobs, enqueueJob, generationKey, registerJobHandler } from '../../lib/jobs';
+import { canNotifyCustomer } from '../../services/messaging/order-notify';
 import { ALARM_STEP, alarmDedupeKey, awaitingTimeoutKey, normalizeAlarmPolicy, planAlarmSteps } from '../../services/orders/alarm-policy';
 import type { OrderRow } from '../../services/orders/summary';
 import { onOrderCreated, onOrderTransition, transitionOrder } from '../../services/orders/transition';
@@ -256,6 +257,11 @@ export async function runAlarmStep(db: Database, payload: AlarmStepPayload, conf
             await recordAlarmEvent(tx, order, ALARM_STEP.CUSTOMER_NOTICE, 'customer_channel_unavailable');
             return;
           }
+        }
+        // Kanal genel olarak açık olsa da BU müşteriye gidemeyebilir (SMS ile doğrulama, kapalı pencere): gitmiş gibi yazılmaz
+        if (!(await canNotifyCustomer(tx, order))) {
+          await recordAlarmEvent(tx, order, ALARM_STEP.CUSTOMER_NOTICE, 'customer_channel_unavailable');
+          return;
         }
         await enqueueJob(tx, {
           queue: 'notify',

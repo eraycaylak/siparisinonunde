@@ -2,6 +2,7 @@
 // iki adımlı doğrulama yönetimi (/auth/totp/*; 00 §12a madde 7).
 
 import {
+  DEFAULT_WA_MODE,
   LEGAL_DOCUMENT_VERSION,
   TENANT_CONTRACT_DOCUMENTS,
   courierExchangeRequestSchema,
@@ -35,15 +36,19 @@ import {
   type Database,
 } from '@siparis/db';
 import { and, eq, gt, isNull, ne, or } from 'drizzle-orm';
+import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { audit, auditActor } from '../lib/audit';
-import { AppError, badRequest, conflict, forbidden, notFound, unauthorized } from '../lib/errors';
+import { AppError, badRequest, conflict, forbidden, notFound, tooManyRequests, unauthorized } from '../lib/errors';
 import { isFlagEnabled } from '../lib/flags';
 import { hashPassword, verifyPassword, verifyPasswordDummy } from '../lib/password';
 import { RATE_LIMITS, clientIp, createRateLimiter, enforceRateLimit, rateLimitIp } from '../lib/rate-limit';
 import { sha256Hex } from '../lib/tokens';
 import { VALIDATION_ERROR_MESSAGE } from '../lib/validation-messages';
 import { requireAuth } from '../plugins/auth';
+import { clearAdminStashCookie } from '../services/admin/impersonation';
+import { writeSupportEndNotice } from '../services/admin/support-access';
 import { enqueueEmail } from '../services/account-email/index';
 import { loadAccountStatus } from '../services/auth/account';
 import { buildMe, listMemberships, toTenantDto, toUserDto } from '../services/auth/dto';
@@ -79,6 +84,7 @@ import { recordTenantAcceptances } from '../services/legal/acceptances';
 import { ensureSharedWaAccount, generateWaCode } from '../services/messaging/shared';
 import { isUniqueViolation } from '../services/settings/common';
 import { courierLinkAllowed } from '../services/staff/index';
+import { acceptCourierInviteByLink, acceptInvitation, rejectInvitation } from '../services/staff/invitations';
 
 const TRIAL_DAYS = 14;
 /** Kayıt kapalıyken yönlendirilen lead formu (kanonik kopya: apps/web/lib/signup-status.ts SIGNUP_SOON.href). */
@@ -115,6 +121,10 @@ function assertEmailProven(user: UserRow): void {
 
 const authRoutes: FastifyPluginAsyncZod = async (app) => {
   const loginLimiter = createRateLimiter(RATE_LIMITS.login);
+  const loginPairLimiter = createRateLimiter(RATE_LIMITS.loginFailedPerAccountIp);
+  const loginAccountLimiter = createRateLimiter(RATE_LIMITS.loginFailedPerAccount);
+  // Sınıra takılan hesap için pencere başına tek denetim kaydı (saldırı denetim günlüğünü doldurmasın)
+  const loginThrottleAudit = createRateLimiter({ limit: 1, windowMs: RATE_LIMITS.loginFailedPerAccountIp.windowMs });
   const signupLimiter = createRateLimiter(RATE_LIMITS.signup);
   // İkinci adım denemeleri (giriş + /totp/*) kullanıcı başına ortak sınır
   const totpLimiter = createRateLimiter(RATE_LIMITS.totpPerUser);
@@ -183,7 +193,7 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
               planCode: 'pro',
               trialEndsAt,
               waCode,
-              waMode: 'shared',
+              waMode: DEFAULT_WA_MODE,
             })
             .returning();
           const [branch] = await tx
@@ -255,7 +265,7 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
     '/login',
     { schema: { body: loginRequestSchema, response: { 200: loginResponseSchema } } },
     async (request, reply) => {
-      enforceRateLimit(loginLimiter, `login:${clientIp(request)}`);
+      enforceRateLimit(loginLimiter, `login:${rateLimitIp(request)}`);
       const { login, password, totp, recoveryCode } = request.body;
       const phone = normalizePhone(login);
       const email = login.includes('@') ? login.trim().toLowerCase() : null;
@@ -263,6 +273,23 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
         (c): c is NonNullable<typeof c> => c !== undefined,
       );
       const [user] = conds.length ? await app.db.select().from(users).where(or(...conds)).limit(1) : [];
+      // Hesap başına sınır scrypt'ten ÖNCE; olmayan hesapta da aynı anahtar ve yanıt (hesap var mı belli olmaz)
+      const account = user?.id ?? sha256Hex(email ?? phone ?? login.trim().toLowerCase());
+      const pairKey = `${account}|${rateLimitIp(request)}`;
+      const pair = loginPairLimiter.take(pairKey);
+      const wide = pair.ok ? loginAccountLimiter.take(account) : pair;
+      if (!wide.ok) {
+        if (loginThrottleAudit.take(account).ok) {
+          await audit(app.db, {
+            action: 'auth.login_throttled',
+            entityType: 'user',
+            entityId: user?.id ?? null,
+            data: { scope: pair.ok ? 'account' : 'account_ip' },
+            ip: clientIp(request),
+          });
+        }
+        throw tooManyRequests(wide.retryAfterSec);
+      }
       if (!user || user.disabledAt) {
         await verifyPasswordDummy(password);
         throw new AppError(401, 'invalid_credentials', 'E-posta/telefon ya da parola hatalı.');
@@ -271,6 +298,10 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!(await (user.passwordHash ? verifyPassword(password, user.passwordHash) : verifyPasswordDummy(password)))) {
         throw new AppError(401, 'invalid_credentials', 'E-posta/telefon ya da parola hatalı.');
       }
+
+      // Parola doğru: bu deneme sayılmaz
+      loginPairLimiter.reset(pairKey);
+      loginAccountLimiter.refund(account);
 
       const ms = await listMemberships(app.db, user.id);
       // Platform yöneticisi hiçbir koşulda kurye oturumu almaz (TOTP atlanamaz)
@@ -339,7 +370,30 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
   // POST /auth/logout
   app.post('/logout', { schema: { response: { 200: okResponseSchema } } }, async (request, reply) => {
     const token = request.cookies?.[SESSION_COOKIE];
-    if (token) await destroySessionByToken(app.db, token);
+    const auth = request.auth;
+    if (auth?.session.kind === 'impersonation') {
+      // Destek görünümünde "Çıkış yap" yöneticinin kendi oturumunu da kapatır (öteki cihazları dahil): yalnız destek oturumu
+      // silinseydi aynı bilgisayarda /admin'i açan kişi, saklanan yönetici çereziyle parolasız girerdi.
+      const adminId = auth.session.impersonatorUserId ?? auth.user.id;
+      await app.db.transaction(async (tx) => {
+        const ended = await tx.delete(sessions).where(eq(sessions.id, auth.session.id)).returning({ id: sessions.id });
+        await tx.delete(sessions).where(and(eq(sessions.userId, adminId), eq(sessions.kind, 'user')));
+        await audit(tx, {
+          tenantId: auth.session.tenantId,
+          actorUserId: adminId,
+          impersonatorUserId: adminId,
+          action: 'admin.impersonation_end',
+          entityType: 'session',
+          entityId: auth.session.id,
+          data: { actorRole: auth.user.platformRole, endedBy: 'logout' },
+          ip: request.ip ?? null,
+        });
+        if (ended.length && auth.session.tenantId) await writeSupportEndNotice(tx, auth.session.tenantId, adminId, auth.session.id, 'logout');
+      });
+      clearAdminStashCookie(reply, app.config);
+    } else if (token) {
+      await destroySessionByToken(app.db, token);
+    }
     clearSessionCookie(reply, app.config);
     return { ok: true as const };
   });
@@ -370,12 +424,70 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  /** Daveti yanıtlayan kişi: yalnız parolayla açılmış kendi oturumu. Kurye bağlantısını işletme de açabilir, destek görünümü yöneticinindir. */
+  function assertInvitee(request: FastifyRequest) {
+    const auth = request.auth!;
+    if (auth.session.kind === 'impersonation') throw forbidden('Destek görünümünde davet yanıtlanamaz.');
+    if (!auth.session.personal) throw forbidden('Daveti yanıtlamak için kendi e-posta/telefon ve parolanızla giriş yapın.');
+    return auth;
+  }
+  const invitationParams = z.object({ tenantId: z.uuid() });
+
+  // POST /auth/invitations/:tenantId/accept — kişi, başka bir işletmenin personel davetini kendisi kabul eder (00 §4)
+  app.post(
+    '/invitations/:tenantId/accept',
+    { preHandler: requireAuth(), schema: { params: invitationParams, response: { 200: meResponseSchema } } },
+    async (request) => {
+      const auth = assertInvitee(request);
+      const { tenantId } = request.params;
+      await app.db.transaction(async (tx) => {
+        const m = await acceptInvitation(tx, auth.user.id, tenantId);
+        await audit(tx, {
+          tenantId,
+          actorUserId: auth.user.id,
+          action: 'staff.invitation_accepted',
+          entityType: 'user',
+          entityId: auth.user.id,
+          data: { role: m.role, via: 'session' },
+          ip: clientIp(request),
+        });
+        // Etkin işletmesi olmayan panel oturumu doğrudan yeni işletmeye bağlanır
+        if (!auth.tenantId && auth.session.kind === 'user') await tx.update(sessions).set({ tenantId }).where(eq(sessions.id, auth.session.id));
+      });
+      const refreshed = await resolveSession(app.db, request.cookies[SESSION_COOKIE]!);
+      if (!refreshed) throw unauthorized();
+      return buildMe(app.db, refreshed, app.config);
+    },
+  );
+
+  // POST /auth/invitations/:tenantId/reject — davet silinir; işletme kişinin kayıtlı bilgilerini hiç görmemiş olur
+  app.post(
+    '/invitations/:tenantId/reject',
+    { preHandler: requireAuth(), schema: { params: invitationParams, response: { 200: meResponseSchema } } },
+    async (request) => {
+      const auth = assertInvitee(request);
+      const { tenantId } = request.params;
+      await app.db.transaction(async (tx) => {
+        await rejectInvitation(tx, auth.user.id, tenantId);
+        await audit(tx, {
+          tenantId,
+          actorUserId: auth.user.id,
+          action: 'staff.invitation_rejected',
+          entityType: 'user',
+          entityId: auth.user.id,
+          ip: clientIp(request),
+        });
+      });
+      return buildMe(app.db, auth, app.config);
+    },
+  );
+
   // POST /auth/courier/exchange — tek kullanımlık magic link → 12 saatlik kurye oturumu
   app.post(
     '/courier/exchange',
     { schema: { body: courierExchangeRequestSchema, response: { 200: meResponseSchema } } },
     async (request, reply) => {
-      enforceRateLimit(loginLimiter, `courier:${clientIp(request)}`);
+      enforceRateLimit(loginLimiter, `courier:${rateLimitIp(request)}`);
       const now = new Date();
       const [link] = await app.db
         .update(courierLoginLinks)
@@ -385,6 +497,21 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
         )
         .returning();
       if (!link) throw badRequest('Giriş bağlantısı geçersiz ya da süresi dolmuş. Yöneticinizden yeni bağlantı isteyin.', undefined, 'invalid_link');
+      // Parolasız kurye daveti ancak bu bağlantıyı açarak kabul edebilir
+      if (await courierLinkAllowed(app.db, link.userId)) {
+        await app.db.transaction(async (tx) => {
+          if (!(await acceptCourierInviteByLink(tx, link.userId, link.tenantId))) return;
+          await audit(tx, {
+            tenantId: link.tenantId,
+            actorUserId: link.userId,
+            action: 'staff.invitation_accepted',
+            entityType: 'user',
+            entityId: link.userId,
+            data: { role: 'courier', via: 'courier_link' },
+            ip: clientIp(request),
+          });
+        });
+      }
       const [m] = await app.db
         .select({ role: memberships.role })
         .from(memberships)
@@ -396,6 +523,7 @@ const authRoutes: FastifyPluginAsyncZod = async (app) => {
       const { token, session } = await createSession(app.db, {
         userId: link.userId,
         kind: 'courier',
+        viaLink: true,
         tenantId: link.tenantId,
         ttlMs: SESSION_TTL.courier,
         ip: clientIp(request),

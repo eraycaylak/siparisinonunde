@@ -104,7 +104,7 @@ afterEach(() => setHttpFetch(null));
 describe('şablon bağlama', () => {
   it('hesap e-postalarının HEPSİ API ve worker açılışında bağlıdır (no_renderer kalmaz)', () => {
     const unbound = EMAIL_PURPOSES.filter((p) => !registeredEmailRenderers().includes(p));
-    expect([...unbound].sort()).toEqual(['invoice', 'kvkk_request', 'lead_notice', 'ops_test']);
+    expect([...unbound].sort()).toEqual(['kvkk_request', 'lead_notice', 'ops_test']);
   });
 
   it('kayıt → karşılama e-postası gider: kendi adresine, çalışan tek kullanımlık bağlantıyla, parola yazmadan', async () => {

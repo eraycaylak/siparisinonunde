@@ -141,7 +141,7 @@ sequenceDiagram
 
 | Durum | Davranış |
 |---|---|
-| Token süresi dolmuş (> 2 saat), imzası geçersiz ya da başka işletmenin alt alan adında açıldı | Storefront bağlamsız açılır, üstte bant görünür: "Bağlantının süresi dolmuş. Sipariş verebilirsiniz; son adımda WhatsApp'tan tek dokunuşla onaylayacaksınız." Sipariş Akış B'ye düşer. |
+| Token süresi dolmuş (> 2 saat), imzası geçersiz ya da başka işletmenin alt alan adında açıldı | Storefront bağlamsız açılır, üstte bant görünür: "Bağlantının süresi dolmuş. Sipariş verebilirsiniz; son adımda WhatsApp'tan tek dokunuşla onaylayacaksınız." Sipariş Akış B'ye düşer. `/m/<token>` kısa bağlantısı da süresi geçince aynı vitrine gider (dükkan bulunur, kimlik bağlanmaz). Token satırı silinmişse (süre + 30 gün) "Menü bağlantısı açılamadı" sayfası çıkar. |
 | Link başkasına iletildi | "Ben değilim" kaçışı vardır. Token başına saatte en fazla 3 sipariş verilebilir [T]. |
 | Müşteri linke dokunup sipariş vermeden çıktı | Faz 1'de hiçbir şey yapılmaz. Sepeti terk hatırlatması (M23) yalnız Faz 2'de, yalnız izinli müşteriye ve tek sefer gider. |
 | Opt-out'lu (`opt_out_all`) müşteri kendi sipariş verdi | Yalnız o siparişin durum mesajları gider ([D02 §6.9](02-whatsapp-entegrasyonu.md)). |
@@ -251,8 +251,8 @@ sequenceDiagram
 **[Faz 1] Storefront "Son siparişin" kartı (S-01):**
 - **Görünme koşulu:** WhatsApp bağlamı (token → müşteri) ya da müşterinin açıkça seçtiği "Bu cihazda hatırla" çerezi (§4.4) olmalı. Kart, son başarılı (`delivered`) siparişi gösterir.
 - **İçerik:** tarih, ilk 3 kalem ("ve 2 ürün daha") ve **güncel** toplam.
-- **Buton:** "Aynısını sipariş ver". Kalemler güncel fiyatla sepete eklenir ve kullanıcı doğrudan checkout'a gider. Adres ve ödeme son siparişteki gibi ön seçilidir.
-- **Değişiklik varsa** önce "Sepetiniz güncellendi" alt sayfası açılır: "Künefe bugün tükendi, sepete eklenmedi." · "Ekstra kaşar seçeneği artık yok, çıkarıldı." · "Fiyatlar güncellendi: 285,00 TL → 315,00 TL." Butonlar: [Devam et] [Menüye dön].
+- **Buton:** "Aynısını sipariş ver". Kalemler güncel fiyatla sepete eklenir ve kullanıcı doğrudan checkout'a gider. Adres ve ödeme son siparişteki gibi ön seçilidir. Aynı düğme takip sayfasında teslim, ret ve iptalden sonra da vardır (§7.2); satır notu taşınmaz.
+- **Değişiklik varsa** önce "Sepetiniz güncellendi" alt sayfası açılır: "Künefe bugün tükendi, sepete eklenmedi." · "Ekstra kaşar seçeneği artık yok, çıkarıldı." · "Fiyatlar güncellendi: 285,00 TL → 315,00 TL." Butonlar: [Devam et] [Vazgeç]. Menüden kalkmış, satışa kapalı ya da kısıtlı ürün ve kalkmış seçenek sessizce atlanmaz, bu listede yazar.
 
 **[Faz 2] Sohbet içi tekrar:**
 
@@ -430,7 +430,7 @@ sequenceDiagram
 
 ### 4.2 S-02 Ürün detayı ve seçenekler [Faz 1]
 
-**İçerik:** görsel, ad, açıklama, porsiyon/gramaj, **alerjen etiketleri** (14 ana alerjen; ürün özelliğidir, kişisel veri değildir, [D08 §2.7](08-mevzuat-kvkk-odeme-fatura.md)), seçenek grupları, ürün notu (en fazla 140 karakter), adet stepper'ı ve "Sepete ekle · {canlı tutar}" butonu.
+**İçerik:** görsel, ad, açıklama, porsiyon/gramaj, **alerjen etiketleri** (14 ana alerjen; ürün özelliğidir, kişisel veri değildir, [D08 §2.7](08-mevzuat-kvkk-odeme-fatura.md)), seçenek grupları, ürün notu (en fazla 140 karakter), adet stepper'ı ve "Sepete ekle · {canlı tutar}" butonu. Alerjen satırı üç hâlden birini yazar: "Alerjenler: …", "İşletmenin beyanı: alerjen içermez." ya da bildirilmemişse "Alerjen bilgisi girilmemiş; alerjiniz varsa işletmeyi arayın" + telefon. Bir üründen en çok 50 adet eklenir; aşınca "Bir üründen en çok 50 adet eklenebilir. Daha fazlası için işletmeyi arayın."
 
 **Seçenek modeli (`option_group`, `option`; A05 §3.5):**
 
@@ -451,10 +451,12 @@ sequenceDiagram
 ### 4.3 S-03 Sepet [Faz 1]
 
 - **Kalemler:** Seçenekler alt satırda görünür, çıkarılacaklar vurgulanır ("Soğansız"). Kalem başına "Düzenle" (S-02'yi dolu açar), adet stepper'ı ve "Sil" bulunur. Silmede onay penceresi açılmaz; 5 sn'lik "Geri al" şeridi gösterilir.
-- **Sipariş notu** (en fazla 140 karakter). Yer tutucu: *"Örn: Ketçap mayonez ayrı olsun"*. Altında sabit mikro metin: *"Alerjiniz varsa lütfen işletmeyi arayarak teyit edin."* Not yalnız bu siparişte kullanılır ve 30 gün sonra silinir ([D08 §2.7](08-mevzuat-kvkk-odeme-fatura.md)).
+- **Sipariş notu** (en fazla 140 karakter). Yer tutucu: *"Örn: Ketçap mayonez ayrı olsun"*. Altında sabit mikro metin: *"Alerji bilgisi yazmayın; alerjiniz varsa sipariş vermeden önce işletmeyi arayın."* Not yalnız bu siparişte kullanılır ve 30 gün sonra silinir ([D08 §2.7](08-mevzuat-kvkk-odeme-fatura.md)).
 - **[Faz 2]:** Kupon alanı yalnız işletmenin aktif kuponu varsa görünür (A05 §3.8); doğrudan kanal avantajı otomatik satır olarak eklenir ("WhatsApp siparişine ayran bizden").
 - **Tutarlar:** ara toplam; teslimat ücreti (adres yoksa "Adrese göre 0–25 TL", varsa kesin); toplam. **Min. sepet ilerleme çubuğu:** "Minimum sepete **65,00 TL** kaldı"; ücretsiz teslimat eşiği tanımlıysa "**40,00 TL** daha ekleyin, teslimat ücretsiz."
 - **Buton:** "Siparişe geç"; min. sepetin altındayken pasiftir ve nedeni üstünde yazar. **Boş sepet:** "Sepetiniz boş. [Menüye dön]"
+- **Geri tuşu (24.12.2026):** ürün ve sepet çekmecesi açıkken Geri çekmeceyi kapatır, siteden çıkarmaz (`use-back-to-close.ts`); "Siparişi tamamla" geçmişte sepet kaydı bırakmaz.
+- **Satışta olmayan kalem:** sepette "Şu an satışta değil. Siparişi tamamlamak için sepetten çıkarın." yazar; checkout'taki sorun kutusunda [Sepetten çıkar] düğmesi vardır. Kalem müşteriye sorulmadan çıkarılmaz.
 - Sepet istemcide (localStorage) tutulur; kapanma/durdurma durumunda korunur ([D06 §12](06-teknik-mimari.md)).
 
 ### 4.4 S-04 ve S-05 Checkout [Faz 1]
@@ -464,7 +466,7 @@ Checkout **tek, kaydırılan sayfadır**. Tamamlanan bölüm tek satıra katlan�
 | Bölüm | Alanlar ve kurallar |
 |---|---|
 | **1. Teslimat** | Teslim türü (Paket / Gel-al). **Paket:** kayıtlı adresler ("Ev · Caferağa Mah., No 12") + "Yeni adres" (§5). Bölge sonucu anında görünür: "Teslimat bölgesindesiniz · 20,00 TL · Min. 150 TL · 30–40 dk". **Gel-al:** şube adresi, harita linki, "Tahminen 20 dk'da hazır". |
-| **2. İletişim** | **Ad** (WhatsApp profil adı ön dolu; emoji veya takma ad gibi görünüyorsa boş bırakılır). **Teslimat telefonu:** paket siparişte her zaman, Akış B'de her teslim türünde zorunlu. Giriş biçimi "0 (5xx) xxx xx xx", saklama E.164. Biliniyorsa maskeli gösterilir: "0 5•• ••• 45 12 · Değiştir". **Akış A:** "Bu sipariş WhatsApp'ta Ayşe (…45 12) adına verilecek · Ben değilim". Telefon bilinmiyorsa "WhatsApp'ta Ayşe adına", profil adı da yoksa "bu linkin geldiği WhatsApp sohbetine bağlanacak". **Akış B:** "Sipariş durumunu Lezzet Dürüm WhatsApp'tan bildirecek." |
+| **2. İletişim** | **Ad** (WhatsApp profil adı ön dolu; emoji veya takma ad gibi görünüyorsa boş bırakılır). **Teslimat telefonu:** Akış B'de her teslim türünde zorunlu. Giriş biçimi "0 (5xx) xxx xx xx", saklama E.164. **Akış A'da** WhatsApp numarası geçerli bir TR cep numarasıysa alan her teslim türünde boş bırakılabilir: "Boş bırakırsanız WhatsApp numaranız (0*** *** 45 12) kullanılır." **Akış A:** "Bu sipariş WhatsApp'ta Ayşe (…45 12) adına verilecek · Ben değilim". Telefon bilinmiyorsa "WhatsApp'ta Ayşe adına", profil adı da yoksa "bu linkin geldiği WhatsApp sohbetine bağlanacak". **Akış B:** "Sipariş durumunu Lezzet Dürüm WhatsApp'tan bildirecek." |
 | **3. Zaman** | "En kısa sürede · 30–40 dk" [Faz 1]. "İleri bir saat seç" (`scheduled_for`) [Faz 2]. |
 | **4. Ödeme** | Yöntem kartları, para üstü çipleri, yemek kartı markası (§6). |
 | **5. Özet ve onay** | Kalemler (katlanır), sipariş notu (Düzenle), ara toplam, teslimat ücreti, **Toplam (KDV dahil)**, ödeme yöntemi. Yasal satırlar ve onay butonu aşağıda. |
@@ -474,10 +476,14 @@ Checkout **tek, kaydırılan sayfadır**. Tamamlanan bölüm tek satıra katlan�
 - **Butonun hemen altında (kilitli metin):** *"Siparişi onayla"ya bastığınızda siparişiniz kesinleşir ve ödeme yükümlülüğü doğar. Gıda siparişleri çabuk bozulabilen ürünler olduğundan cayma hakkı kapsamı dışındadır.*
 - **Linkler:** Ön bilgilendirme formu · Mesafeli satış sözleşmesi · Aydınlatma metni. Alt sayfada, sipariş verisiyle doldurulmuş olarak açılırlar (S-10). Aydınlatma bir bilgilendirmedir, onay kutusu gerektirmez ve açık rızayla aynı metinde birleştirilmez (A03 §2.4).
 - **Pazarlama izni kutusu [Faz 2]:** işaretsiz ve isteğe bağlıdır; sipariş vermek için gerekmez. Metin ve kayıt kuralı [D08 §3.4](08-mevzuat-kvkk-odeme-fatura.md)'tedir. **Faz 1'de gösterilmez:** İYS kaydı olmadan alınan onay geçersizdir.
-- **"Bu cihazda hatırla" [Faz 1, T]:** Yalnız Akış B'de görünür, **işaretsizdir**. Metin: "Adımı, telefonumu ve adresimi bu cihazda sonraki siparişlerim için hatırla." İşaretlenirse 90 gün süreli, host'a özel httpOnly çerez yazılır. Çerez "Son siparişin" kartını ve ön dolumu sağlar, ama Faz 1'de doğrulama adımını atlatmaz. Altbilgide "Bu cihazı unut" bağlantısı bulunur.
+- **"Bu cihazda hatırla" [Faz 1, T]:** Yalnız Akış B'de görünür, **işaretsizdir**. Metin: "Adımı, telefonumu ve adresimi bu cihazda sonraki siparişlerim için hatırla." Altında: "Siparişinizi SMS koduyla doğrularsanız 90 gün hatırlanır. Menüdeki “Bu cihazı unut” ile silebilirsiniz." İşaretlenirse 90 gün süreli, host'a özel httpOnly çerez **ancak SMS kodu eşleştiğinde ve doğrulanan numaranın müşterisi için** yazılır; WhatsApp koduyla doğrulanan siparişte yazılmaz (doğrulayan kişi başka cihazda olabilir). Çerez "Son siparişin" kartını ve ön dolumu sağlar, ama Faz 1'de doğrulama adımını atlatmaz. Altbilgide "Bu cihazı unut" bağlantısı bulunur.
 - **Kanıt:** Metin sürüm kimlikleri, zaman, IP/cihaz ve tutar hash'i siparişe bağlanır (D08 §4.4).
 
 **Doğrulama:** Hatalar alanın altında gösterilir ve `aria-describedby` ile bağlanır; gönderimde ilk hatalı alana odaklanılır. Örnekler: "Telefon numarası 10 haneli olmalı (5xx xxx xx xx)." · "Daire numarasını yazın ya da 'Müstakil ev'i işaretleyin."
+
+**Form kaybolmaz, sayfa bayatlamaz (24.12.2026):** menüye gidip dönünce yazılanlar durur; taslak yalnız bellektedir (cihaza yazılmaz, tam yenilemede biter, onay kutusu taslağa girmez). Açık/kapalı durumu checkout'ta da tazelenir (açıkken 60 sn, kapalıyken 20 sn); kapalıyken sebep ve [İşletmeyi ara] görünür. Yanıt gecikirse 5 sn sonra "Bağlantınız yavaş, sayfayı kapatmayın" yazar; sipariş isteği 15 sn, fiyat isteği 10 sn'de zaman aşımına uğrar ve aynı anahtarla yeniden denenir.
+
+**Yanıtı kaybolan gönderim:** gönderim anahtarı ilk denemeden önce `sessionStorage`'a yazılır (30 dk) ve sayfa yenilense de korunur; başarıda ya da kesin ret yanıtında silinir. Sunucu "bu anahtarla sipariş var, sepet farklı" derse (409 `order_already_created`) ekranda "Önceki siparişiniz #N alınmış" + **[Siparişi gör]** + **[Ayrı bir sipariş daha vereceğim]** çıkar.
 
 ```text
 +--------------------------------------+
@@ -523,7 +529,8 @@ Checkout **tek, kaydırılan sayfadır**. Tamamlanan bölüm tek satıra katlan�
 - **S-06B (Akış B):** Aşağıdaki tel kafes. Süre sayacı 30 dk'dan geri sayar. "Vazgeçtim, siparişi iptal et" bağlantısı müşteri iptalidir (`customer_request`).
 - **Kalıcı adres (zorunlu):** S-06B/S-06C **checkout URL'inde yerinde çizilmez**; sipariş `awaiting_customer` doğduğu anda `/t/{tracking_token}` adresine `router.replace` ile geçilir (geri tuşu boşalmış checkout'a değil vitrine döner). Gerekçe: sepet gönderimde temizlendiği için sekme yenilendiğinde müşteri hem onay kodunu hem siparişini kaybediyordu ve 30 dk sonra sipariş sessizce iptal oluyordu (denetim 2026-10-04 madde 3.1 / H6). Kod, kalan süre, sipariş özeti ve SMS yedeği tek kaynaktan — `GET /store/track/:token` — okunur; müşteri sayfayı kapatsa da aynı bağlantıdan geri dönebilir.
 - **Sepet değişikliği (K10/K12):** Sipariş oluşurken ürün adı ve fiyatı siparişe **kopyalanır** (snapshot, CLAUDE.md kural 3), bu yüzden doğrulama beklerken siparişin tutarı kendiliğinden değişmez: K10/K12 asıl olarak checkout'ta, sipariş **henüz oluşmadan** yaşanır. Sunucu doğrulamayı yine de 409 `cart_changed` ile reddederse S-06B/C "Sepetiniz değişti, siparişiniz doğrulanamadı" kutusuna geçer: fark listesi + eski→yeni toplam (metin **sunucudan** gelir, istemci tutar hesaplamaz) + [İşletmeyi ara] / [Vazgeçtim, siparişi iptal et]. Bu ekranda **onay düğmesi yoktur**: değişen tutarı müşteriye yeniden onaylatmak sipariş SONRASI değişiklik akışıdır ve K11 ile Faz 2'ye (M14) bırakılmıştır — yeni tutar yeni bir onay anı olduğu için ikinci bir yasal kabul kaydı da gerekir ([D08 §4.4](08-mevzuat-kvkk-odeme-fatura.md) tutar hash'i). Eskiden burada [Güncel sepetle devam] düğmesi vardı ve hiç yazılmamış `POST /store/track/:token/accept-changes` ucunu çağırıyordu (her tıklama 404; denetim 2026-10-05 MEDIUM A) — ölü düğme kaldırıldı.
-- **S-06C (SMS):** "0 5•• ••• 45 12 numarasına 6 haneli kod gönderdik." 6 kutulu kod alanı (`inputmode="numeric"`, `autocomplete="one-time-code"`, yapıştırma destekli), "Kodu tekrar gönder (0:59)" ve "Numarayı düzelt" bağlantıları.
+- **Yardım:** Doğrulama ekranının her hâlinde "Sorun mu var? İşletmeyi arayın · Sipariş #N" bağlantısı durur (işletmenin telefonu varsa).
+- **S-06C (SMS):** önce tek düğme: "0*** *** 45 12 numarasına kod gönder" (numara siparişten alınır, ekranda yalnız maskesi yazar) ve "Başka numara". Kod istendikten sonra sayfa yenilense de kod alanı açık gelir (takip yanıtı `verification.smsCode`). "0*** *** 45 12 numarasına 6 haneli kod gönderdik." 6 kutulu kod alanı (`inputmode="numeric"`, `autocomplete="one-time-code"`, yapıştırma destekli), "Kodu tekrar gönder (0:59)" ve "Başka numara" bağlantıları.
 
 ```text
 +--------------------------------------+
@@ -663,14 +670,14 @@ Sunucu, istemciden gelen ücret ve bölge bilgisini yok sayar ve hesabı yeniden
 
 - **Adres:** `https://{slug}.yemekgelsin.net/t/{tracking_token}`. Takip token'ı rastgele üretilip saklanmaz; sipariş kimliğinden HMAC ile türetilir: `base62(HMAC-SHA256(tracking_key[kid], order_id))[:22]` (~128 bit, tahmin edilemez). Gerektiğinde (sonraki durum mesajlarındaki link için) yeniden üretilebilir; DB'de yalnız hash'i (`orders.tracking_token_hash`) ve geçersizlik anı (`orders.tracking_expires_at`) tutulur ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §7, [D07 §1.2](07-veri-modeli-ve-api.md)). Takip sayfası salt okunurdur.
 - **Yanıt başlıkları:** `Cache-Control: no-store`, `noindex`, `Referrer-Policy: no-referrer` [T]; sonuncusu token'ın dış bağlantılara sızmasını önler.
-- **Güncelleme:** Sayfa ön plandayken 15 sn'de bir yoklanır ([D06 §12](06-teknik-mimari.md)). `awaiting_customer` durumunda (S-06B/C) aralık 3 sn'dir [T]. Durum değişince `aria-live` ile duyurulur: canlı bölge sayfanın **tüm** durumlarında (yükleniyor / doğrulama / takip / süresi dolmuş) ayakta durur ve yalnız durum etiketi DEĞİŞTİĞİNDE yazılır — ilk yükleme duyurulmaz, yeni monte edilen bir `aria-live` kutusu ise güvenilir biçimde okunmaz. Engelleyici bir durumda (sepet değişikliği) uyarı kutusu `role="alert"` ile duyurulur; odak ÇALINMAZ, çünkü ekranda onaylanacak bir şey yoktur — yalnız arama ve iptal yolu vardır.
+- **Güncelleme:** Sayfa ön plandayken 15 sn'de bir yoklanır ([D06 §12](06-teknik-mimari.md)). `awaiting_customer` durumunda (S-06B/C) aralık 3 sn'dir [T]. Durum değişince `aria-live` ile duyurulur: canlı bölge sayfanın **tüm** durumlarında (yükleniyor / doğrulama / takip / süresi dolmuş) ayakta durur ve yalnız durum etiketi DEĞİŞTİĞİNDE yazılır — ilk yükleme duyurulmaz, yeni monte edilen bir `aria-live` kutusu ise güvenilir biçimde okunmaz. Bağlantı koparsa eski bilgi güncelmiş gibi durmaz: üstte "Bağlantı yok · Son güncelleme SS.dd" bandı ve [Yenile] çıkar. Engelleyici bir durumda (sepet değişikliği) uyarı kutusu `role="alert"` ile duyurulur; odak ÇALINMAZ, çünkü ekranda onaylanacak bir şey yoktur — yalnız arama ve iptal yolu vardır.
 - **Gizlilik:** Adres maskelidir: yalnız adres adı ve mahalle ("Ev · Caferağa Mah."). Tam adres ve telefon yalnız siparişi veren oturumda (aynı cihaz çerezi) "Göster" ile açılır [T].
 - **Geçerlilik:** Takip linki teslimden **7 gün** sonra geçersizleşir ([00-kararlar-ve-sozluk.md](00-kararlar-ve-sozluk.md) §7); ret veya iptal edilen siparişte süre final durumdan başlar (`tracking_expires_at` = teslim/final durum + 7 gün; [D08 §2.8](08-mevzuat-kvkk-odeme-fatura.md) satır 5, `retention.tracking_pages`). Süresi dolan link HTTP 410 (`tracking_link_expired`) döner, kişisel alan ve sipariş ayrıntısı göstermez; yalnız "Bu takip bağlantısının süresi doldu." + [Menüyü aç] [İşletmeyi ara] ve siparişin ön bilgilendirme/sözleşme sürümüne giden kalıcı bağlantı (`legal_documents` URL'si, kişisel veri içermez) görünür.
 
 ### 7.2 İçerik (yukarıdan aşağı)
 
 1. İşletme adı · "Sipariş #1047"; **durum başlığı + büyük saat** ("YOLDA · Tahmini 20.35"); **adım çubuğu** (her adımda saat; renk + ikon + kelime); `on_the_way`'de **kurye kartı** ("Kurye: Burak").
-2. **Aksiyonlar:** [İşletmeyi ara] [WhatsApp'tan yaz]; duruma göre [İptal et] / [İptal talebi gönder]; teslimden sonra [Değerlendir] ve [Aynısını sipariş ver].
+2. **Aksiyonlar:** [İşletmeyi ara] [WhatsApp'tan yaz]; duruma göre [İptal et] / [İptal talebi gönder]; teslimden sonra [Değerlendir]; teslim, ret ve iptalden sonra [Aynısını sipariş ver] ve [Menüye dön].
 3. **Sipariş özeti:** kalemler, seçenekler, not, ara toplam, teslimat, toplam (KDV dahil), ödeme ve para üstü. **Teslimat:** maskeli adres; gel-alda şube adresi ve harita linki.
 4. **Belgeler:** siparişin sürümüyle ön bilgilendirme formu ve mesafeli satış sözleşmesi, aydınlatma metni. **Kanal çağrısı** (Akış B ve E): "Bir dahaki siparişinizi WhatsApp'tan verebilirsiniz" + `wa.me` butonu.
 
@@ -704,6 +711,10 @@ Sunucu, istemciden gelen ücret ve bölge bilgisini yok sayar ve hesabı yeniden
 - Web'de değerlendirme takip linki geçerli olduğu sürece (teslimden 7 gün) yapılabilir.
 - **Google yorumu [Faz 2]:** Gösterilecekse her müşteriye aynı "Google'da değerlendir" linki gösterilir; yalnız memnun müşteriyi yönlendirmek ("review gating") yapılmaz (Google politikası, teyit edilmeli).
 - Pencere dışında değerlendirme istenmez. `siparis_teslim_v1` şablonundaki "Değerlendir" URL butonu takip sayfasına açılır.
+
+### 7.6 Onayladığınız sözleşme
+
+Takip sayfasındaki sipariş özetinin altındaki bağlantı `/t/{token}/sozlesme` sayfasını açar: sipariş özeti, doldurulmuş ön bilgilendirme formu ve mesafeli satış sözleşmesi, **sipariş anında saklanan** hâliyle (`order_contract_snapshots`). Yazdırılır ya da PDF olarak kaydedilir. Telefon ve adres maskelidir. Takip bağlantısıyla birlikte kapanır (final + 7 gün); sonrasında örneği işletme panelden verir (04 §4.11). Örneği olmayan eski siparişte bu açıkça yazılır, güncel metin onaylanmış gibi gösterilmez.
 
 ```text
 +--------------------------------------+

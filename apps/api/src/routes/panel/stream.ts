@@ -5,6 +5,8 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { notFound } from '../../lib/errors';
 import { openBranchStream, parseLastEventId } from '../../lib/sse';
+import { isSupportSession, maskForSupport } from '../../services/admin/support-mask';
+import { streamStillAllowed } from '../../services/auth/sessions';
 import { computeBranchOrderingState } from '../../services/orders/store-context';
 import { assertBranchAccess, defaultBranchId, requireTenantRole, tenantAuth } from '../../plugins/auth';
 import { recordImpersonationStreamOpen } from '../../plugins/impersonation-audit';
@@ -16,7 +18,8 @@ const streamQuery = z.object({
   lastEventId: z.string().regex(/^\d+$/).optional(),
 });
 
-const streamRoutes: FastifyPluginAsyncZod = async (app) => {
+/** `revalidateMs`: yalnız test (varsayılan SSE_REVALIDATE_MS). */
+const streamRoutes: FastifyPluginAsyncZod<{ revalidateMs?: number }> = async (app, opts) => {
   app.get(
     '/stream',
     {
@@ -40,6 +43,11 @@ const streamRoutes: FastifyPluginAsyncZod = async (app) => {
         branchId,
         role: auth.role,
         lastEventId: parseLastEventId(request),
+        expiresAt: auth.session.expiresAt,
+        revalidate: () =>
+          streamStillAllowed(app.db, { sessionId: auth.session.id, tenantId: auth.tenantId, role: auth.role, branchId: auth.branchId }),
+        revalidateMs: opts.revalidateMs,
+        project: isSupportSession(request) ? maskForSupport : undefined,
       });
       // Bağlantı sınırı (açık soru 5): akış TAM açıldıktan SONRA kaydedilir. Sınır aşılırsa EN ESKİ bağlantı
       // kapatılır, bu istek reddedilmez — gerekçe plugins/sse-limit.ts başlığında (kapatma Last-Event-ID ile

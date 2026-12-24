@@ -7,7 +7,7 @@
 // - Gizli staging kipinde (DEPLOY_MODE=staging; yalnız isteğe bağlı Türkiye VPS'i canlıdayken, yalnız workers.dev) sitenin
 //   TAMAMI parolalıdır (HTTP Basic, DEV_PASSWORD); yalnız sağlık uçları (/api/v1/health, /api/v1/health/worker) açıktır.
 // - www.<alan adı>/* → https://<alan adı>/* (301); workers.dev adresindeki sayfa gezinmeleri (GET text/html) özel alan
-//   adına geçici (302) yönlenir. API ve webhook istekleri workers.dev'de de çalışmaya devam eder (yedek adres).
+//   adına geçici (302) yönlenir. http:// ile gelen istek https'e yönlenir (301/308; webhook ve sağlık uçları hariç). API ve webhook istekleri workers.dev'de de çalışmaya devam eder (yedek adres).
 
 /**
  * Yetki denetimi için yol: yüzde kodlaması çözülür (Fastify ve Next yolu çözerek eşler; "/api/v1/%64ev" de korunmalı),
@@ -93,8 +93,15 @@ export function redirectFor(url: URL, method: string, accept: string | null, sit
   }
   const host = url.hostname.toLowerCase();
   const canonicalHost = canonical.hostname.toLowerCase();
-  if (host === canonicalHost) return null;
   const target = `${canonical.origin}${url.pathname}${url.search}`;
+  if (host === canonicalHost) {
+    // Şifresiz (http) istek: çerez ve form gövdesi açık gitmesin, sayfa ilk ziyarette de https'te açılsın (HSTS ancak ilk
+    // https yanıtından sonra işler). Webhook ve sağlık uçları MUAFTIR: sağlayıcı ya da izleme aracı POST/GET yönlendirmesini
+    // izlemeyebilir; yönlendirme orada sipariş mesajı ya da yanlış alarm demektir.
+    if (url.protocol !== 'http:' || canonical.protocol !== 'https:') return null;
+    if (isWebhookPath(url.pathname) || isHealthPath(url.pathname)) return null;
+    return { status: method === 'GET' || method === 'HEAD' ? 301 : 308, location: target };
+  }
   if (host === `www.${canonicalHost}`) {
     // Gövdeli isteklerde yöntem korunur (308); tarayıcı gezintileri ve GET/HEAD kalıcı 301
     return { status: method === 'GET' || method === 'HEAD' ? 301 : 308, location: target };

@@ -25,7 +25,8 @@ export interface LiveBranchState {
 
 /** Canlı şube durumu (sorgu + SSE + aksiyon yanıtı) ve aksiyonlar. */
 export function useLiveBranchState(branchId: string | null) {
-  const q = useBranchSettings(branchId);
+  // Açılış ve kapanış saatinde sunucu olay yollamaz (durum hesaplanır): hep açık tablette gösterge dakikada bir tazelenir
+  const q = useBranchSettings(branchId, { refetchInterval: 60_000 });
   const stream = usePanelStream();
   const qc = useQueryClient();
   const [state, setState] = useState<LiveBranchState | null>(null);
@@ -162,7 +163,7 @@ export function OrderingStateControls({ branchId, onDone }: { branchId: string |
             </Button>
           ) : null}
         </div>
-        <p className="text-sm text-fg-muted">Sipariş alınmaya devam eder; müşteriye uzatılmış süre gösterilir.</p>
+        <p className="text-sm text-fg-muted">Sipariş alınmaya devam eder; müşteriye uzatılmış süre gösterilir. Kapanışta kendiliğinden kapanır.</p>
       </fieldset>
     </div>
   );

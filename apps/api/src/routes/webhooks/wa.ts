@@ -21,7 +21,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { alert } from '../../lib/alert';
 import { AppError, badRequest, forbidden, notFound } from '../../lib/errors';
-import { clientIp, createRateLimiter, enforceRateLimit } from '../../lib/rate-limit';
+import { createRateLimiter, enforceRateLimit, rateLimitIp } from '../../lib/rate-limit';
 import { safeEqual } from '../../lib/tokens';
 import { ingestWebhookPayload } from '../../services/messaging/ingest';
 import { ingestSharedWebhookPayload } from '../../services/messaging/shared-router';
@@ -164,7 +164,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
 
   // GET /shared/:token — Meta doğrulaması (ortak numara)
   app.get('/shared/:token', { schema: { params: sharedParamsSchema, querystring: hubQuerySchema } }, async (request, reply) => {
-    if (!sharedTokenOk(request.params.token)) rejectSharedToken(clientIp(request));
+    if (!sharedTokenOk(request.params.token)) rejectSharedToken(rateLimitIp(request));
     const q = request.query;
     const ok = q['hub.mode'] === 'subscribe' && safeEqual(q['hub.verify_token'] ?? '', app.config.WA_VERIFY_TOKEN);
     if (!ok) throw forbidden('Doğrulama belirteci geçersiz.', 'invalid_verify_token');
@@ -173,7 +173,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
 
   // POST /shared/:token — ortak numara olayları: imza → ham olay + iş → hemen 200 (yönlendirme işlemede)
   app.post('/shared/:token', { bodyLimit: WEBHOOK_BODY_LIMIT, schema: { params: sharedParamsSchema } }, async (request, reply) => {
-    if (!sharedTokenOk(request.params.token)) rejectSharedToken(clientIp(request));
+    if (!sharedTokenOk(request.params.token)) rejectSharedToken(rateLimitIp(request));
     enforceRateLimit(sharedLimiter, 'shared');
     const raw = rawBodyOf(request.body);
     let payload: object;

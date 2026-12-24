@@ -5,12 +5,12 @@
 
 import { useEffect, useState } from 'react';
 import type { CourierOrder } from '@siparis/core/orders/contracts';
-import { MEAL_CARD_BRAND_LABELS, type MealCardBrand } from '@siparis/core/enums';
+import type { MealCardBrand } from '@siparis/core/enums';
 import { DELIVERY_FAILURE_REASONS, DELIVERY_FAILURE_REASON_LABELS, type DeliveryFailureReason } from '@siparis/core/orders/delivery';
-import { Alert, Button, Field, RadioGroup, Select, Sheet, Textarea } from '@/components/ui';
+import { Button, Field, RadioGroup, Select, Sheet, Textarea } from '@/components/ui';
 import { formatMoney } from '@/lib/format';
 import { paymentCourierLabel } from '@/components/orders/labels';
-import { deliverOptions, deliverReady, type DeliverMode } from './courier-logic';
+import { deliverOptions, deliverReady, mealCardBrandOptions, type DeliverMode } from './courier-logic';
 
 /** Teslim + ödeme alt sayfası: "285 TL nakit alındı" (varsayılan) ya da şubede açık farklı bir yöntem. */
 export function DeliverSheet({
@@ -67,7 +67,7 @@ export function DeliverSheet({
             value={brand}
             placeholder="Marka seçin"
             onChange={(e) => setBrand(e.target.value as MealCardBrand)}
-            options={(Object.keys(MEAL_CARD_BRAND_LABELS) as MealCardBrand[]).map((b) => ({ value: b, label: MEAL_CARD_BRAND_LABELS[b] }))}
+            options={order ? mealCardBrandOptions(order) : []}
           />
         ) : null}
         <p className="text-sm text-fg-muted">Teslim ettiğinizi onayladıktan sonra 5 saniye boyunca geri alabilirsiniz.</p>
@@ -87,37 +87,27 @@ export function UndeliverableSheet({
 }: {
   order: CourierOrder | null;
   onClose: () => void;
-  onSubmit: (order: CourierOrder, body: { reason: DeliveryFailureReason; note?: string }) => Promise<void>;
+  /** Bildirim önce telefona yazılır, bağlantı yoksa sonra gider: burada beklenecek yanıt yoktur. */
+  onSubmit: (order: CourierOrder, body: { reason: DeliveryFailureReason; note?: string }) => void;
 }) {
   const [last, setLast] = useState<CourierOrder | null>(current);
   if (current && current !== last) setLast(current);
   const order = current ?? last;
   const [reason, setReason] = useState<DeliveryFailureReason | null>(null);
   const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (current) {
       setReason(null);
       setNote('');
-      setError(null);
     }
   }, [current?.id]);
 
   const noteMissing = reason === 'other' && !note.trim();
-  const submit = async () => {
+  const submit = () => {
     if (!order || !reason || noteMissing) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await onSubmit(order, { reason, ...(note.trim() ? { note: note.trim() } : {}) });
-      onClose();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Bildirim gönderilemedi.');
-    } finally {
-      setBusy(false);
-    }
+    onSubmit(order, { reason, ...(note.trim() ? { note: note.trim() } : {}) });
+    onClose();
   };
 
   return (
@@ -129,10 +119,10 @@ export function UndeliverableSheet({
       description="Sebebi seçin. Sipariş iptal edilmez; işletmeye bildirilir ve kararı işletme verir."
       footer={
         <>
-          <Button variant="secondary" size="lg" onClick={onClose} disabled={busy}>
+          <Button variant="secondary" size="lg" onClick={onClose}>
             Vazgeç
           </Button>
-          <Button variant="danger" size="lg" onClick={submit} disabled={!reason || noteMissing} loading={busy}>
+          <Button variant="danger" size="lg" onClick={submit} disabled={!reason || noteMissing}>
             Bildir
           </Button>
         </>
@@ -149,7 +139,6 @@ export function UndeliverableSheet({
         <Field label="Açıklama" hint={reason === 'other' ? '"Diğer" sebebinde zorunlu' : 'İsteğe bağlı'} error={noteMissing ? 'Kısa bir açıklama yazın.' : undefined}>
           <Textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={140} rows={2} />
         </Field>
-        {error ? <Alert variant="danger">{error}</Alert> : null}
       </div>
     </Sheet>
   );

@@ -130,15 +130,11 @@ describe('seçenekler ve "Aynısından tekrar"', () => {
 
   it('tükenen ve menüden kalkan ürünü atlar, kaldırılan seçeneği bildirir', () => {
     const plan = planReorder(
-      {
-        items: [
-          { productId: P1, name: 'Pide', quantity: 2, optionIds: [O1, O2, O3] },
-          { productId: P2, name: 'Künefe', quantity: 1, optionIds: [] },
-          { productId: P3, name: 'Eski ürün', quantity: 1, optionIds: [] },
-        ],
-        totalKurus: 0,
-        createdAt: '2026-09-20T12:00:00Z',
-      },
+      [
+        { productId: P1, name: 'Pide', quantity: 2, optionIds: [O1, O2, O3] },
+        { productId: P2, name: 'Künefe', quantity: 1, optionIds: [] },
+        { productId: P3, name: 'Eski ürün', quantity: 1, optionIds: [] },
+      ],
       store(),
     );
     expect(plan.lines).toHaveLength(1);
@@ -151,8 +147,15 @@ describe('seçenekler ve "Aynısından tekrar"', () => {
     ]);
   });
 
+  it('silinmiş ürün ve seçenek (kimliği yok) de söylenir; aynı bildirim iki kez yazılmaz', () => {
+    const gone = { productId: null, name: 'Eski ürün', quantity: 1, optionIds: [] };
+    const plan = planReorder([{ productId: P1, name: 'Pide', quantity: 1, optionIds: [O1], optionsRemoved: true }, gone, gone], store());
+    expect(plan.lines).toHaveLength(1);
+    expect(plan.notices).toEqual(['Pide: bazı seçenekler artık yok, çıkarıldı.', 'Eski ürün artık menüde yok, sepete eklenmedi.']);
+  });
+
   it('zorunlu seçimi kaybolan ürün eklenmez', () => {
-    const plan = planReorder({ items: [{ productId: P1, name: 'Pide', quantity: 1, optionIds: [] }], totalKurus: 0, createdAt: '2026-09-20T12:00:00Z' }, store());
+    const plan = planReorder([{ productId: P1, name: 'Pide', quantity: 1, optionIds: [] }], store());
     expect(plan.lines).toHaveLength(0);
     expect(plan.notices[0]).toContain('"Acı" seçimi gerekiyor');
   });

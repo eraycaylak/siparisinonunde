@@ -106,7 +106,6 @@ export interface TenantImprintFields {
   email: string | null;
   address: string | null;
   mersisNo: string | null;
-  kepAddress: string | null;
   professionalChamber: string | null;
 }
 
@@ -120,7 +119,6 @@ export const IMPRINT_FIELD_LABELS = {
   mersisNo: 'MERSİS no',
   phone: 'Telefon',
   email: 'E-posta',
-  kepAddress: 'KEP adresi',
   professionalChamber: 'Meslek odası',
   address: 'Adres',
 } as const;
@@ -136,6 +134,7 @@ const filled = (v: string | null | undefined): boolean => typeof v === 'string' 
 /**
  * Künyenin eksik ZORUNLU alanları (boşsa künye tam). Adres yoksa şube adresi yeter (vitrin künyesiyle aynı kural).
  * Eksik künyeyle vitrin yayına açılmaz (Kapı 1, `web_live_at`); zaten açık vitrinde panel ve admin uyarı gösterir.
+ * KEP burada YOKTUR: yasal olarak zorunludur ama yayını durdurmaz (`tenantImprintWarnings`; 00 §9 "İşletme künyesi").
  */
 export function tenantImprintMissing(t: TenantImprintFields, branchAddress?: string | null): string[] {
   const L = IMPRINT_FIELD_LABELS;
@@ -147,8 +146,12 @@ export function tenantImprintMissing(t: TenantImprintFields, branchAddress?: str
   if (kind === 'merchant' && !filled(t.mersisNo)) missing.push(L.mersisNo);
   if (!filled(t.phone)) missing.push(L.phone);
   if (!filled(t.email)) missing.push(L.email);
-  if (!filled(t.kepAddress)) missing.push(L.kepAddress);
   if (!filled(t.professionalChamber)) missing.push(L.professionalChamber);
   if (!filled(t.address) && !filled(branchAddress)) missing.push(L.address);
   return missing;
+}
+
+/** Yayını DURDURMAYAN yasal eksikler: panel ve admin uyarı olarak gösterir, vitrin metinlerinde yer tutucu basılmaz. */
+export function tenantImprintWarnings(t: { kepAddress?: string | null }): string[] {
+  return filled(t.kepAddress) ? [] : ['KEP adresiniz eksik. KEP yasal olarak zorunludur ve bu yükümlülük size aittir; yayını durdurmaz ama en kısa sürede alıp girin.'];
 }

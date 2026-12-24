@@ -4,6 +4,7 @@
 
 import { computeOrderingState, DEFAULT_TIMEZONE, isValidSlug, localDateString, sharedPrefillText, type OrderingState } from '@siparis/core';
 import { isOrderingBlockedStage } from '@siparis/core/admin/lifecycle';
+import type { LegalStore } from '@siparis/core/legal/store-legal';
 import type { StorefrontView } from '@siparis/core/menu/contracts';
 import {
   branches,
@@ -39,7 +40,8 @@ export function normalizeSlug(raw: string): string | null {
 export async function findTenantBySlug(db: Database, rawSlug: string): Promise<TenantRow | null> {
   const slug = normalizeSlug(rawSlug);
   if (!slug) return null;
-  const [t] = await db.select().from(tenants).where(eq(tenants.slug, slug)).limit(1);
+  // Verisi silinmiş işletmenin iskelet satırı vitrin olarak açılmaz (basılı QR'dan gelen 404 görür)
+  const [t] = await db.select().from(tenants).where(and(eq(tenants.slug, slug), isNull(tenants.dataDeletedAt))).limit(1);
   return t ?? null;
 }
 
@@ -95,7 +97,7 @@ export async function branchOrderingInfo(
       .where(and(eq(specialDays.branchId, branch.id), gte(specialDays.date, yesterday))),
   ]);
   const result = computeOrderingState(
-    { timezone: tz, hours, specialDays: specials, pausedUntil: branch.pausedUntil, busyExtraMinutes: branch.busyExtraMinutes },
+    { timezone: tz, hours, specialDays: specials, pausedUntil: branch.pausedUntil, busyExtraMinutes: branch.busyExtraMinutes, busyUntil: branch.busyUntil },
     now,
   );
   // Canlıya geçmemiş işletme (web_live_at boş) sipariş almaz (04 §3.4.4); salt-okunur/askı/kapanış aşamaları da
@@ -122,6 +124,76 @@ function branchAddress(b: BranchRow): string | null {
     .map((p) => (p ?? '').trim())
     .filter(Boolean);
   return parts.length ? parts.join(', ') : null;
+}
+
+function activeZones(db: Database, tenantId: string, branchId: string) {
+  return db
+    .select()
+    .from(deliveryZones)
+    .where(and(eq(deliveryZones.tenantId, tenantId), eq(deliveryZones.branchId, branchId), eq(deliveryZones.isActive, true), isNull(deliveryZones.deletedAt)))
+    .orderBy(asc(deliveryZones.sort), asc(deliveryZones.name));
+}
+
+function zoneView(z: typeof deliveryZones.$inferSelect): StorefrontView['zones'][number] {
+  return {
+    id: z.id,
+    name: z.name,
+    kind: z.kind,
+    neighborhoods: z.neighborhoods,
+    feeKurus: z.feeKurus,
+    minOrderKurus: z.minOrderKurus,
+    etaMinutes: z.etaMinutes,
+  };
+}
+
+/** Künye (0907; 00 §9 "İşletme künyesi"): ETBİS'ten yalnız kimlik; bağlantıyı vitrin üretir (08 §4.3). */
+function legalBlock(tenant: TenantRow, live: boolean): StorefrontView['legal'] {
+  return {
+    legalName: tenant.legalName,
+    taxNo: tenant.taxNo,
+    taxOffice: tenant.taxOffice,
+    address: tenant.address,
+    phone: live ? tenant.phone : null,
+    email: tenant.email,
+    legalEntityKind: tenant.legalEntityKind ?? null,
+    mersisNo: tenant.mersisNo ?? null,
+    kepAddress: tenant.kepAddress ?? null,
+    professionalChamber: tenant.professionalChamber ?? null,
+    codeOfConductUrl: tenant.codeOfConductUrl ?? null,
+    etbisVerificationId: tenant.etbisVerificationId ?? null,
+    foodRegistrationNo: tenant.foodRegistrationNo ?? null,
+  };
+}
+
+/** Yasal metinleri dolduran vitrin verisi, menüsüz (sipariş anında sözleşme örneği; yalnız yayındaki işletme). */
+export async function loadLegalStore(db: Database, tenant: TenantRow, branch: BranchRow, busyExtraMinutes: number): Promise<LegalStore> {
+  const zones = await activeZones(db, tenant.id, branch.id);
+  return {
+    tenant: {
+      name: tenant.name,
+      slug: tenant.slug,
+      brandColor: tenant.brandColor,
+      logoUrl: tenant.logoUrl,
+      coverUrl: tenant.coverUrl,
+      phone: tenant.phone ?? branch.phone,
+    },
+    branch: {
+      id: branch.id,
+      name: branch.name,
+      address: branchAddress(branch),
+      orderingState: 'open',
+      nextOpenAt: null,
+      acceptsDelivery: branch.acceptsDelivery,
+      acceptsPickup: branch.acceptsPickup,
+      paymentMethods: branch.paymentMethods,
+      mealCardBrands: branch.mealCardBrands,
+      prepMinutes: branch.defaultPrepMinutes,
+      busyExtraMinutes,
+      phone: branch.phone ?? tenant.phone,
+    },
+    zones: zones.map(zoneView),
+    legal: legalBlock(tenant, true),
+  };
 }
 
 /**
@@ -204,11 +276,7 @@ export async function loadStorefront(
 
   const [ordering, zoneRows, catRows, prodRows, waRows] = await Promise.all([
     branchOrderingInfo(db, tenant, branch, now, opts),
-    db
-      .select()
-      .from(deliveryZones)
-      .where(and(eq(deliveryZones.tenantId, tenant.id), eq(deliveryZones.branchId, branch.id), eq(deliveryZones.isActive, true), isNull(deliveryZones.deletedAt)))
-      .orderBy(asc(deliveryZones.sort), asc(deliveryZones.name)),
+    activeZones(db, tenant.id, branch.id),
     db
       .select({ id: categories.id, name: categories.name })
       .from(categories)
@@ -251,7 +319,7 @@ export async function loadStorefront(
         db
           .select()
           .from(options)
-          .where(and(eq(options.tenantId, tenant.id), inArray(options.groupId, groupIds), eq(options.isActive, true), isNull(options.deletedAt)))
+          .where(and(eq(options.tenantId, tenant.id), inArray(options.groupId, groupIds), eq(options.isActive, true), eq(options.waRestricted, false), isNull(options.deletedAt)))
           .orderBy(asc(options.sort), asc(options.name)),
       ])
     : [[], []];
@@ -291,6 +359,7 @@ export async function loadStorefront(
       priceKurus: p.priceKurus,
       imageUrl: p.imageUrl,
       soldOut,
+      allergens: p.allergens ?? null,
       optionGroups: groups,
     });
     productsByCategory.set(p.categoryId, list);
@@ -343,31 +412,8 @@ export async function loadStorefront(
     orderingEnabled: ordering.orderingEnabled,
     live,
     ...(preview ? { preview: true } : {}),
-    zones: zoneRows.map((z) => ({
-      id: z.id,
-      name: z.name,
-      kind: z.kind,
-      neighborhoods: z.neighborhoods,
-      feeKurus: z.feeKurus,
-      minOrderKurus: z.minOrderKurus,
-      etaMinutes: z.etaMinutes,
-    })),
+    zones: zoneRows.map(zoneView),
     categories: categoriesOut,
-    legal: {
-      legalName: tenant.legalName,
-      taxNo: tenant.taxNo,
-      taxOffice: tenant.taxOffice,
-      address: tenant.address,
-      phone: pub(tenant.phone),
-      email: tenant.email,
-      // Künye (0907; 00 §9 "İşletme künyesi"): ETBİS'ten yalnız kimlik; bağlantıyı vitrin üretir (08 §4.3)
-      legalEntityKind: tenant.legalEntityKind ?? null,
-      mersisNo: tenant.mersisNo ?? null,
-      kepAddress: tenant.kepAddress ?? null,
-      professionalChamber: tenant.professionalChamber ?? null,
-      codeOfConductUrl: tenant.codeOfConductUrl ?? null,
-      etbisVerificationId: tenant.etbisVerificationId ?? null,
-      foodRegistrationNo: tenant.foodRegistrationNo ?? null,
-    },
+    legal: legalBlock(tenant, live),
   };
 }

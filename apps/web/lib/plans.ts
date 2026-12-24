@@ -1,10 +1,15 @@
 // Paket ve fiyat yapılandırması (00 §8, 01 §6.2–§6.3). Fiyatlar KDV hariç TL.
-// Liste fiyatı değişince yalnız bu dosya güncellenir; sayfalar ve hesaplayıcı buradan okur.
+// Fiyat, KDV, yıllık indirim ve paket sınırları core'dan gelir (@siparis/core/plans): panelde ödenecek tutar ile sitede
+// yazan aynı kalır. Bu dosyada yalnız tanıtım metni vardır.
 
+import { DEFAULT_CALCULATOR_CONFIG } from '@siparis/core/calculator';
 import type { PlanCode } from '@siparis/core/enums';
+import { PLAN_LIMITS, YEARLY_DISCOUNT_BP } from '@siparis/core/plans';
 
-export const VAT_RATE = 0.2;
-export const YEARLY_DISCOUNT = 0.2;
+const listTl = (code: PlanCode): number => DEFAULT_CALCULATOR_CONFIG.planPricesKurus[code] / 100;
+
+export const VAT_RATE = DEFAULT_CALCULATOR_CONFIG.vatRate;
+export const YEARLY_DISCOUNT = YEARLY_DISCOUNT_BP / 10_000;
 export const FOUNDER_DISCOUNT = 0.3;
 export const FOUNDER_MONTHS = 12;
 export const FOUNDER_SLOTS = 100;
@@ -36,7 +41,7 @@ export const PLANS: readonly Plan[] = [
   {
     code: 'esnaf',
     name: 'Esnaf',
-    monthlyTl: 990,
+    monthlyTl: listTl('esnaf'),
     perBranch: false,
     audience: 'Günde 5–20 sipariş, tek şube',
     smsQuota: 'Ayda 100 SMS',
@@ -46,14 +51,14 @@ export const PLANS: readonly Plan[] = [
       'Sesli uyarı ve kademeli alarm',
       'Otomatik WhatsApp bildirimleri',
       'Tarayıcıdan fiş yazdırma',
-      'En fazla 3 teslimat bölgesi, 2 kullanıcı',
+      `En fazla ${PLAN_LIMITS.esnaf.maxZones} teslimat bölgesi, ${PLAN_LIMITS.esnaf.maxUsers} kullanıcı`,
     ],
     availableNow: true,
   },
   {
     code: 'pro',
     name: 'Pro',
-    monthlyTl: 1790,
+    monthlyTl: listTl('pro'),
     perBranch: false,
     audience: 'Günde 20–80 sipariş, tek şube',
     smsQuota: 'Ayda 300 SMS',
@@ -69,7 +74,7 @@ export const PLANS: readonly Plan[] = [
   {
     code: 'zincir',
     name: 'Zincir',
-    monthlyTl: 2990,
+    monthlyTl: listTl('zincir'),
     perBranch: true,
     audience: '2 ve daha fazla şube',
     smsQuota: 'Şube başına ayda 300 SMS',
@@ -147,10 +152,10 @@ export const PLAN_MATRIX: readonly MatrixGroup[] = [
       { label: 'Otomatik WhatsApp durum bildirimleri ve takip sayfası', esnaf: true, pro: true, zincir: true },
       { label: 'WhatsApp gelen kutusu: görme, yanıtlama, bot/insan modu', esnaf: true, pro: true, zincir: true },
       { label: 'SMS doğrulama ve kritik durum SMS’leri (adil kullanım)', esnaf: 'Ayda 100', pro: 'Ayda 300', zincir: 'Şube başına 300', soon: true },
-      { label: 'Teslimat bölgeleri (min. sepet, ücret, tahmini süre)', esnaf: 'En fazla 3', pro: 'Sınırsız', zincir: 'Sınırsız' },
+      { label: 'Teslimat bölgeleri (min. sepet, ücret, tahmini süre)', esnaf: `En fazla ${PLAN_LIMITS.esnaf.maxZones}`, pro: 'Sınırsız', zincir: 'Sınırsız' },
       { label: 'Kapıda ödeme (nakit, kart, yemek kartı), gel-alda kasada', esnaf: true, pro: true, zincir: true },
       { label: 'Tarayıcıdan fiş yazdırma', esnaf: true, pro: true, zincir: true },
-      { label: 'Kurye ekranı (uygulama indirmeden) ve kurye atama', esnaf: false, pro: true, zincir: true },
+      { label: 'Kurye ekranı (uygulama indirmeden) ve kurye atama', esnaf: PLAN_LIMITS.esnaf.couriers, pro: PLAN_LIMITS.pro.couriers, zincir: PLAN_LIMITS.zincir.couriers },
       { label: 'Otomatik mutfak ve kasa fişi', esnaf: false, pro: true, zincir: true, soon: true },
       { label: 'Online kartla ödeme (kendi ödeme kuruluşu hesabınla)', esnaf: false, pro: true, zincir: true, soon: true },
       { label: 'POS entegrasyonu (SambaPOS, Adisyo)', esnaf: false, pro: true, zincir: true, soon: true },
@@ -168,7 +173,7 @@ export const PLAN_MATRIX: readonly MatrixGroup[] = [
   {
     title: 'Yönetim ve raporlar',
     rows: [
-      { label: 'Kullanıcılar ve roller', esnaf: '2 kullanıcı', pro: 'Sınırsız, tüm roller', zincir: 'Sınırsız, tüm roller' },
+      { label: 'Kullanıcılar ve roller', esnaf: `${PLAN_LIMITS.esnaf.maxUsers} kullanıcı`, pro: 'Sınırsız, tüm roller', zincir: 'Sınırsız, tüm roller' },
       { label: 'Gün sonu, kanal karması, tahmini tasarruf, Meta’ya tahmini ödeme', esnaf: true, pro: true, zincir: true },
       { label: 'Gelişmiş raporlar (ürün, saat, müşteri)', esnaf: false, pro: true, zincir: true, soon: true },
       { label: 'Çoklu şube: merkezi menü ve şube raporları', esnaf: false, pro: false, zincir: true, soon: true },

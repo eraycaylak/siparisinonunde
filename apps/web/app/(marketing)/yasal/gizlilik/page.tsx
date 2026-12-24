@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { pageMetadata } from '@/lib/seo';
 import Link from 'next/link';
 import { LegalPage } from '@/components/marketing/legal-page';
-import { LEGAL_ENTITY, SITE_NAME } from '@/lib/site';
+import { LEGAL_ENTITY, SITE_NAME, WA_DEFAULT_NOTICE } from '@/lib/site';
 
 export const metadata: Metadata = pageMetadata({
   title: 'Gizlilik politikası',
@@ -38,7 +38,7 @@ export default function PrivacyPage() {
           body: (
             <ul>
               <li>Demo talebi: ad soyad, işletme adı, telefon, il/ilçe, işletme türü ve formda verdiğiniz diğer bilgiler.</li>
-              <li>Hesap ve abonelik: işletme yetkilisinin adı, e-postası, telefonu, parola özeti (parolanın kendisi saklanmaz), oturum ve güvenlik kayıtları.</li>
+              <li>Hesap ve abonelik: işletme yetkilisinin adı, e-postası, telefonu, parola özeti (parolanın kendisi saklanmaz), oturum ve güvenlik kayıtları, seçtiğiniz paket ve ödeme kayıtları. Kart bilgisi almayız. İsterseniz telefon numaranızı SMS koduyla doğrularsınız.</li>
               <li>Site kullanımı: yalnız hizmetin çalışması için gerekli teknik kayıtlar. Reklam veya analitik çerezi kullanmıyoruz.</li>
             </ul>
           ),
@@ -53,9 +53,12 @@ export default function PrivacyPage() {
                 pazarlama yapmaz.
               </p>
               <p>
-                İşletmenin menü bağlantısını paylaştığı ve müşterileriyle yazıştığı WhatsApp hesabı işletmenin kendi kanalıdır: bu
-                yazışmalar işletme ile Meta (WhatsApp) arasındadır ve Meta, bu kullanımda {SITE_NAME}’in alt işleyeni değildir.{' '}
-                {SITE_NAME} bu yazışmaları, kişi listesini ya da sohbet dökümlerini almaz.
+                {WA_DEFAULT_NOTICE} Ortak numaraya yazılan mesajlar siparişi yürütmek için ilgili işletmenin panelinde görünür ve işletme adına
+                saklanır.
+              </p>
+              <p>
+                İşletmenin telefonundaki kendi WhatsApp hesabı bunun dışındadır: o yazışmalar işletme ile Meta arasındadır; {SITE_NAME} bu
+                yazışmaları, kişi listesini ya da sohbet dökümlerini almaz.
               </p>
             </>
           ),
@@ -71,7 +74,7 @@ export default function PrivacyPage() {
                 dahil) Cloudflare ağından geçer.
               </p>
               <p>
-                İşletme yetkilisine gönderdiğimiz hizmet e-postaları (hesap, parola, kurulum, yayın ve deneme süresi bildirimleri) de Cloudflare
+                İşletme yetkilisine gönderdiğimiz hizmet e-postaları (hesap, parola, kurulum, yayın, deneme süresi, abonelik, ödeme, veri silme ve yasal metin değişikliği bildirimleri) de Cloudflare
                 üzerinden iletilir. Bu e-postalarda işletmenin müşterilerine ait veri bulunmaz; reklam ve izleme amacıyla kullanılmaz.
               </p>
               <p>
@@ -81,7 +84,7 @@ export default function PrivacyPage() {
                 <Link href="/yasal/alt-isleyenler" className="font-semibold underline underline-offset-4">
                   alt işleyen listesinde
                 </Link>{' '}
-                yayımlanır. Platformun bildirim ve destek WhatsApp numarası için Meta Platforms ve WhatsApp iş çözümü sağlayıcıları Twilio
+                yayımlanır. Platformun ortak WhatsApp numarası, bildirim ve destek hattı için Meta Platforms ve WhatsApp iş çözümü sağlayıcıları Twilio
                 Inc. (ABD) ile 360dialog GmbH (Almanya) (yurt dışı), SMS gönderimi için yurt içi SMS sağlayıcısı kullanılır.
               </p>
             </>
@@ -105,7 +108,7 @@ export default function PrivacyPage() {
           body: (
             <p>
               Veriler işleme amacının gerektirdiği süre kadar saklanır ve süre dolduğunda otomatik olarak silinir ya da anonimleştirilir. Örneğin
-              demo talepleri 12 ay hareketsizlikten, uygulama kayıtları 30 gün sonra silinir.
+              demo talepleri 12 ay hareketsizlikten, uygulama kayıtları 30 gün sonra silinir. Hizmetten ayrılan işletmenin verileri, en az 30 gün önce haber verilerek kullanım koşullarındaki sürelerin sonunda silinir; sözleşme ve ödeme kayıtları yasal saklama süresi boyunca kalır.
             </p>
           ),
         },

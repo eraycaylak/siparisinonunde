@@ -9,6 +9,7 @@ import {
   customerAddresses,
   customerErasures,
   customers,
+  legalAcceptances,
   messages,
   orderDeliveryAttempts,
   orderEvents,
@@ -25,6 +26,7 @@ import {
 import { and, asc, desc, eq, inArray, isNull, or, sql, type SQLWrapper } from 'drizzle-orm';
 import { audit } from '../../lib/audit';
 import { AppError, conflict, notFound } from '../../lib/errors';
+import { MASKED_JOB_ERROR, MASKED_JOB_PAYLOAD } from '../../lib/job-pii';
 import { isoOrNull, validationError } from '../settings/common';
 import { NAME_FOLD_SQL } from './lookup';
 
@@ -39,7 +41,7 @@ export const ANONYMOUS_ORDER_NAME = 'Anonim müşteri';
 export const SMS_REDACTED_BODY = 'SMS içeriği silindi.';
 /** Müşteriye giden SMS amaçları. `alarm` işletme sahibine gider; müşteri silmesinde ona dokunulmaz. */
 const CUSTOMER_SMS_PURPOSES: readonly SmsPurpose[] = ['otp', 'status'];
-const OPEN_STATUSES = ['awaiting_customer', 'new', 'accepted', 'preparing', 'ready', 'on_the_way'] as const;
+export const OPEN_STATUSES = ['awaiting_customer', 'new', 'accepted', 'preparing', 'ready', 'on_the_way'] as const;
 
 /** Sayfalama imleci: [grup (0 = siparişi olan, 1 = olmayan)] | an (mikrosaniye hassasiyetli UTC metin) | id */
 function encodeCursor(at: string, id: string, group = 0): string {
@@ -300,7 +302,20 @@ function subjectOrdersWhere(c: CustomerRow) {
   return and(eq(orders.tenantId, c.tenantId), c.phoneE164 ? or(byRecord, eq(orders.customerPhone, c.phoneE164)) : byRecord);
 }
 
-/** KVKK dışa aktarma (08 §2.10): kimlik, iletişim, adresler, siparişler, değerlendirmeler, mesajlar. */
+/** Müşteriye giden SMS kayıtları: siparişlerine bağlı olanlar + telefonuna gidenler (silme ve dışa aktarma ortak kapsamı). */
+function subjectSmsWhere(c: CustomerRow, orderIds: string[]) {
+  const subject = [
+    ...(orderIds.length ? [inArray(smsMessages.orderId, orderIds)] : []),
+    ...(c.phoneE164 ? [eq(smsMessages.toPhone, c.phoneE164)] : []),
+  ];
+  if (!subject.length) return null;
+  return and(eq(smsMessages.tenantId, c.tenantId), inArray(smsMessages.purpose, [...CUSTOMER_SMS_PURPOSES]), or(...subject));
+}
+
+/**
+ * KVKK dışa aktarma (08 §2.10): kimlik, iletişim, adresler, siparişler (onay IP/tarayıcı ve konum dahil),
+ * değerlendirmeler, mesajlar, onay kayıtları, SMS gönderimleri. SMS gövdesi verilmez (düz doğrulama kodu taşıyabilir).
+ */
 export async function exportCustomer(db: Database, c: CustomerRow) {
   const [tenant] = await db.select({ name: tenants.name, legalName: tenants.legalName }).from(tenants).where(eq(tenants.id, c.tenantId));
   const addresses = await db.select().from(customerAddresses).where(and(eq(customerAddresses.tenantId, c.tenantId), eq(customerAddresses.customerId, c.id)));
@@ -324,6 +339,16 @@ export async function exportCustomer(db: Database, c: CustomerRow) {
         .orderBy(asc(messages.createdAt))
         .limit(5000)
     : [];
+  const legalRows = ids.length
+    ? await db
+        .select()
+        .from(legalAcceptances)
+        .where(and(eq(legalAcceptances.tenantId, c.tenantId), inArray(legalAcceptances.orderId, ids)))
+        .orderBy(asc(legalAcceptances.acceptedAt), asc(legalAcceptances.document))
+    : [];
+  const smsWhere = subjectSmsWhere(c, ids);
+  const smsRows = smsWhere ? await db.select().from(smsMessages).where(smsWhere).orderBy(asc(smsMessages.createdAt)).limit(5000) : [];
+  const orderNumber = (id: string | null) => orderRows.find((o) => o.id === id)?.number ?? null;
   const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
   return {
     format: 'siparisinonunde.kvkk_export.v1',
@@ -362,7 +387,12 @@ export async function exportCustomer(db: Database, c: CustomerRow) {
       neighborhood: o.neighborhood,
       addressLine: o.addressLine,
       directions: o.directions,
+      lat: o.lat,
+      lng: o.lng,
+      confirmationIp: o.confirmationIp,
+      confirmationUserAgent: o.confirmationUserAgent,
       note: o.note,
+      internalNote: o.internalNote,
       paymentMethod: o.paymentMethod,
       subtotalKurus: o.subtotalKurus,
       deliveryFeeKurus: o.deliveryFeeKurus,
@@ -381,6 +411,15 @@ export async function exportCustomer(db: Database, c: CustomerRow) {
     })),
     reviews: reviewRows.map((r) => ({ orderNumber: orderRows.find((o) => o.id === r.orderId)?.number ?? null, rating: r.rating, comment: r.comment, createdAt: r.createdAt.toISOString() })),
     messages: msgRows.map((m) => ({ direction: m.direction, kind: m.kind, body: m.body, createdAt: m.createdAt.toISOString() })),
+    legalAcceptances: legalRows.map((l) => ({
+      orderNumber: orderNumber(l.orderId),
+      document: l.document,
+      version: l.version,
+      acceptedAt: l.acceptedAt.toISOString(),
+      ip: l.ip,
+      userAgent: l.userAgent,
+    })),
+    sms: smsRows.map((x) => ({ orderNumber: orderNumber(x.orderId), to: x.toPhone, purpose: x.purpose, status: x.status, createdAt: x.createdAt.toISOString() })),
   };
 }
 
@@ -417,6 +456,7 @@ export async function eraseCustomer(
       lat: null,
       lng: null,
       note: null,
+      internalNote: null,
       cancelNote: null,
       confirmationIp: null,
       confirmationUserAgent: null,
@@ -427,6 +467,11 @@ export async function eraseCustomer(
   if (orderIds.length) {
     await tx.update(reviews).set({ comment: null }).where(and(eq(reviews.tenantId, c.tenantId), inArray(reviews.orderId, orderIds)));
     await tx.delete(otpVerifications).where(and(eq(otpVerifications.tenantId, c.tenantId), inArray(otpVerifications.orderId, orderIds)));
+    // Onay kaydındaki IP/tarayıcı, siparişteki değerin kopyasıdır; belge, sürüm, özet ve an (kabulün kanıtı) kalır
+    await tx
+      .update(legalAcceptances)
+      .set({ ip: null, userAgent: null })
+      .where(and(eq(legalAcceptances.tenantId, c.tenantId), inArray(legalAcceptances.orderId, orderIds)));
     // Müşterinin yazdığı serbest metinler (ürün notu, iptal gerekçesi, zaman çizelgesindeki müşteri notları)
     await tx.update(orderItems).set({ note: null }).where(and(eq(orderItems.tenantId, c.tenantId), inArray(orderItems.orderId, orderIds)));
     await tx
@@ -468,10 +513,27 @@ export async function eraseCustomer(
       .where(and(eq(conversations.tenantId, c.tenantId), inArray(conversations.id, convs.map((x) => x.id))));
   }
   const smsCount = await eraseCustomerSms(tx, c, orderIds);
+  await maskSubjectJobs(tx, c, orderIds);
   await tx.delete(storefrontLinkTokens).where(and(eq(storefrontLinkTokens.tenantId, c.tenantId), eq(storefrontLinkTokens.customerId, c.id)));
   await forgetSharedRoute(tx, c);
   await tx.insert(customerErasures).values({ customerId: c.id, tenantId: c.tenantId, erasedByUserId: actorUserId });
   return { orderCount: orderIds.length, messageCount, smsCount };
+}
+
+/** Bitmiş işlerin (SMS, bildirim) yükündeki telefon ve metin; satır teşhis için kalır, 30/90 günde silinir (07 §9). */
+async function maskSubjectJobs(tx: Database, c: CustomerRow, orderIds: string[]): Promise<void> {
+  const subject = [
+    ...(orderIds.length ? [sql`j.payload->>'orderId' in (${sql.join(orderIds.map((id) => sql`${id}`), sql`, `)})`] : []),
+    ...(c.phoneE164 ? [sql`j.payload->>'to' = ${c.phoneE164}`] : []),
+  ];
+  if (!subject.length) return;
+  await tx.execute(sql`
+    update jobs j
+       set payload = ${MASKED_JOB_PAYLOAD},
+           last_error = ${MASKED_JOB_ERROR}
+     where j.status in ('done', 'failed', 'cancelled')
+       and (j.tenant_id = ${c.tenantId}::uuid or j.payload->>'tenantId' = ${c.tenantId})
+       and (${sql.join(subject, sql` or `)})`);
 }
 
 /**
@@ -481,15 +543,12 @@ export async function eraseCustomer(
  * müşterinin telefonuna gidenler (telefon başka kayıtta da geçebilir). Maskeli telefon yeniden maskelenmez.
  */
 async function eraseCustomerSms(tx: Database, c: CustomerRow, orderIds: string[]): Promise<number> {
-  const subject = [
-    ...(orderIds.length ? [inArray(smsMessages.orderId, orderIds)] : []),
-    ...(c.phoneE164 ? [eq(smsMessages.toPhone, c.phoneE164)] : []),
-  ];
-  if (!subject.length) return 0;
+  const where = subjectSmsWhere(c, orderIds);
+  if (!where) return 0;
   const rows = await tx
     .select({ id: smsMessages.id, toPhone: smsMessages.toPhone })
     .from(smsMessages)
-    .where(and(eq(smsMessages.tenantId, c.tenantId), inArray(smsMessages.purpose, [...CUSTOMER_SMS_PURPOSES]), or(...subject)));
+    .where(where);
   if (!rows.length) return 0;
   const values = sql.join(
     rows.map((r) => sql`(${r.id}::uuid, ${maskPhone(r.toPhone) || '****'})`),

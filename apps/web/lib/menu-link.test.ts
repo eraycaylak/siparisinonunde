@@ -15,7 +15,7 @@ describe('kısa menü bağlantısı (/m/<token>)', () => {
     expect(menuLinkTarget('deneme-isletmesi', 'Ab3xK9pQw2Zt')).toBe('/s/deneme-isletmesi?l=Ab3xK9pQw2Zt');
   });
 
-  it('süresi dolmuş (404), bozuk yanıt, ağ hatası ve biçimsiz token null döner', async () => {
+  it('bilinmeyen token (404), bozuk yanıt, ağ hatası ve biçimsiz token null döner', async () => {
     expect(await resolveMenuLink('Ab3xK9pQw2Zt', ok({ error: { code: 'not_found' } }, 404))).toBeNull();
     expect(await resolveMenuLink('Ab3xK9pQw2Zt', ok({ slug: 42 }))).toBeNull();
     expect(await resolveMenuLink('Ab3xK9pQw2Zt', async () => { throw new Error('ağ'); })).toBeNull();

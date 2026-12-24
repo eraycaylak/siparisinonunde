@@ -57,7 +57,7 @@ Bütün SMS'ler Netgsm SMS API v3'ten gider (karar 00 §7, 23.12.2026). Belge: <
 
 | | |
 |---|---|
-| **Ne işe yarar** | (a) Sipariş doğrulama kodu (03 §3.2.1), (b) sipariş durumu SMS'i (onaylandı / ret / iptal), (c) işletme sahibine 5. dakika alarmı (00 §10), (d) telefon doğrulama servisi (`services/auth/phone-verification.ts`; işletme kaydına henüz bağlı değil) |
+| **Ne işe yarar** | (a) Sipariş doğrulama kodu (03 §3.2.1), (b) sipariş durumu SMS'i (onaylandı / ret / iptal), (c) işletme sahibine 5. dakika alarmı (00 §10), (d) telefon doğrulama servisi (`services/auth/phone-verification.ts`; 24.12.2026'dan beri kayıt sonrası ekranda ve kurulumun son adımında **isteğe bağlı**: kanal kapalıysa hiç görünmez, yalnız hesaptaki kendi numarasına, hesap başına günde 3 kod) |
 | **Kanallar** | Hepsi **normal SMS** `POST /sms/v3/send`, `iysFilter: NONE` (ticari ileti değil). (a) ve (d) ASCII ve tek SMS (`encoding: DEFAULT`); (b) ve (c) Türkçe harfler ek SMS harcatmıyorsa korunur. **OTP hizmeti gerekmez.** İsteğe bağlı: `NETGSM_OTP_CHANNEL=otp` ile (a) ve (d) ayrı OTP hizmetinden (`POST /sms/v3/send/otp`) gider; hesapta OTP hizmeti ve OTP paketi/kredisi ister, iletim raporu okunamaz |
 | **Kod** | `apps/api/src/sms/netgsm/` (`token.ts`, `client.ts`, `http.ts`) · gönderim işi `services/messaging/sms-send.ts` · rapor ve bakiye `services/messaging/sms-reports.ts` · metin/uzunluk `packages/core/src/sms-text.ts` · kota `apps/api/src/sms/quota.ts` |
 | **Ortam değişkenleri** | `SMS_PROVIDER` = `mock` \| `netgsm` · `NETGSM_API_KEY` · `NETGSM_HEADER` · `NETGSM_OTP_CHANNEL` = `sms` (varsayılan) \| `otp` (geçersiz değer `sms` sayılır + uyarı; canlıda `wrangler.jsonc` `vars`). Canlı ortamda `SMS_PROVIDER` elle verilmez: Worker'da iki secret da geçerliyse `netgsm` olur (`deploy/cloudflare/src/mode.ts`; kararı yalnız Worker'ın çalışma zamanı ortamı verir). Eski `NETGSM_USERCODE` / `NETGSM_PASSWORD` kaldırıldı (parola adreste gidiyordu) |
@@ -213,15 +213,23 @@ Hesap e-postalarının tablosu (tetik, konu, içerik, durma koşulu) 14 §12.8'd
 
 | | |
 |---|---|
-| **Ne işe yarar** | Operasyon uyarılarının gittiği **tek** dış kanal: kalıcı iş hatası, takılı iş, DLQ eşiği, yedek eskimesi, disk/bellek eşiği, alarm zinciri eksikliği, imza/numara uyuşmazlığı, yasal metin kapısı, canary — **ve bu turda eklenen `sms_provider_mock`, `email_not_configured`, `email_send_failed`** |
+| **Kanal boşsa** | **Kritik** uyarılar platform sahibinin e-postasına gider (aşağıda "E-posta yedeği"); kritik olmayanlar yalnız günlüğe düşer |
+| **Ne işe yarar** | Operasyon uyarılarının gittiği anlık dış kanal: kalıcı iş hatası, takılı iş, DLQ eşiği, yedek eskimesi, disk/bellek eşiği, alarm zinciri eksikliği, imza/numara uyuşmazlığı, yasal metin kapısı, canary — **ve bu turda eklenen `sms_provider_mock`, `email_not_configured`, `email_send_failed`** |
 | **Kod** | `apps/api/src/lib/alert.ts` (`alert()` / `sendAlert()`) · Worker tarafı `deploy/cloudflare/src/alert.ts` · **türlerin tamamı ve her biri için ilk 5 dakika: [17](17-olay-mudahale-runbook.md) §1** (burada kopyası tutulmaz) |
 | **Ortam değişkenleri** | `ALERT_WEBHOOK_URL` (yalnız `http`/`https`) · `ALERT_MIN_SEVERITY` = `info` \| `warning` \| `critical` (varsayılan `warning`) |
-| **Nereden alınır** | Bir **alıcı kanal** gerekir: Telegram bot ucu, Slack/Discord webhook'u, Better Stack ya da kendi uç noktamız. Sağlayıcı adresi verir, `openssl` gerekmez |
-| **Gövde** | `POST`, JSON: `{service, env, kind, severity, message, data, at}`; 5 sn zaman aşımı; aynı uyarı için 10 dk soğuma (bellekte) |
+| **Nereden alınır** | **Telegram** (en kolayı): @BotFather → `/newbot` → belirteç; botla bir sohbet açıp bir mesaj yazın; `https://api.telegram.org/bot<BELİRTEÇ>/getUpdates` adresindeki `chat.id`'yi alın; değer `https://api.telegram.org/bot<BELİRTEÇ>/sendMessage?chat_id=<ID>`. **Slack:** Incoming Webhook adresi. **Discord:** kanal ayarları → Entegrasyonlar → Webhook adresi. Adres gizlidir: yalnız Cloudflare'e secret olarak girilir, sohbete ya da depoya yazılmaz |
+| **Gövde** | `POST`, JSON: `{service, env, kind, severity, message, data, at, text, content}` (`text`/`content` tek satır Türkçe özet: Slack ve Telegram `text`, Discord `content` okur, köprü gerekmez); 5 sn zaman aşımı; aynı uyarı için 10 dk soğuma (bellekte) |
 | **Kişisel veri** | Gönderilmez: uzun rakam dizileri maskelenir, metinler kırpılır, en çok 20 alan (`scrubText` / `scrubData`) |
 | **Maliyet kalemi** | Telegram/Slack/Discord webhook'u ücretsiz; Better Stack benzeri servis abonelik ister (**teyit edilmeli**) |
 | **Nasıl doğrulanır** | Kanalı bağla, sonra bilerek bir uyarı üret: en kolayı eşik testi (`HEALTH_MAX_BACKUP_AGE_SEC` düşürülüp `/health/worker` yoklanır) ya da bu turdan sonra **SMS/e-posta hâlâ mock olduğu için ilk `sms.send`/`sendEmail` çağrısı zaten uyarı üretir** |
-| **Çalışmazsa** | **Uygulama çalışmaya devam eder**, uyarılar yalnız günlüğe yazılır. 17 §1'deki tablonun **hiçbir satırı tetiklenmez**: arızayı yalnız `wrangler tail`'de görürsün. Bu yüzden 17 §1'de **E-1** ilk kurulum adımıdır |
+| **Çalışmazsa** | **Uygulama çalışmaya devam eder**; kritik uyarı e-postaya düşer, gerisi yalnız günlüktedir |
+
+**E-posta yedeği (24.12.2026, denetim ISL-04).** Kanal boşken ya da yanıt vermezken kritik uyarı platform sahibinin adresine e-postayla gider. Uyarıyı Worker gönderir, yani container ölüyken de çalışır; yeni bir dış servis yoktur (§3'teki Cloudflare Email Sending).
+
+- **Alıcı** `platform_owner` hesabının adresidir: önce doğrulanmış adres; yoksa yalnız platformun kendi alan adındaki adres (ilk kurulumun yönetici hesabı). Başka alan adındaki adres doğrulanmadan **kullanılmaz**. Adres koda, depoya ve günlüğe yazılmaz.
+- **Doğrulama:** `/admin/guvenlik` → "Kritik uyarılar" → **Adresimi doğrula** → e-postadaki bağlantı. Worker en geç bir saatte öğrenir. Aynı kart uyarıların şu an kime gittiğini gösterir.
+- **Sel koruması:** aynı tür uyarı 6 saatte bir, günde en çok 5 Worker + 5 container uyarısı.
+- **Sınırlar:** e-posta anlık değildir ve gece uyandırmaz; Email Sending alan adı açılmamışsa hiç gitmez (§3); yöneticinin adresi gerçekten okunan bir posta kutusu olmalıdır; isteğe bağlı VPS yolunda yoktur. Bu yüzden anlık kanal yine bağlanmalıdır.
 
 ⚠️ **Eray'ın yapacağı adım:** bir alıcı kanal aç ve `npx wrangler secret put ALERT_WEBHOOK_URL`.
 `ALERT_WEBHOOK_URL` ve `ALERT_MIN_SEVERITY` container beyaz listesinde **zaten vardır** (§11 işi bunlar için
@@ -346,10 +354,10 @@ kaydı sunulamaz. Ayrıca bir güvenlik olayında "kim, ne zaman, neye erişti" 
 
 ### Bugünkü gerçek durum
 
-Dayanıklılık **tek bir `pg_dump` zincirine** bağlıdır: `deploy/cloudflare/entrypoint.sh` 2 dakikada bir
+Dayanıklılık **tek bir `pg_dump` zincirine** bağlıdır: `deploy/cloudflare/entrypoint.sh` 30 saniyede bir
 (değişiklik varsa) ve kapanışta R2'ye döküm yazar; container her açılışta son dökümü geri yükler. Yani:
 
-- **Kurtarma noktası hedefi (RPO) ≈ 2 dakika, en kötü hâlde daha fazla.** Son dökümden sonraki siparişler
+- **Kurtarma noktası hedefi (RPO) ≈ 1 dakika (24.12.2026'ya kadar 2), en kötü hâlde daha fazla:** döküm uzadıkça aralık son sürenin 4 katına çıkar. Son dökümden sonraki siparişler
   geri dönüşte **kaybolur**.
 - **PITR yoktur.** "Dün 14:35'e dön" denemez; yalnız `son.dump` ve 7 günlük gece kopyaları vardır.
 - 08 §2.8 satır 17'nin "Yedekler (PITR), 35 gün rotasyon" ifadesi **gerçeği yansıtmıyordu**; bu turda düzeltildi.
@@ -358,15 +366,15 @@ Dayanıklılık **tek bir `pg_dump` zincirine** bağlıdır: `deploy/cloudflare/
 
 | Seçenek | Nasıl | RPO | Karmaşıklık | Maliyet kalemi | Not |
 |---|---|---|---|---|---|
-| **A. Bugünkü hâli iyileştir** (döküm sıklığı + kopya sayısı) | `entrypoint.sh` tur süresini düşür, gece kopyası sayısını artır | Dakikalar | **Düşük** (var olan zincir) | Yalnız R2 depolama/işlem | PITR **değildir**; 2 dk'lık kaybı 1 dk'ya indirir, sorunun sınıfını değiştirmez |
+| **A. Bugünkü hâli iyileştir** (döküm sıklığı + kopya sayısı) | `entrypoint.sh` tur süresini düşür, gece kopyası sayısını artır | Dakikalar | **Düşük** (var olan zincir) | Yalnız R2 depolama/işlem | **Yapıldı (24.12.2026).** PITR **değildir**; 2 dk'lık kaybı ~1 dk'ya indirdi, sorunun sınıfını değiştirmez |
 | **B. WAL arşivleme — pgBackRest ya da WAL-G → R2** | Container'a araç eklenir, R2'nin S3 uyumlu ucuna WAL gönderir; tam yedek + sürekli WAL | **Saniyeler** | **Yüksek**: container'a ikinci bir süreç, R2 S3 kimlik bilgileri, geri yükleme tatbikatı, disk tamponu (1 GiB / 4 GB disk sınırı!) | R2 depolama + işlem (WAL çok küçük nesne üretir → **işlem** ücreti depolamadan baskın olabilir) | 15 §8'de "pilot öncesi zorunlu paket"in parçası diye yazılı. **Risk:** tek container'da PostgreSQL'in yanına ikinci bir yazıcı koymak açılış sırasını ve "yarım geri yükleme" korumasını karmaşıklaştırır |
 | **C. Yönetilen PostgreSQL'e taşı** (PITR sağlayıcıda) | Veritabanı container'dan çıkar, dış servise taşınır; container yalnız API + worker + web çalıştırır | **Saniyeler** (sağlayıcının taahhüdü) | **Orta**: kod değişikliği yok (`DATABASE_URL`), ama ağ gecikmesi, bağlantı havuzu ve **yeni bir alt işleyen** gelir | Aylık abonelik + çıkış trafiği | **KVKK etkisi:** yeni yurt dışı alt işleyen → 08 §2.11 + `/yasal/alt-isleyenler` + m.9 standart sözleşme + 30 gün bildirim. Konum Türkiye/AB seçilebilirse aktarım yükü azalır |
-| **D. PITR'ı bilinçli ERTELE** | Karar yazılır, RPO ≈ 2 dk kabul edilir | 2 dk | **Sıfır** | Yok | **Yalnız yazılı kabulle:** 08 §2.8 satır 17 ve DPA eki (08 §2.2 madde 3) "PITR" demeye devam ederse **işletmeye yanlış taahhüt** verilmiş olur. Bu turda o satırlar gerçeğe uyduruldu |
+| **D. PITR'ı bilinçli ERTELE** | Karar yazılır, RPO ≈ 1 dk kabul edilir | 1 dk | **Sıfır** | Yok | **Yalnız yazılı kabulle:** 08 §2.8 satır 17 ve DPA eki (08 §2.2 madde 3) "PITR" demeye devam ederse **işletmeye yanlış taahhüt** verilmiş olur. Bu turda o satırlar gerçeğe uyduruldu |
 
 ### Öneri ve karar sırası
 
-1. **Önce ölç:** aylık sipariş hacminde 2 dakikalık kayıp kaç sipariştir? Pilotta (Yozgat/Merkez) bu sayı küçükse
-   **D** (yazılı kabul) + **A** (turu sıklaştır) pilot boyunca yeterlidir.
+1. **Önce ölç:** aylık sipariş hacminde 1 dakikalık kayıp kaç sipariştir? Pilotta (Yozgat/Merkez) bu sayı küçükse
+   **D** (yazılı kabul; A yapıldı) pilot boyunca yeterlidir.
 2. **Pilot büyüdüğünde C'yi B'ye tercih et:** 1 GiB bellek / 4 GB diskli tek container'da WAL arşivleme işletilmesi
    zor bir yoldur ve "yarım geri yükleme" korumasının (15 §13) yanına ikinci bir arıza sınıfı ekler. Yönetilen
    veritabanı aynı RPO'yu bakım yükü olmadan verir; bedeli bir alt işleyen ve aylık ücrettir.
@@ -374,7 +382,7 @@ Dayanıklılık **tek bir `pg_dump` zincirine** bağlıdır: `deploy/cloudflare/
    sonuç 13 (varsayım ve teyit kaydı) dosyasına yazılır.
 
 ⚠️ **Eray'ın yapacağı adım:** A–D arasından **birini seç ve 00 §12a'ya karar olarak yaz.** Seçim yapılmadığı
-sürece yürürlükteki durum D'dir (RPO ≈ 2 dk) ve bunun yazılı kabulü yoktur.
+sürece yürürlükteki durum D'dir (RPO ≈ 1 dk) ve bunun yazılı kabulü yoktur.
 
 ---
 
@@ -382,7 +390,7 @@ sürece yürürlükteki durum D'dir (RPO ≈ 2 dk) ve bunun yazılı kabulü yok
 
 | # | Adım | Bağımlı olan | Bölüm |
 |---|---|---|---|
-| 1 | `ALERT_WEBHOOK_URL`'e bir alıcı kanal bağla | 17 §1'deki **tüm** uyarılar; aşağıdaki adımların doğrulanması | §5 |
+| 1 | `ALERT_WEBHOOK_URL`'e bir alıcı kanal bağla (Telegram adımları §5'te) ve `/admin/guvenlik` → "Kritik uyarılar"dan adresini doğrula | 17 §1'deki **tüm** uyarılar; aşağıdaki adımların doğrulanması | §5 |
 | 2 | **Beyaz liste işi** (`deploy/cloudflare/src/mode.ts`) — **yapıldı** (23.12.2026) | — | §11 |
 | 3 | Netgsm: hesap şirket adına, ayrı API alt kullanıcısı, başlık, Cloudflare panelinde 2 secret (OTP hizmeti gerekmez) | SMS yedeği, 5 dk alarm halkası | §2 |
 | 4 | Cloudflare → Email Sending → `yemekgelsin.net`'i ekle (tek sefer, secret yok; **önce** 08 §2.11 ve yasal metinler) | Karşılama, parola ve deneme e-postaları | §3 |
@@ -391,7 +399,7 @@ sürece yürürlükteki durum D'dir (RPO ≈ 2 dk) ve bunun yazılı kabulü yok
 | 7 | PITR için A–D'den birini seç ve 00 §12a'ya yaz | Dayanıklılık taahhüdü, DPA eki | §9 |
 | 8 | Her adımın doğrulama sonucunu 13 (varsayım ve teyit kaydı) dosyasına yaz | — | — |
 
-**Sıra önemlidir:** 1 olmadan diğerlerinin arızası sana ulaşmaz. 3 ve 4 birbirinden bağımsızdır.
+**Sıra önemlidir:** 1 olmadan yalnız kritik arızalar, o da e-postayla (4 tamamsa) ulaşır. 3 ve 4 birbirinden bağımsızdır.
 
 ---
 

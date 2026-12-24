@@ -99,9 +99,19 @@ export function PasswordLink() {
   }
 
   if (view.step === 'verified') {
+    // Platform yöneticisinin parolası e-postayla sıfırlanamaz; doğruladığı adres kritik uyarıları alır (18 §5)
+    if (me.data?.isPlatformAdmin) {
+      return (
+        <AuthLayout title="E-postanız doğrulandı" description="Kritik uyarılar en geç bir saat içinde bu adrese gelmeye başlar.">
+          <Link href="/admin/guvenlik" className={buttonVariants({ size: 'lg', block: true })}>
+            Yönetim paneline dön
+          </Link>
+        </AuthLayout>
+      );
+    }
     const signedIn = Boolean(me.data);
     return (
-      <AuthLayout title="E-postanız doğrulandı" description="Parolanızı unutursanız yeni bağlantı bu adrese gelir.">
+      <AuthLayout title="E-postanız doğrulandı" description={signedIn ? 'Parolanızı unutursanız yeni bağlantı bu adrese gelir.' : undefined}>
         <Link href={signedIn ? '/panel/kurulum' : '/panel/giris?next=%2Fpanel%2Fkurulum'} className={buttonVariants({ size: 'lg', block: true })}>
           {signedIn ? 'Kuruluma dön' : 'Giriş yap'}
         </Link>

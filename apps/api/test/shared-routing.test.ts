@@ -143,7 +143,7 @@ describe('dükkan seçimi (QR / #KOD)', () => {
     const menuHref = (payload.spec as ListSpec & { interactive: { url: { href: string } } }).interactive.url.href;
     expect(menuHref).toMatch(/\/m\/[A-Za-z0-9_-]{12}$/);
     // Kısa bağlantı A'nın vitrinine çözülür
-    expect(await findMenuLinkSlug(ctx.db, menuHref.split('/m/')[1]!, new Date())).toBe(A.slug);
+    expect(await findMenuLinkSlug(ctx.db, menuHref.split('/m/')[1]!)).toBe(A.slug);
     const inRows = (await threadRows(ctx.db, conv!.id)).filter((m) => m.direction === 'in');
     expect(inRows).toHaveLength(1);
     const route = await findSharedRoute(ctx.db, { phone });

@@ -12,6 +12,8 @@ export interface PricingOption {
   name: string;
   priceDeltaKurus: number;
   isActive?: boolean;
+  /** Alkol/tütün vb. seçenek: satılamaz (00 §6.10). */
+  waRestricted?: boolean;
 }
 
 export interface PricingOptionGroup {
@@ -203,6 +205,16 @@ export function priceLine(
         code: 'option_not_found',
         message: `${product.name} için geçersiz seçenek.`,
         productId: product.id,
+        optionId,
+      });
+      continue;
+    }
+    if (hit.option.waRestricted) {
+      lineProblems.push({
+        code: 'restricted_item',
+        message: `${hit.option.name} online sipariş ile satılamaz.`,
+        productId: product.id,
+        groupId: hit.group.id,
         optionId,
       });
       continue;

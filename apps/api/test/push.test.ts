@@ -405,3 +405,102 @@ describe('push.send işi', () => {
     await ctx.db.update(orders).set({ status: 'accepted' }).where(eq(orders.id, o2.id));
   });
 });
+
+describe('kuryeye atama bildirimi (KY-04)', () => {
+  const C = '/api/v1/courier/push';
+  const subscribeCourier = (cookie: string, ep: string) =>
+    ctx.request({ method: 'POST', url: `${C}/subscribe`, cookie, body: { endpoint: ep, expirationTime: null, keys: KEYS } });
+  const assign = (orderId: string, userId: string | null) =>
+    ctx.request({ method: 'POST', url: `/api/v1/panel/orders/${orderId}/assign-courier`, cookie: s.ownerCookie, body: { userId } });
+  async function acceptedOrder() {
+    const o = await createHookedOrder(ctx, s);
+    await ctx.request({ method: 'POST', url: `/api/v1/panel/orders/${o.id}/accept`, cookie: s.ownerCookie, body: { etaMinutes: 20 } });
+    return o;
+  }
+
+  it('abonelik uçları yalnız kuryeye açık ve yalnız kendi aboneliğini siler (yalıtım)', async () => {
+    const courier = await ctx.createStaff(s.tenantId, 'courier');
+    const foreign = await ctx.createStaff(other.tenantId, 'courier');
+    expect((await ctx.request({ method: 'GET', url: `${C}/public-key`, cookie: courier.cookie })).json()).toEqual({ enabled: true, publicKey: VAPID.VAPID_PUBLIC_KEY });
+    const ep = endpoint();
+    expect((await subscribeCourier(courier.cookie, ep)).statusCode).toBe(200);
+    expect(await subRow(ep)).toMatchObject({ tenantId: s.tenantId, userId: courier.user.id });
+    expect((await subscribeCourier(s.ownerCookie, endpoint())).statusCode).toBe(403);
+    expect((await subscribeCourier('', endpoint())).statusCode).toBe(401);
+    expect((await subscribeCourier(courier.cookie, 'https://ic-ag.ornek/push')).statusCode).toBe(400);
+
+    const unsub = (cookie: string) => ctx.request({ method: 'POST', url: `${C}/unsubscribe`, cookie, body: { endpoint: ep } });
+    expect((await unsub(foreign.cookie)).json()).toMatchObject({ removed: false });
+    expect(await subRow(ep)).toBeDefined();
+    expect((await unsub(courier.cookie)).json()).toMatchObject({ removed: true });
+  });
+
+  it('yalnız atanan kuryenin cihazına gider; ad, telefon, adres yok; yeni sipariş alarmı kuryeye gitmez', async () => {
+    const burak = await ctx.createStaff(s.tenantId, 'courier');
+    const ali = await ctx.createStaff(s.tenantId, 'courier');
+    const [burakEp, aliEp, ownerEp] = [endpoint(), endpoint(), endpoint()];
+    await subscribeCourier(burak.cookie, burakEp);
+    await subscribeCourier(ali.cookie, aliEp);
+    await subscribe(s.ownerCookie, ownerEp);
+    const o = await createHookedOrder(ctx, s);
+    await runPushJobs();
+    expect(sentTo().map((c) => c.endpoint)).toEqual([ownerEp]);
+    sendNotification.mockClear();
+
+    await ctx.request({ method: 'POST', url: `/api/v1/panel/orders/${o.id}/accept`, cookie: s.ownerCookie, body: { etaMinutes: 20 } });
+    expect((await assign(o.id, burak.user.id)).statusCode).toBe(200);
+    // Aynı atama yinelenince ikinci bildirim yok
+    await assign(o.id, burak.user.id);
+    await runPushJobs();
+    expect(sentTo()).toEqual([
+      {
+        endpoint: burakEp,
+        payload: { kind: 'courier_assigned', title: `Yeni teslimat #${o.number}`, body: 'Adres ve ayrıntılar kurye ekranında.', url: '/kurye', tag: `kurye-${o.id}`, orderId: o.id },
+      },
+    ]);
+    const raw = sendNotification.mock.calls[0]![1] as string;
+    expect(raw).not.toMatch(/Test Müşteri|5321234567|Test Sk/);
+  });
+
+  it('bildirim gitmeden geri alınan ya da başkasına verilen atama için bildirim çıkmaz; oturumu kapanan kuryeye gitmez', async () => {
+    const burak = await ctx.createStaff(s.tenantId, 'courier');
+    const ali = await ctx.createStaff(s.tenantId, 'courier');
+    const [burakEp, aliEp] = [endpoint(), endpoint()];
+    await subscribeCourier(burak.cookie, burakEp);
+    await subscribeCourier(ali.cookie, aliEp);
+    const o = await acceptedOrder();
+    await assign(o.id, burak.user.id);
+    await assign(o.id, ali.user.id);
+    await runPushJobs();
+    expect(sentTo().map((c) => c.endpoint)).toEqual([aliEp]);
+    sendNotification.mockClear();
+
+    await assign(o.id, null);
+    await runPushJobs();
+    // Yeniden Burak'a verilince yeni bildirim gider
+    await assign(o.id, burak.user.id);
+    await runPushJobs();
+    expect(sentTo().map((c) => c.endpoint)).toEqual([burakEp]);
+    sendNotification.mockClear();
+
+    await ctx.db.update(sessions).set({ expiresAt: new Date(Date.now() - 1) }).where(eq(sessions.userId, burak.user.id));
+    const o2 = await acceptedOrder();
+    await assign(o2.id, burak.user.id);
+    await runPushJobs();
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('servis hatasında yalnız o cihaz için yeniden denenir', async () => {
+    const burak = await ctx.createStaff(s.tenantId, 'courier');
+    const ep = endpoint();
+    await subscribeCourier(burak.cookie, ep);
+    const o = await acceptedOrder();
+    sendNotification.mockRejectedValue(Object.assign(new Error('x'), { statusCode: 503 }));
+    await assign(o.id, burak.user.id);
+    await runPushJobs();
+    sendNotification.mockReset();
+    sendNotification.mockResolvedValue({ statusCode: 201, body: '', headers: {} });
+    await runPushJobs(6_000);
+    expect(sentTo()).toMatchObject([{ endpoint: ep, payload: { kind: 'courier_assigned', orderId: o.id } }]);
+  });
+});

@@ -46,12 +46,13 @@ async function runRetention(): Promise<void> {
 /** Siparişe not yazar ve durumunu/zamanlarını ayarlar. */
 async function orderWithNote(patch: Partial<typeof orders.$inferInsert>): Promise<string> {
   const o = await createHookedOrder(ctx, s);
-  await ctx.db.update(orders).set({ note: 'Fıstık alerjim var, zile basmayın', ...patch }).where(eq(orders.id, o.id));
+  await ctx.db.update(orders).set({ note: 'Fıstık alerjim var, zile basmayın', internalNote: 'Müşteri alerjik', ...patch }).where(eq(orders.id, o.id));
   await ctx.db.update(orderItems).set({ note: 'soğansız' }).where(eq(orderItems.orderId, o.id));
   return o.id;
 }
 
 const noteOf = async (id: string) => (await ctx.db.select({ note: orders.note }).from(orders).where(eq(orders.id, id)))[0]!.note;
+const internalNoteOf = async (id: string) => (await ctx.db.select({ n: orders.internalNote }).from(orders).where(eq(orders.id, id)))[0]!.n;
 const itemNotesOf = async (id: string) => (await ctx.db.select({ note: orderItems.note }).from(orderItems).where(eq(orderItems.orderId, id))).map((r) => r.note);
 
 beforeAll(async () => {
@@ -77,10 +78,12 @@ describe('saklama: sipariş notu 30 gün (08 §2.8 satır 1)', () => {
 
     for (const id of [delivered, rejected, cancelled]) {
       expect(await noteOf(id)).toBeNull();
+      expect(await internalNoteOf(id)).toBeNull();
       expect(await itemNotesOf(id)).toEqual([null]);
     }
     for (const id of [fresh, open]) {
       expect(await noteOf(id)).toBe('Fıstık alerjim var, zile basmayın');
+      expect(await internalNoteOf(id)).toBe('Müşteri alerjik');
       expect(await itemNotesOf(id)).toEqual(['soğansız']);
     }
     // Sipariş kaydının kendisi kalır (tutar, kalemler)
@@ -449,6 +452,31 @@ describe('saklama: DLQ işleri ve bildirimler (08 §2.8 satır 22, retention.tec
     const [againJob] = await ctx.db.select({ payload: jobs.payload }).from(jobs).where(eq(jobs.id, stale!.id));
     expect(againJob!.payload).toMatchObject({ to: '***', body: '***' });
   });
+
+  it('bitmiş cron işi 2 günde silinir; taze olan, kalıcı hatalı olan ve başka kuyruğun işi kalır', async () => {
+    const row = (o: Partial<typeof jobs.$inferInsert>, ageDays: number) => ({
+      queue: 'cron' as const,
+      type: 'cron.test_saklama',
+      status: 'done' as const,
+      payload: {},
+      finishedAt: new Date(Date.now() - ageDays * DAY),
+      ...o,
+    });
+    const rows = await ctx.db
+      .insert(jobs)
+      .values([
+        row({}, 3),
+        row({ status: 'cancelled' }, 3),
+        row({}, 1),
+        row({ status: 'failed' }, 3),
+        row({ queue: 'notify', type: 'test.saklama' }, 3),
+      ])
+      .returning({ id: jobs.id });
+    const ids = rows.map((x) => x.id);
+    await runRetention();
+    const left = await ctx.db.select({ id: jobs.id }).from(jobs).where(inArray(jobs.id, ids));
+    expect(left.map((x) => x.id).sort()).toEqual([ids[2]!, ids[3]!, ids[4]!].sort());
+  });
 });
 
 describe('saklama: audit 2 yıl, lead 12 ay, onay IP’si 1 yıl (08 §2.8 satır 13, 15, 10)', () => {
@@ -527,6 +555,7 @@ describe('saklama: imha tutanağı retention_runs ve admin sağlık göstergesi 
       'retention.technical.otp_verifications',
       'retention.technical.sms_messages',
       'retention.technical.jobs',
+      'retention.technical.jobs.cron',
       'retention.technical.jobs.failed_payload',
       'retention.technical.jobs.failed',
       'retention.technical.notifications',

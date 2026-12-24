@@ -54,7 +54,7 @@ export interface LastOrderCardProps {
 
 /** "Son siparişin" kartı (03 §3.4): tarih, ilk 3 kalem, güncel tutar, "Aynısından tekrar". */
 export function LastOrderCard({ lastOrder, source, store, acceptsOrders, onReorder, onForgetDevice }: LastOrderCardProps) {
-  const plan = useMemo(() => planReorder(lastOrder, store), [lastOrder, store]);
+  const plan = useMemo(() => planReorder(lastOrder.items, store), [lastOrder, store]);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const shown = lastOrder.items.slice(0, 3);
   const more = lastOrder.items.length - shown.length;

@@ -100,8 +100,12 @@ export function eventLabel(e: { type: string; toStatus?: string | null; reason?:
     case 'courier_assigned':
       return 'Kurye atandı';
     case 'payment_method_changed':
-      // Kurye kapıda farklı yöntemle tahsil etti (04 §9.2). Eski yöntem olay kaydının `data` alanındadır.
+      // Farklı yöntemle ödendi: kurye kapıda (04 §9.2) ya da panel (04 §4.12) düzeltti. Eski yöntem olay kaydının `data` alanındadır.
       return `Ödeme yöntemi değişti · ${paymentShort(e.reason ?? '')}`;
+    case 'order_edited': {
+      const fields = (e.reason ?? '').split(',').flatMap((f) => EDITED_FIELD_LABELS[f] ?? []);
+      return fields.length ? `Düzeltildi · ${fields.join(', ')}` : 'Düzeltildi';
+    }
     case 'delivery_failed':
       return `Teslim edilemedi · ${DELIVERY_FAILURE_REASON_LABELS[(e.reason ?? 'other') as DeliveryFailureReason] ?? e.reason}`;
     case 'cancel_requested':
@@ -119,6 +123,14 @@ export function eventLabel(e: { type: string; toStatus?: string | null; reason?:
   }
 }
 
+const EDITED_FIELD_LABELS: Record<string, string> = {
+  address: 'adres',
+  directions: 'adres tarifi',
+  phone: 'telefon',
+  internal_note: 'iç not',
+  change_for: 'para üstü',
+};
+
 const STATUS_EVENT_LABELS: Partial<Record<OrderStatus, string>> = {
   new: 'Doğrulandı · Yeni',
   accepted: 'Onaylandı',
@@ -130,26 +142,23 @@ const STATUS_EVENT_LABELS: Partial<Record<OrderStatus, string>> = {
   cancelled: 'İptal edildi',
 };
 
-/** Harita derin linkleri (04 §9.2): koordinat varsa koordinatla, yoksa adres metniyle arama. */
-export function mapLinks(input: { lat?: number | null; lng?: number | null; address: string }): { google: string; yandex: string; apple: string } {
-  const q = encodeURIComponent(input.address);
-  if (input.lat != null && input.lng != null) {
-    const ll = `${input.lat},${input.lng}`;
-    return {
-      google: `https://www.google.com/maps/search/?api=1&query=${ll}`,
-      yandex: `https://yandex.com.tr/harita/?pt=${input.lng},${input.lat}&z=17&l=map`,
-      apple: `https://maps.apple.com/?ll=${ll}&q=${q}`,
-    };
-  }
-  return {
-    google: `https://www.google.com/maps/search/?api=1&query=${q}`,
-    yandex: `https://yandex.com.tr/harita/?text=${q}`,
-    apple: `https://maps.apple.com/?q=${q}`,
-  };
+/** Harita aramasının metni: "Bahçelievler Mah., Atatürk Cad. No 5, Merkez, Yozgat". Yer şubeden gelir; açık adres yoksa null. */
+export function mapAddress(a: { neighborhood?: string | null; addressLine?: string | null; district?: string | null; city?: string | null }): string | null {
+  if (!a.neighborhood && !a.addressLine) return null;
+  return [a.neighborhood ? `${a.neighborhood} Mah.` : null, a.addressLine, a.district, a.city].filter(Boolean).join(', ');
 }
 
-/** Telefon bağlantısı (tel:+90…). */
+/**
+ * "Haritada aç" (04 §9.2): konum varsa konumla, yoksa adres metniyle arama. Yalnız Google Haritalar: adresin gittiği her
+ * sağlayıcı aydınlatma metninde yazılı olmalıdır (08 §2.4); yeni bir harita eklenirse önce oraya eklenir.
+ */
+export function mapLinks(input: { lat?: number | null; lng?: number | null; address: string }): { google: string } {
+  const query = input.lat != null && input.lng != null ? `${input.lat},${input.lng}` : encodeURIComponent(input.address);
+  return { google: `https://www.google.com/maps/search/?api=1&query=${query}` };
+}
+
+/** Telefon bağlantısı (tel:+90…). Maskeli numarada (destek görünümü) bağlantı yoktur. */
 export function telHref(phone: string | null | undefined): string | undefined {
-  if (!phone) return undefined;
+  if (!phone || phone.includes('*')) return undefined;
   return `tel:${phone.replace(/[^\d+]/g, '')}`;
 }

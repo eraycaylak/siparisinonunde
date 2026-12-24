@@ -1,25 +1,31 @@
 'use client';
 
 // Telefon siparişi (Akış E, P-06, 04 §4.13): telefonla müşteri bul/oluştur, "Aynısını ekle", menüden ürün,
-// bölge/mahalle (bölge dışı istisna uyarıyla), ödeme, not, süre ve "Onaylı olarak kaydet". Toplamı sunucu hesaplar;
+// mahalle ya da bölge (bölge dışı istisna uyarıyla), ödeme, not, süre ve "Onaylı olarak kaydet". Toplamı sunucu hesaplar;
 // ekrandaki tutar POST /store/:slug/quote önizlemesidir.
 
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Minus, Plus, Search, Trash2 } from 'lucide-react';
 import type { QuoteResponse } from '@siparis/core/contracts/store';
-import type { CustomerLookupItem, ManualMenuResponse, OrderCardResponse } from '@siparis/core/orders/contracts';
+import type { ActiveOrdersResponse, CustomerLookupItem, ManualMenuResponse, OrderCardResponse } from '@siparis/core/orders/contracts';
 import { MEAL_CARD_BRAND_LABELS, PAYMENT_METHOD_LABELS, type MealCardBrand, type PaymentMethod } from '@siparis/core/enums';
-import { allNeighborhoods } from '@siparis/core/zones';
+import { isValidTrPhone, normalizeTrMobile } from '@siparis/core/phone';
 import { Alert, Button, Checkbox, EmptyState, Field, IconButton, Input, PageHeader, RadioGroup, Select, Sheet, Spinner, Switch, Textarea } from '@/components/ui';
+import { useAutoPrint } from '@/components/live/auto-print';
+import { createWithAutoPrint } from '@/components/live/receipt-window';
 import { apiFetch, errorMessage, fieldErrorsOf, isApiError, newIdempotencyKey, useApiQuery } from '@/lib/api';
 import { useMe } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { formatMoney, parseTlToKurus, searchKey } from '@/lib/format';
+import { ORDERS_ACTIVE_KEY, autoPrintKinds } from './api';
 import { CustomerPicker, type LastOrderItems } from './customer-picker';
+import { paymentOptions } from './edit-order-form';
 import { ETA_CHIPS } from './labels';
 import { outOfZoneFeeError, outOfZoneFeeKurus, parseOutOfZoneFee } from './out-of-zone-fee';
+import { AREA_OUT, EMPTY_CONTACT, applyAutofill, areaOptions, areaRequest, autofillOf, clearAutofill, effectiveArea, type ContactFields } from './phone-order-form';
 
 type Product = ManualMenuResponse['categories'][number]['products'][number];
 
@@ -41,17 +47,21 @@ export function PhoneOrder() {
   const slug = me.data?.tenant?.slug ?? '';
   const menu = useApiQuery<ManualMenuResponse>(['panel', 'orders', 'manual-menu'], '/panel/orders/manual/menu', { staleTime: 60_000 });
 
-  const [phone, setPhone] = useState('');
-  const [name, setName] = useState('');
+  // Fiş ayarı sipariş listesinin önbelleğinden okunur (listeyi panel kabuğu her sayfada yükler)
+  const active = useQueryClient().getQueryData<ActiveOrdersResponse>(ORDERS_ACTIVE_KEY);
+  const [autoPrint] = useAutoPrint(active?.branch.receipt?.autoPrint);
+
+  const [contact, setContact] = useState<ContactFields>(EMPTY_CONTACT);
+  const setField = (patch: Partial<ContactFields>) => setContact((c) => ({ ...c, ...patch }));
+  const { phone, name, neighborhood, addressLine, directions } = contact;
+  /** Son müşteriden doldurulan değerler: müşteri değişince hâlâ aynı duranlar silinir. */
+  const autofilled = useRef<ContactFields | null>(null);
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [fulfillment, setFulfillment] = useState<'delivery' | 'pickup'>('delivery');
   const [lines, setLines] = useState<Line[]>([]);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string>('');
   const [picking, setPicking] = useState<Product | null>(null);
-  const [neighborhood, setNeighborhood] = useState('');
-  const [addressLine, setAddressLine] = useState('');
-  const [directions, setDirections] = useState('');
   const [override, setOverride] = useState(false);
   const [overrideFee, setOverrideFee] = useState('');
   const [payment, setPayment] = useState<PaymentMethod | null>(null);
@@ -61,18 +71,23 @@ export function PhoneOrder() {
   const [acceptNow, setAcceptNow] = useState(true);
   const [eta, setEta] = useState<number | null>(null);
   const [notifyWa, setNotifyWa] = useState(false);
-  const [quote, setQuote] = useState<QuoteResponse | null>(null);
+  const [quoted, setQuoted] = useState<{ quote: QuoteResponse; placeKey: string } | null>(null);
+  const quote = quoted?.quote ?? null;
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const idem = useRef(newIdempotencyKey());
 
   // Müşteri arama (ilk karakterden itibaren, telefon + ad, tuş başına) `CustomerPicker` içindedir.
-  // Burada yalnız kayıt doğrulaması için rakamlar tutulur.
-  const digits = phone.replace(/\D/g, '');
+  /** Sabit hatta WhatsApp mesajı gitmez: bildirim onayı sorulmaz. */
+  const landline = isValidTrPhone(phone) && normalizeTrMobile(phone) === null;
 
   const m = menu.data;
-  const neighborhoods = useMemo(() => (m ? allNeighborhoods(m.zones.map((z) => ({ ...z, isActive: true }))) : []), [m]);
+  const zones = m?.zones;
+  const area = effectiveArea(contact.area, zones ?? []);
+  const place = fulfillment === 'delivery' && area ? areaRequest(area, neighborhood) : {};
+  /** Bölge seçimi + teslim türü: önizlemedeki bölge bilgisi yalnız bu seçim için geçerlidir. */
+  const placeKey = JSON.stringify([fulfillment, area, place]);
   useEffect(() => {
     if (m && !m.branch.acceptsDelivery) setFulfillment('pickup');
   }, [m]);
@@ -88,7 +103,7 @@ export function PhoneOrder() {
   const itemsKey = JSON.stringify(lines.map((l) => [l.productId, l.quantity, l.optionIds]));
   useEffect(() => {
     if (!slug || !lines.length) {
-      setQuote(null);
+      setQuoted(null);
       return;
     }
     const ctrl = new AbortController();
@@ -99,10 +114,10 @@ export function PhoneOrder() {
         body: {
           items: lines.map((l) => ({ productId: l.productId, quantity: l.quantity, optionIds: l.optionIds })),
           fulfillmentType: fulfillment,
-          ...(fulfillment === 'delivery' && neighborhood ? { neighborhood } : {}),
+          ...place,
         },
       })
-        .then(setQuote)
+        .then((q) => setQuoted({ quote: q, placeKey }))
         .catch(() => undefined);
     }, 300);
     return () => {
@@ -110,22 +125,21 @@ export function PhoneOrder() {
       ctrl.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug, itemsKey, fulfillment, neighborhood]);
+  }, [slug, itemsKey, placeKey]);
 
-  const outOfZone = fulfillment === 'delivery' && Boolean(quote?.problems.some((p) => p.code === 'out_of_delivery_area'));
+  const placeQuote = quoted?.placeKey === placeKey ? quoted.quote : null;
+  // Bölge seçilmeden "bölge dışı" denmez: kasiyer uyarıya alışıp gerçek ücret yerine istisna kaydediyordu
+  const outOfZone =
+    fulfillment === 'delivery' && Boolean(area) && (placeQuote ? placeQuote.problems.some((p) => p.code === 'out_of_delivery_area') : area === AREA_OUT);
   // Türkçe yazım: "1.000" bin liradır. Kendi ayrıştırmamız yok; tek kaynak parseOutOfZoneFee.
   const overrideResult = parseOutOfZoneFee(overrideFee);
   const overrideKurus = outOfZoneFeeKurus(overrideResult);
-  const deliveryPreviewKurus = outOfZone ? (override ? overrideKurus : 0) : (quote?.deliveryFeeKurus ?? 0);
+  const deliveryPreviewKurus =
+    fulfillment === 'pickup' ? 0 : outOfZone ? (override ? overrideKurus : null) : placeQuote?.zone ? placeQuote.deliveryFeeKurus : null;
   const previewTotal =
     deliveryPreviewKurus == null ? null : (quote?.subtotalKurus ?? lines.reduce((n, l) => n + l.unitPriceKurus * l.quantity, 0)) + deliveryPreviewKurus;
-  const suggestedEta = m ? Math.max(5, Math.ceil(((fulfillment === 'delivery' ? (quote?.zone?.etaMinutes ?? 0) : 0) + m.branch.prepMinutes + m.branch.busyExtraMinutes) / 5) * 5) : 20;
-  const payOptions: PaymentMethod[] = m
-    ? [
-        ...(fulfillment === 'pickup' ? (['pay_at_counter'] as PaymentMethod[]) : []),
-        ...(m.branch.paymentMethods as PaymentMethod[]).filter((p) => p !== 'online_card' && p !== 'pay_at_counter'),
-      ]
-    : [];
+  const suggestedEta = m ? Math.max(5, Math.ceil(((fulfillment === 'delivery' ? (placeQuote?.zone?.etaMinutes ?? 0) : 0) + m.branch.prepMinutes + m.branch.busyExtraMinutes) / 5) * 5) : 20;
+  const payOptions = m ? paymentOptions(m.branch.paymentMethods, fulfillment) : [];
 
   const addLine = (p: Product, optionIds: string[], optionLabels: string[], unit: number) => {
     const key = lineKey(p.id, optionIds);
@@ -149,17 +163,19 @@ export function PhoneOrder() {
    */
   const fillFromCustomer = useCallback(
     (c: CustomerLookupItem) => {
-      if (c.name) setName(c.name);
-      if (c.phoneE164) setPhone(`0${c.phoneE164.slice(3)}`);
-      const a = c.addresses?.[0];
-      if (a) {
-        if (a.neighborhood) setNeighborhood(neighborhoods.find((n) => searchKey(n) === searchKey(a.neighborhood!)) ?? a.neighborhood);
-        setAddressLine(a.addressLine ?? '');
-        setDirections(a.directions ?? '');
-      }
+      const auto = autofillOf(c, zones ?? []);
+      autofilled.current = auto;
+      setContact((form) => applyAutofill(form, auto));
     },
-    [neighborhoods],
+    [zones],
   );
+
+  /** Müşteri değişti: öncekinden gelen ad ve adres formda kalırsa sipariş yanlış adrese gider. */
+  const dropAutofill = (patch: Partial<ContactFields> = {}) => {
+    const auto = autofilled.current;
+    autofilled.current = null;
+    setContact((form) => ({ ...clearAutofill(form, auto), ...patch }));
+  };
 
   const addSame = (items: LastOrderItems) => {
     if (!m) return;
@@ -185,10 +201,11 @@ export function PhoneOrder() {
 
   const save = async () => {
     const e: Record<string, string> = {};
-    if (digits.length < 10) e.customerPhone = 'Telefon numarası 10 haneli olmalı.';
+    if (!isValidTrPhone(phone)) e.customerPhone = 'Türkiye telefon numarası yazın (cep ya da sabit hat, 10 hane).';
     if (name.trim().length < 2) e.customerName = 'Müşterinin adını yazın.';
     if (!lines.length) e.items = 'En az bir ürün ekleyin.';
     if (fulfillment === 'delivery' && addressLine.trim().length < 3) e.addressLine = 'Adresi yazın.';
+    if (fulfillment === 'delivery' && !area) e.area = 'Mahalle ya da bölge seçin.';
     if (outOfZone && !override) e.override = 'Bölge dışı: "Yine de kaydet" kutusunu işaretleyin ya da gel-al seçin.';
     if (outOfZone && override) {
       const feeError = outOfZoneFeeError(overrideResult);
@@ -204,25 +221,29 @@ export function PhoneOrder() {
     if (Object.keys(e).length) return;
     setSaving(true);
     try {
-      const res = await apiFetch<OrderCardResponse>('/panel/orders/manual', {
-        method: 'POST',
-        body: {
-          items: lines.map((l) => ({ productId: l.productId, quantity: l.quantity, optionIds: l.optionIds })),
-          fulfillmentType: fulfillment,
-          ...(fulfillment === 'delivery' ? { neighborhood: neighborhood || undefined, addressLine: addressLine.trim(), directions: directions.trim() || undefined } : {}),
-          ...(outOfZone && override && overrideKurus != null ? { outOfZoneFeeKurus: overrideKurus } : {}),
-          customerName: name.trim(),
-          customerPhone: phone,
-          paymentMethod: payment,
-          ...(payment === 'meal_card_on_delivery' ? { mealCardBrand: mealBrand } : {}),
-          ...(changeKurus ? { changeForKurus: changeKurus } : {}),
-          note: note.trim() || undefined,
-          acceptNow,
-          ...(acceptNow ? { etaMinutes: eta ?? suggestedEta } : {}),
-          notifyWhatsapp: notifyWa,
-          idempotencyKey: idem.current,
-        },
-      });
+      // Fiş penceresi bu tıklama içinde, istekten önce açılır; kayıt başarısızsa kapanır
+      const kinds = acceptNow && autoPrint ? autoPrintKinds(active?.branch.receipt, fulfillment) : [];
+      const send = () =>
+        apiFetch<OrderCardResponse>('/panel/orders/manual', {
+          method: 'POST',
+          body: {
+            items: lines.map((l) => ({ productId: l.productId, quantity: l.quantity, optionIds: l.optionIds })),
+            fulfillmentType: fulfillment,
+            ...(fulfillment === 'delivery' ? { ...place, addressLine: addressLine.trim(), directions: directions.trim() || undefined } : {}),
+            ...(outOfZone && override && overrideKurus != null ? { outOfZoneFeeKurus: overrideKurus } : {}),
+            customerName: name.trim(),
+            customerPhone: phone,
+            paymentMethod: payment,
+            ...(payment === 'meal_card_on_delivery' ? { mealCardBrand: mealBrand } : {}),
+            ...(changeKurus ? { changeForKurus: changeKurus } : {}),
+            note: note.trim() || undefined,
+            acceptNow,
+            ...(acceptNow ? { etaMinutes: eta ?? suggestedEta } : {}),
+            notifyWhatsapp: notifyWa && !landline,
+            idempotencyKey: idem.current,
+          },
+        });
+      const res = await createWithAutoPrint(send, idem.current, kinds);
       toast.success(`#${res.order.number} kaydedildi${acceptNow ? ' ve onaylandı' : ''}.`);
       router.push('/panel');
     } catch (err) {
@@ -248,15 +269,18 @@ export function PhoneOrder() {
             phone={phone}
             name={name}
             onPhoneChange={(v) => {
-              setPhone(v);
+              dropAutofill({ phone: v });
               setCustomerId(null);
             }}
             onNameChange={(v) => {
-              setName(v);
+              setField({ name: v });
               setCustomerId(null);
             }}
             selectedId={customerId}
-            onSelect={setCustomerId}
+            onSelect={(id) => {
+              dropAutofill();
+              setCustomerId(id);
+            }}
             onFill={fillFromCustomer}
             onAddSame={addSame}
             phoneError={errors.customerPhone}
@@ -317,18 +341,25 @@ export function PhoneOrder() {
             />
             {fulfillment === 'delivery' ? (
               <>
-                <Field label="Mahalle">
-                  <Select value={neighborhood} placeholder="Mahalle seçin" onChange={(e) => setNeighborhood(e.target.value)} options={neighborhoods.map((n) => ({ value: n, label: n }))} />
-                </Field>
+                {m.zones.length ? (
+                  <Field label="Mahalle ya da bölge" required error={errors.area}>
+                    <Select value={area} placeholder="Seçin" onChange={(e) => setField({ area: e.target.value })} options={areaOptions(m.zones)} />
+                  </Field>
+                ) : null}
+                {area && !area.startsWith('n:') ? (
+                  <Field label="Mahalle adı">
+                    <Input maxLength={80} value={neighborhood} onChange={(e) => setField({ neighborhood: e.target.value })} />
+                  </Field>
+                ) : null}
                 <Field label="Adres" required error={errors.addressLine}>
-                  <Textarea rows={2} value={addressLine} onChange={(e) => setAddressLine(e.target.value)} />
+                  <Textarea rows={2} value={addressLine} onChange={(e) => setField({ addressLine: e.target.value })} />
                 </Field>
                 <Field label="Adres tarifi">
-                  <Input value={directions} onChange={(e) => setDirections(e.target.value)} />
+                  <Input value={directions} onChange={(e) => setField({ directions: e.target.value })} />
                 </Field>
-                {quote?.zone ? (
+                {placeQuote?.zone ? (
                   <p className="text-sm font-semibold text-status-ready-fg">
-                    Bölge: {quote.zone.name} · {formatMoney(quote.zone.feeKurus)} · Min. {formatMoney(quote.zone.minOrderKurus)}
+                    Bölge: {placeQuote.zone.name} · {formatMoney(placeQuote.zone.feeKurus)} · Min. {formatMoney(placeQuote.zone.minOrderKurus)}
                   </p>
                 ) : null}
                 {outOfZone ? (
@@ -431,13 +462,14 @@ export function PhoneOrder() {
           ) : null}
           <Checkbox
             label="Müşteri WhatsApp'tan bilgilendirilmeyi kabul etti"
-            description={'Sorun: "Siparişinizin durumunu WhatsApp\'tan bildirelim mi?"'}
-            checked={notifyWa}
+            description={landline ? 'Sabit hatta WhatsApp mesajı gitmez.' : 'Sorun: "Siparişinizin durumunu WhatsApp\'tan bildirelim mi?"'}
+            disabled={landline}
+            checked={notifyWa && !landline}
             onChange={(e) => setNotifyWa(e.target.checked)}
           />
           {formError ? <Alert variant="danger">{formError}</Alert> : null}
           {/*
-            Tutar hesaplanamıyorsa (geçersiz bölge dışı ücreti) düğmede UYDURMA bir toplam yazmayız. Düğme pasif de
+            Tutar hesaplanamıyorsa (bölge seçilmedi ya da bölge dışı ücreti geçersiz) düğmede UYDURMA bir toplam yazmayız. Düğme pasif de
             değil: basınca ücret alanı hatasını gösterir ve sipariş oluşmaz — kasiyer çıkışsız kalmaz (B11 ilkesi).
           */}
           <Button size="xl" block onClick={save} loading={saving}>

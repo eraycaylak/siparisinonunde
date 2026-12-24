@@ -199,6 +199,13 @@ jobs:
             echo "::warning title=Lint hatası::ESLint hata bildirdi; kapı şimdilik continue-on-error ile geçiyor. İş akışı özetine bakın."
           fi
 
+      # Bilinen açığı olan ÇALIŞMA ZAMANI bağımlılığı (yüksek/kritik) canlıya çıkmasın (denetim 24.12.2026 G2-07). Yalnız
+      # `--prod`: geliştirme araçlarının açığı müşteriye ulaşmaz, dağıtımı da durdurmaz. Kayıt defteri yanıt vermezse adım
+      # uyarır ve geçer (acil düzeltme dışarıdaki bir arızaya takılmasın). İstisna ve gerekçesi: scripts/bagimlilik-denetimi.mjs.
+      - name: Bağımlılık güvenliği (yüksek ve kritik)
+        run: |
+          if [ -f scripts/bagimlilik-denetimi.mjs ]; then node scripts/bagimlilik-denetimi.mjs; else echo "::warning::Bu sürümde scripts/bagimlilik-denetimi.mjs yok; bağımlılık denetimi atlandı."; fi
+
       # Servis sağlık kontrolü yeterli olmalı; bu adım yine de açık bir Türkçe hata verir (sessiz 50 test hatası yerine).
       - name: PostgreSQL hazır mı
         run: |
@@ -307,7 +314,7 @@ jobs:
             echo "### Dağıtım kapısı: ${{ job.status == 'success' && 'YEŞİL' || 'KIRMIZI' }}"
             echo ""
             echo "- Sürüm: \`${DEPLOY_SHA:0:12}\`"
-            echo "- Koşanlar: lint, tür denetimi, core+db+api testleri, web birim testleri, dağıtım betikleri, kapı değişmezleri."
+            echo "- Koşanlar: lint, bağımlılık güvenliği, tür denetimi, core+db+api testleri, web birim testleri, dağıtım betikleri, kapı değişmezleri."
             echo "- Lint: ${{ steps.lint.outcome == 'success' && 'hata yok' || (steps.lint.outcome == 'failure' && 'HATA VAR (uyarı; dağıtımı durdurmuyor)' || 'koşmadı (önceki adım kırmızı)') }}"
             echo "- Yasal metin denetimi: ${{ steps.yasal.outcome == 'success' && 'temiz' || 'BULGU VAR (uyarı; dağıtımı durdurmuyor)' }}"
             echo "- Koşmayanlar (bilinçli): Playwright e2e → ayrı iş akışı \`Uçtan uca testler (e2e)\` (elle/gecelik); kapsam ölçümü (eşikler henüz ölçülmedi)."

@@ -1,8 +1,7 @@
 'use client';
 
 // Sipariş alt sayfaları ve detay çekmecesi için tek sağlayıcı: kartlar ve çekmece aynı ret/iptal/gecikme/kurye
-// sayfalarını ve "Geri al" şeritlerini (ret 30 sn — sunucudaki rejection_scheduled_at'ten; durum geçişi 5 sn — istemcide)
-// kullanır (04 §1.1 #5, §4.7, §4.8).
+// sayfalarını kullanır (04 §1.1 #5, §4.7, §4.8). "Geri al" şeritleri panel kabuğundadır (pending-action-bars).
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import {
@@ -11,44 +10,42 @@ import {
   CircleAlert,
   Clock,
   MapPin,
+  FileText,
+  PencilLine,
   MessageSquareWarning,
   Phone,
   Printer,
   Receipt,
   StickyNote,
   UserRound,
+  Wallet,
 } from 'lucide-react';
-import type { ActiveOrdersResponse, OrderCard, OrderDetailExt } from '@siparis/core/orders/contracts';
+import type { OrderCard, OrderDetailExt } from '@siparis/core/orders/contracts';
 import type { TenantRole } from '@siparis/core/enums';
 import {
   Alert,
   Badge,
   Button,
   ChannelBadge,
-  ConfirmUndoBar,
   FulfillmentBadge,
   Sheet,
   Spinner,
   StatusBadge,
-  UndoBarRegion,
 } from '@/components/ui';
+import { useBranchSettings } from '@/components/settings/api';
 import { useApiQuery } from '@/lib/api';
 import { formatDateTime, formatMoney, formatPhone, formatRelative, formatTime } from '@/lib/format';
-import { ORDERS_ACTIVE_KEY, openReceipt, orderDetailKey } from './api';
+import { advanceQueue, type AdvanceTarget } from './advance-queue';
+import { openReceipt, orderDetailKey } from './api';
+import { editScope } from './edit-order-form';
+import { EditOrderSheet } from './edit-order-sheet';
 import { CancelSheet, CourierSheet, DelaySheet, RejectSheet } from './action-sheets';
-import { cancelLabel, changeText, eventLabel, mapLinks, paymentShort, rejectLabel, telHref } from './labels';
+import { cancelLabel, changeText, eventLabel, mapAddress, mapLinks, paymentShort, rejectLabel, telHref } from './labels';
 import { OrderItems } from './order-items';
+import { useAdvances } from './pending-action-bars';
 import { useOrderActions, type OrderActions } from './use-order-actions';
 
-type SheetKind = 'reject' | 'cancel' | 'delay' | 'courier';
-type AdvanceTarget = 'preparing' | 'ready' | 'on_the_way' | 'delivered';
-
-interface PendingAdvance {
-  order: OrderCard;
-  to: AdvanceTarget;
-  label: string;
-  deadline: number;
-}
+type SheetKind = 'reject' | 'cancel' | 'delay' | 'courier' | 'edit' | 'payment';
 
 interface OrderSheetsValue {
   role: TenantRole;
@@ -68,38 +65,19 @@ export function useOrderSheets(): OrderSheetsValue {
   return v;
 }
 
-const ADVANCE_LABELS: Record<AdvanceTarget, string> = {
-  preparing: 'Hazırlanıyor olarak işaretlendi',
-  ready: 'Hazır olarak işaretlendi',
-  on_the_way: 'Yola çıktı olarak işaretlendi',
-  delivered: 'Teslim edildi olarak işaretlendi',
-};
-
 export function OrderSheetsProvider({ role, children }: { role: TenantRole; children: ReactNode }) {
   const actions = useOrderActions();
   const [sheet, setSheet] = useState<{ kind: SheetKind; order: OrderCard } | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [advances, setAdvances] = useState<PendingAdvance[]>([]);
-  const active = useApiQuery<ActiveOrdersResponse>(ORDERS_ACTIVE_KEY, null);
+  const advances = useAdvances();
 
   const openSheet = useCallback((kind: SheetKind, order: OrderCard) => setSheet({ kind, order }), []);
   const openDetail = useCallback((id: string) => setDetailId(id), []);
-  const scheduleAdvance = useCallback((order: OrderCard, to: AdvanceTarget) => {
-    setAdvances((list) => [...list.filter((a) => a.order.id !== order.id), { order, to, label: ADVANCE_LABELS[to], deadline: Date.now() + 5_000 }]);
-  }, []);
-  const pendingAdvance = useCallback((id: string) => advances.find((a) => a.order.id === id)?.to ?? null, [advances]);
-
-  const commitAdvance = useCallback(
-    (a: PendingAdvance) => {
-      setAdvances((list) => list.filter((x) => x !== a));
-      void actions.advance(a.order.id, a.to).catch(() => undefined);
-    },
-    [actions],
-  );
+  const scheduleAdvance = useCallback((order: OrderCard, to: AdvanceTarget) => advanceQueue.add(order, to), []);
+  const pendingAdvance = useCallback((id: string) => advances.find((a) => a.orderId === id)?.to ?? null, [advances]);
 
   const close = () => setSheet(null);
   const current = sheet?.order ?? null;
-  const pendingRejects = (active.data?.items ?? []).filter((c) => c.status === 'new' && c.rejectionScheduledAt);
 
   const value = useMemo<OrderSheetsValue>(
     () => ({ role, actions, openSheet, openDetail, scheduleAdvance, pendingAdvance }),
@@ -144,28 +122,14 @@ export function OrderSheetsProvider({ role, children }: { role: TenantRole; chil
           if (current) await actions.advance(current.id, 'on_the_way');
         }}
       />
+      <EditOrderSheet
+        order={current}
+        scope={sheet?.kind === 'payment' ? 'payment' : 'all'}
+        open={sheet?.kind === 'edit' || sheet?.kind === 'payment'}
+        onOpenChange={(o) => !o && close()}
+        onSubmit={actions.edit}
+      />
       <OrderDrawer orderId={detailId} onClose={() => setDetailId(null)} />
-      <UndoBarRegion>
-        {pendingRejects.map((c) => (
-          <ConfirmUndoBar
-            key={`rej-${c.id}-${c.rejectionScheduledAt}`}
-            message={`#${c.number} reddediliyor · ${rejectLabel(c.rejectionReason)}`}
-            deadline={new Date(c.rejectionScheduledAt!).getTime() + 30_000}
-            onUndo={() => void actions.undoReject(c.id).catch(() => undefined)}
-            disabled={role === 'kitchen'}
-          />
-        ))}
-        {advances.map((a) => (
-          <ConfirmUndoBar
-            key={`adv-${a.order.id}-${a.deadline}`}
-            tone="neutral"
-            message={`#${a.order.number} · ${a.label}`}
-            deadline={a.deadline}
-            onUndo={() => setAdvances((list) => list.filter((x) => x !== a))}
-            onExpire={() => commitAdvance(a)}
-          />
-        ))}
-      </UndoBarRegion>
     </Ctx.Provider>
   );
 }
@@ -186,7 +150,7 @@ function Section({ title, icon: Icon, children }: { title: string; icon: typeof 
 }
 
 export function OrderDrawer({ orderId, onClose }: { orderId: string | null; onClose: () => void }) {
-  const { role, actions, openSheet } = useOrderSheets();
+  const { role, actions, openSheet, pendingAdvance } = useOrderSheets();
   const q = useApiQuery<OrderDetailExt>(orderDetailKey(orderId ?? '-'), orderId ? `/panel/orders/${orderId}` : null);
   const d = q.data;
   const kitchen = role === 'kitchen';
@@ -195,7 +159,15 @@ export function OrderDrawer({ orderId, onClose }: { orderId: string | null; onCl
   const card = d?.card;
   const open = Boolean(orderId);
   const address = d ? [d.neighborhood ? `${d.neighborhood} Mah.` : null, d.addressLine].filter(Boolean).join(', ') : '';
-  const maps = d && d.fulfillmentType === 'delivery' && address ? mapLinks({ lat: d.lat, lng: d.lng, address: `${address}, Yozgat` }) : null;
+  // Destek görünümünde açık adres gelmez: harita da açılmaz
+  const mapQuery =
+    d?.fulfillmentType === 'delivery' && d.addressLine
+      ? mapAddress({ neighborhood: d.neighborhood, addressLine: d.addressLine, district: d.branchDistrict, city: d.branchCity })
+      : null;
+  const maps = d && mapQuery ? mapLinks({ lat: d.lat, lng: d.lng, address: mapQuery }) : null;
+  const branch = useBranchSettings(staff && d ? d.card.branchId : null);
+  // Geri alma süresi dolunca durum ve sürüm değişir: o sırada düzeltme açılmaz
+  const editable = staff && d && !pendingAdvance(d.id) ? editScope({ ...d, deliveredAt: d.card.deliveredAt }, branch.data?.businessDayCutoff, new Date()) : null;
   const activeStatus = d && ['accepted', 'preparing', 'ready', 'on_the_way'].includes(d.status);
 
   return (
@@ -225,6 +197,21 @@ export function OrderDrawer({ orderId, onClose }: { orderId: string | null; onCl
             {!kitchen ? (
               <Button variant="secondary" onClick={() => openReceipt(d.id, 'delivery')}>
                 <Receipt aria-hidden /> Paket fişi
+              </Button>
+            ) : null}
+            {card && editable === 'all' ? (
+              <Button variant="secondary" onClick={() => openSheet('edit', card)}>
+                <PencilLine aria-hidden /> Düzelt
+              </Button>
+            ) : null}
+            {card && editable === 'payment' ? (
+              <Button variant="secondary" onClick={() => openSheet('payment', card)}>
+                <Wallet aria-hidden /> Farklı yöntemle ödendi
+              </Button>
+            ) : null}
+            {staff && d.channel !== 'manual' ? (
+              <Button variant="secondary" onClick={() => window.open(`/receipt/${d.id}/sozlesme`, '_blank', 'noopener')}>
+                <FileText aria-hidden /> Sözleşme örneği
               </Button>
             ) : null}
             {staff && card && activeStatus ? (
@@ -308,9 +295,10 @@ export function OrderDrawer({ orderId, onClose }: { orderId: string | null; onCl
                   </Badge>
                 ) : null}
               </div>
-              {d.customerPhone ? (
+              {d.customerPhone && !telHref(d.customerPhone) ? <p className="font-semibold">{d.customerPhone}</p> : null}
+              {telHref(d.customerPhone) ? (
                 <a href={telHref(d.customerPhone)} className="inline-flex min-h-hit items-center gap-2 font-semibold underline underline-offset-4">
-                  <Phone aria-hidden className="size-5" /> {formatPhone(d.customerPhone)}
+                  <Phone aria-hidden className="size-5" /> {formatPhone(d.customerPhone!)}
                 </a>
               ) : null}
               {d.customer?.notes ? <p className="rounded-sm bg-note px-2 py-1 text-sm text-note-fg">İşletme notu: {d.customer.notes}</p> : null}
@@ -372,6 +360,13 @@ export function OrderDrawer({ orderId, onClose }: { orderId: string | null; onCl
             <Section title="Sipariş notu" icon={StickyNote}>
               <p className="rounded-sm bg-note px-2 py-1 font-bold text-note-fg">{d.note}</p>
               <p className="text-xs text-fg-muted">Not 30 gün sonra silinir.</p>
+            </Section>
+          ) : null}
+
+          {d.internalNote ? (
+            <Section title="İç not" icon={StickyNote}>
+              <p className="rounded-sm bg-note px-2 py-1 font-semibold text-note-fg">{d.internalNote}</p>
+              <p className="text-xs text-fg-muted">Yalnız işletme görür. 30 gün sonra silinir.</p>
             </Section>
           ) : null}
 

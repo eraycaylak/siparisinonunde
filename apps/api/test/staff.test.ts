@@ -58,10 +58,19 @@ describe('personel', () => {
     expectError(await req('POST', '/staff', cashier.cookie, { name: 'X Y', role: 'kitchen', email: 'k@y.com', password: '12345678' }), 403, 'forbidden');
   });
 
-  it('başka işletmede kayıtlı kullanıcı üyelik olarak eklenir; parolası değişmez, ad/parola buradan değiştirilemez', async () => {
+  it('başka işletmede kayıtlı kullanıcı yalnız davet edilir; kabul edince üye olur, parolası değişmez, ad/parola buradan değiştirilemez', async () => {
     const res = await req('POST', '/staff', b.ownerCookie, { name: 'Başka Ad', email: 'can@ornek.com', role: 'kitchen', password: 'baskaparola' });
     expect(res.statusCode, res.body).toBe(201);
-    expect(res.json()).toMatchObject({ existingUser: true, staff: { name: 'Can Kasa', role: 'kitchen', sharedAccount: true } });
+    expect(res.json()).toMatchObject({ existingUser: true, staff: { name: 'Başka Ad', phone: null, role: 'kitchen', sharedAccount: true, invitePending: true, lastLoginAt: null } });
+    // Yanıtlanmamış davet A'nın hesabı yönetmesini engellemez ve B'ye üyelik vermez
+    const before = await ctx.loginAs('can@ornek.com', 'kasa12345');
+    expect(before.res.json().memberships).toHaveLength(1);
+    const me = await ctx.request({ method: 'GET', url: '/api/v1/auth/me', cookie: before.cookie });
+    expect(me.json().invitations).toMatchObject([{ tenantId: b.tenantId, role: 'kitchen' }]);
+    expect((await req('PATCH', `/staff/${newUserId}`, a.ownerCookie, { name: 'Can Kasa' })).statusCode).toBe(200);
+    const accept = await ctx.request({ method: 'POST', url: `/api/v1/auth/invitations/${b.tenantId}/accept`, cookie: before.cookie });
+    expect(accept.statusCode, accept.body).toBe(200);
+    expect(accept.json().invitations).toBeUndefined();
     // Eski parola hâlâ geçerli
     const login = await ctx.loginAs('can@ornek.com', 'kasa12345');
     expect(login.res.json().memberships).toHaveLength(2);

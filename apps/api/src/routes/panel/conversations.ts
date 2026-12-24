@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { audit, auditActor } from '../../lib/audit';
 import { badRequest, conflict, notFound } from '../../lib/errors';
 import { requireTenantRole, tenantAuth, type TenantAuth } from '../../plugins/auth';
+import { maskSupportResponses } from '../../services/admin/support-mask';
 import { humanModeActive, windowOpen, type ConversationRow } from '../../services/messaging/customers';
 import { emitConversationUpdated, queueOutbound } from '../../services/messaging/outbound';
 import { messageViewSchema, toMessageView } from '../../services/messaging/views';
@@ -135,6 +136,7 @@ async function conversationDtoById(db: Database, auth: TenantAuth, id: string): 
 }
 
 const routes: FastifyPluginAsyncZod = async (app) => {
+  maskSupportResponses(app);
   const guard = requireTenantRole(ROLES);
 
   // GET /conversations?cursor=&limit=&q=&filter=unread|human

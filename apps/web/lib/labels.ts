@@ -70,3 +70,7 @@ export const CHANNEL_BADGE_LABELS: Record<OrderChannel, string> = {
   wa_reorder: 'Sohbetten tekrar',
   manual: 'Telefon',
 };
+
+/** Başka birinin parolasını değiştirdiği hesabın daveti geçersiz olur (00 §4); personel ve kurye listesinde aynı cümle. */
+export const INVITE_VOIDED_TEXT =
+  'Bu hesabın parolasını kişinin kendisi değiştirmedi. Kişiyle görüşün; kendi parolasını belirledikten sonra yeniden davet edin.';

@@ -4,6 +4,7 @@
 
 import { z } from 'zod';
 import { idSchema, isoDateTimeSchema, kurusSchema } from '../contracts/common';
+import { allergenSchema } from '../enums';
 import { storefrontResponseSchema, storeSessionResponseSchema, type StorefrontResponse } from '../contracts/store';
 
 // ---------------------------------------------------------------------------
@@ -47,7 +48,8 @@ export const storeSessionViewSchema = storeSessionResponseSchema.extend({
   lastOrderSource: z.enum(['link', 'device']).nullable().optional(),
   /**
    * Checkout ön dolumu (03 §4.4: "Tekrar gelen müşteride tüm bölümler dolu"). Tam telefon yalnız "bu cihazda hatırla"
-   * çerezinde döner (müşterinin açık seçimi); WhatsApp bağlantısında yalnız maskeli telefon + `phoneKnown`.
+   * çerezinde döner (müşterinin açık seçimi); WhatsApp bağlantısında yalnız maskeli telefon + `phoneKnown` (kayıtlı
+   * numara siparişte kullanılabilir mi: TR cep değilse false).
    */
   prefill: z
     .object({
@@ -93,6 +95,10 @@ export const panelProductSchema = z.object({
   soldOut: z.boolean(),
   soldOutUntil: isoDateTimeSchema.nullable(),
   waRestricted: z.boolean(),
+  /** Bayraksız ama adı alkol/tütün kelimesine uyuyor ve işletme sebep yazmamış: sahibi denetlesin (04 §6.8). */
+  restrictionSuspect: z.boolean().optional(),
+  /** null = bildirilmedi, [] = "alerjen içermez" beyanı (ikisi ekranda aynı yazılmaz). */
+  allergens: z.array(allergenSchema).nullable(),
   sort: z.number().int(),
   optionGroupIds: z.array(idSchema),
   version: z.number().int(),
@@ -105,6 +111,8 @@ export const panelOptionSchema = z.object({
   name: z.string(),
   priceDeltaKurus: kurusSchema.optional(),
   isActive: z.boolean(),
+  /** Alkol/tütün seçeneği: vitrinde gösterilmez, siparişe giremez. Kararı sunucu verir. */
+  waRestricted: z.boolean(),
   sort: z.number().int(),
 });
 export type PanelOption = z.infer<typeof panelOptionSchema>;
@@ -129,6 +137,8 @@ export const panelMenuResponseSchema = z.object({
   canEdit: z.boolean(),
   /** Fiyatlar görünür mü (mutfak rolünde false). */
   showPrices: z.boolean(),
+  /** Hâlâ geri alınabilen en son toplu fiyat değişikliği (son 24 saat); yalnız menü düzenleyebilen role gelir. */
+  lastPriceBatch: z.object({ id: z.string(), count: z.number().int(), appliedAt: z.string() }).nullable().optional(),
 });
 export type PanelMenuResponse = z.infer<typeof panelMenuResponseSchema>;
 
@@ -175,6 +185,13 @@ export const categoryUpdateSchema = z.object({
 });
 export type CategoryUpdateRequest = z.infer<typeof categoryUpdateSchema>;
 
+/** Ürünün alerjenleri; tekrarlar atılır. */
+const allergensField = z
+  .array(allergenSchema)
+  .max(20)
+  .transform((v) => [...new Set(v)])
+  .nullable();
+
 export const productCreateSchema = z.object({
   categoryId: idSchema,
   name: nameField(MENU_LIMITS.productName, 'Ürün adı'),
@@ -182,6 +199,7 @@ export const productCreateSchema = z.object({
   priceKurus: priceField,
   imageUrl: imageUrlField.optional(),
   isActive: z.boolean().optional(),
+  allergens: allergensField.optional(),
   waRestricted: z.boolean().optional(),
   /** Anahtar kelime eşleşen ürünü bayraksız eklemenin sebebi (00 §9 "Kırmızı çizgi korumaları" madde 4; audit). */
   waRestrictedReason: z.string().trim().max(200).optional(),
@@ -196,6 +214,7 @@ export const productUpdateSchema = z.object({
   priceKurus: priceField.optional(),
   imageUrl: imageUrlField.optional(),
   isActive: z.boolean().optional(),
+  allergens: allergensField.optional(),
   waRestricted: z.boolean().optional(),
   /** Bayrak kaldırılırken sebep (audit, 04 §6.8). */
   waRestrictedReason: z.string().trim().max(200).optional(),
@@ -226,11 +245,15 @@ const deltaField = z
   .min(-MENU_LIMITS.maxOptionDeltaKurus)
   .max(MENU_LIMITS.maxOptionDeltaKurus);
 
+/** Alkol/tütün kelimesine uyan seçeneği satışa açmanın sebebi (denetim kaydına yazılır). */
+const optionReasonField = z.string().trim().max(200).optional();
+
 export const optionInputSchema = z.object({
   id: idSchema.optional(),
   name: nameField(MENU_LIMITS.optionName, 'Seçenek adı'),
   priceDeltaKurus: deltaField.default(0),
   isActive: z.boolean().optional(),
+  waRestrictedReason: optionReasonField,
 });
 export type OptionInput = z.input<typeof optionInputSchema>;
 
@@ -265,6 +288,7 @@ export const optionCreateSchema = z.object({
   name: nameField(MENU_LIMITS.optionName, 'Seçenek adı'),
   priceDeltaKurus: deltaField.default(0),
   isActive: z.boolean().optional(),
+  waRestrictedReason: optionReasonField,
 });
 export type OptionCreateRequest = z.input<typeof optionCreateSchema>;
 
@@ -272,6 +296,7 @@ export const optionUpdateSchema = z.object({
   name: nameField(MENU_LIMITS.optionName, 'Seçenek adı').optional(),
   priceDeltaKurus: deltaField.optional(),
   isActive: z.boolean().optional(),
+  waRestrictedReason: optionReasonField,
 });
 export type OptionUpdateRequest = z.infer<typeof optionUpdateSchema>;
 
@@ -326,6 +351,8 @@ export type BulkPriceResponse = z.infer<typeof bulkPriceResponseSchema>;
 export const bulkPriceRevertResponseSchema = z.object({
   ok: z.literal(true),
   restoredCount: z.number().int(),
+  /** Toplu işlemden sonra elle değiştirildiği için dokunulmayan ürün sayısı. */
+  skippedCount: z.number().int().optional(),
 });
 export type BulkPriceRevertResponse = z.infer<typeof bulkPriceRevertResponseSchema>;
 
@@ -393,8 +420,12 @@ export type UploadResponse = z.infer<typeof uploadResponseSchema>;
 // ---------------------------------------------------------------------------
 // "WhatsApp'ta satılamaz" önerisi (04 §6.8)
 
-/** Aksansız, küçük harf tam kelimeler. */
-const RESTRICTED_KEYWORDS = new Set([
+/**
+ * Aksansız, küçük harf tam kelimeler. Çekimli hâller AÇIK yazılır; önek eşleştirmesi yoktur ("biraz", "rakip", "birasız"
+ * ve "Efes döner" yanlış yakalanırdı). Listeyi değiştirirseniz var olan seçenekler için yeni bir tarama göçü gerekir
+ * (migrations/0936_option_restriction_scan.sql bu listeyle birebir aynıdır; test denetler).
+ */
+export const RESTRICTED_KEYWORDS: ReadonlySet<string> = new Set([
   'bira',
   'biralar',
   'raki',
@@ -416,6 +447,39 @@ const RESTRICTED_KEYWORDS = new Set([
   'lpg',
   'ilac',
   'ilaclar',
+  // Çekimli hâller
+  'birasi',
+  'biralari',
+  'rakisi',
+  'rakilar',
+  'sarabi',
+  'saraplari',
+  'viskisi',
+  'viskiler',
+  'votkasi',
+  'likoru',
+  'likorler',
+  'tekilasi',
+  'sigarasi',
+  'sigaralari',
+  'tutunu',
+  'purosu',
+  'purolar',
+  'nargilesi',
+  'nargileler',
+  // Yaygın içki adları ve markalar
+  'sampanya',
+  'sampanyasi',
+  'konyak',
+  'konyagi',
+  'vermut',
+  'kokteyl',
+  'kokteyli',
+  'kokteyller',
+  'tuborg',
+  'iqos',
+  'puff',
+  'efes',
 ]);
 
 function foldTr(value: string): string {
@@ -437,6 +501,20 @@ function foldTr(value: string): string {
 const FOOD_COMPOUND_NEXT: Readonly<Record<string, RegExp>> = {
   sigara: /^bore[gk]/,
   cin: /^(mutfa|usul|yemek|yemeg|erist|lokanta|tavug|sos|pilav|corba|salata|lahana)/,
+  kokteyl: /^sos/,
+  puff: /^(bore[gk]|pastry)/,
+};
+
+/** Anahtar kelimeden ÖNCEKİ kelime bunlardan biriyse içki değildir: "Alkolsüz kokteyl", "Meyve kokteyli", "Karides kokteyl". */
+const FOOD_COMPOUND_PREV: Readonly<Record<string, RegExp>> = {
+  kokteyl: /^(alkolsuz|meyve|karides)$/,
+  kokteyli: /^(alkolsuz|meyve|karides)$/,
+  kokteyller: /^alkolsuz$/,
+};
+
+/** Yalnız ardından bu kalıp gelirse sayılan kelimeler: "Efes Pilsen", "Efes 50 cl" biradır; "Efes Döner" işletme/yemek adıdır. */
+const REQUIRED_NEXT: Readonly<Record<string, RegExp>> = {
+  efes: /^(pilsen|malt|cl$|bira|\d)/,
 };
 
 /** Kategori adında hiç sayılmayan kelimeler: kategori "Çin Mutfağı" ya da yalnız "Çin" hemen her zaman mutfak adıdır. */
@@ -445,7 +523,12 @@ const CATEGORY_IGNORED_KEYWORDS: ReadonlySet<string> = new Set(['cin']);
 function restrictedWords(text: string, ignored?: ReadonlySet<string>): boolean {
   const words = foldTr(text).split(/[^a-z0-9]+/).filter(Boolean);
   return words.some(
-    (w, i) => RESTRICTED_KEYWORDS.has(w) && !ignored?.has(w) && !FOOD_COMPOUND_NEXT[w]?.test(words[i + 1] ?? ''),
+    (w, i) =>
+      RESTRICTED_KEYWORDS.has(w) &&
+      !ignored?.has(w) &&
+      !FOOD_COMPOUND_NEXT[w]?.test(words[i + 1] ?? '') &&
+      !FOOD_COMPOUND_PREV[w]?.test(words[i - 1] ?? '') &&
+      (REQUIRED_NEXT[w]?.test(words[i + 1] ?? '') ?? true),
   );
 }
 
@@ -501,11 +584,34 @@ export function resolveRestriction(input: RestrictionInput): RestrictionDecision
     return { ok: true, restricted: false, autoFlagged: false, overridden: true, reason };
   }
   const keyword = suggestRestricted(input.name, input.description) || suggestRestrictedCategory(input.categoryName);
-  if (keyword && input.textChanged) {
+  // Metin değişmeden yazılan sebep de kayda geçer: panelin "denetleyin" uyarısı böyle kapanır
+  if (keyword && (input.textChanged || hasReason)) {
     if (hasReason) return { ok: true, restricted: false, autoFlagged: false, overridden: true, reason };
     // Sebep yazılmış ama çok kısa: sessizce bayraklamak yerine sebebi iste
     if (reason !== null) return { ok: false, code: 'restriction_reason_required' };
     return { ok: true, restricted: true, autoFlagged: true, overridden: false, reason: null };
   }
   return { ok: true, restricted: false, autoFlagged: false, overridden: false, reason: null };
+}
+
+/**
+ * Seçenek bayrağının SUNUCU kararı ("İçecek: Efes Pilsen"). Bayrak yalnız addan doğar, elle konmaz:
+ *   - ad (ya da grup adı) değişmediyse önceki bayrak kalır; bayraklı seçenek ancak sebep yazılarak açılır
+ *   - ad değiştiyse yeniden bakılır: anahtar kelime varsa bayraklanır (sebep yazılırsa bayraksız kalır), yoksa kalkar
+ */
+export function resolveOptionRestriction(input: {
+  previous: boolean | undefined;
+  name: string;
+  groupName: string;
+  textChanged: boolean;
+  reason: string | null | undefined;
+}): RestrictionDecision {
+  const keyword = suggestRestricted(input.name) || suggestRestrictedCategory(input.groupName);
+  const flagged = input.textChanged ? keyword : input.previous === true;
+  const none = { ok: true as const, autoFlagged: false, overridden: false, reason: null };
+  if (!flagged) return { ...none, restricted: false };
+  const reason = input.reason?.trim() ? input.reason.trim() : null;
+  if (reason === null) return { ...none, restricted: true, autoFlagged: input.previous !== true };
+  if (reason.length < RESTRICTION_REASON_MIN) return { ok: false, code: 'restriction_reason_required' };
+  return { ok: true, restricted: false, autoFlagged: false, overridden: true, reason };
 }

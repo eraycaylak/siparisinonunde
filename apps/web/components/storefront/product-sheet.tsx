@@ -6,7 +6,8 @@ import { ResponsiveImage } from '@/components/common/responsive-image';
 import { Alert } from '@/components/ui/alert';
 import { Sheet } from '@/components/ui/sheet';
 import { cn } from '@/lib/cn';
-import { formatMoney } from '@/lib/format';
+import { formatMoney, formatPhone } from '@/lib/format';
+import { ALLERGEN_LABELS } from '@siparis/core/enums';
 import { formatDelta } from './format';
 import {
   NOTE_MAX,
@@ -21,6 +22,7 @@ import {
   type StoreProduct,
 } from './menu-logic';
 import { QuantityStepper } from './quantity-stepper';
+import { useBackToClose } from './use-back-to-close';
 
 export interface ProductSheetProps {
   product: StoreProduct | null;
@@ -29,11 +31,13 @@ export interface ProductSheetProps {
   canOrder: boolean;
   /** Kapalıyken gösterilecek metin ("Şu an kapalıyız · Yarın 10.00'da açılıyor"). */
   closedText: string | null;
+  businessPhone: string | null;
   onAdd: (input: { product: StoreProduct; optionIds: string[]; quantity: number; note: string; optionLabels: string[]; unitPriceKurus: number }) => void;
 }
 
 /** S-02 ürün detayı ve seçenekler (03 §4.2): tek seçim radyo, çoklu onay kutusu, min/max, adet, not, canlı tutar. */
-export function ProductSheet({ product, onClose, canOrder, closedText, onAdd }: ProductSheetProps) {
+export function ProductSheet({ product, onClose, canOrder, closedText, businessPhone, onAdd }: ProductSheetProps) {
+  useBackToClose(product !== null, onClose);
   return (
     <Sheet
       open={product !== null}
@@ -43,12 +47,42 @@ export function ProductSheet({ product, onClose, canOrder, closedText, onAdd }: 
       title={product?.name ?? ''}
       size="md"
     >
-      {product ? <ProductSheetBody key={product.id} product={product} canOrder={canOrder} closedText={closedText} onAdd={onAdd} /> : null}
+      {product ? <ProductSheetBody key={product.id} product={product} canOrder={canOrder} closedText={closedText} businessPhone={businessPhone} onAdd={onAdd} /> : null}
     </Sheet>
   );
 }
 
-function ProductSheetBody({ product, canOrder, closedText, onAdd }: Omit<ProductSheetProps, 'product' | 'onClose'> & { product: StoreProduct }) {
+/**
+ * Alerjen bilgisi (08 §4.6). Bildirilmemiş ürün ASLA "alerjen yok" diye gösterilmez: null ile "içermez" beyanı ([]) ayrı
+ * yazılır.
+ */
+export function AllergenInfo({ allergens, businessPhone }: { allergens: StoreProduct['allergens']; businessPhone: string | null }) {
+  if (allergens?.length) {
+    return (
+      <p className="text-sm text-fg">
+        <span className="font-semibold">Alerjenler:</span> {allergens.map((a) => ALLERGEN_LABELS[a]).join(', ')}
+      </p>
+    );
+  }
+  if (allergens) return <p className="text-sm text-fg-muted">İşletmenin beyanı: alerjen içermez.</p>;
+  return (
+    <p className="text-sm text-fg-muted">
+      Alerjen bilgisi girilmemiş; alerjiniz varsa işletmeyi arayın
+      {businessPhone ? (
+        <>
+          :{' '}
+          <a href={`tel:${businessPhone}`} className="font-semibold underline underline-offset-4">
+            {formatPhone(businessPhone)}
+          </a>
+        </>
+      ) : (
+        '.'
+      )}
+    </p>
+  );
+}
+
+function ProductSheetBody({ product, canOrder, closedText, businessPhone, onAdd }: Omit<ProductSheetProps, 'product' | 'onClose'> & { product: StoreProduct }) {
   const [selected, setSelected] = useState<Map<string, string[]>>(() => new Map());
   const [quantity, setQuantity] = useState(1);
   const [note, setNote] = useState('');
@@ -106,6 +140,7 @@ function ProductSheetBody({ product, canOrder, closedText, onAdd }: Omit<Product
       <div className="flex flex-col gap-1">
         {product.description ? <p className="text-base text-fg-muted">{product.description}</p> : null}
         <p className="text-lg font-bold text-[var(--brand-strong)] tabular-nums">{formatMoney(product.priceKurus)}</p>
+        <AllergenInfo allergens={product.allergens} businessPhone={businessPhone} />
       </div>
 
       {product.soldOut ? (

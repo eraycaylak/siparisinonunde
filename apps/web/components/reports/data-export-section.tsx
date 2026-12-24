@@ -20,7 +20,7 @@ import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, type RadioOption } from '@/components/ui/radio-group';
 import { Select, type SelectOption } from '@/components/ui/select';
-import { toIstanbulDateKey } from '@/lib/format';
+import { businessDateString } from '@siparis/core';
 import {
   CUSTOMER_EXPORT_IYS_WARNING,
   EXPORT_DEFAULT_DAYS,
@@ -75,10 +75,11 @@ export interface DataExportSectionProps {
    * bu yüzden kutu hiç gösterilmez (05 A-09).
    */
   supportSession?: boolean;
+  /** Bugünün iş günü (useBusinessDay); verilmezse varsayılan sınırla hesaplanır. */
+  today?: string;
 }
 
-export function DataExportSection({ supportSession = false }: DataExportSectionProps) {
-  const today = toIstanbulDateKey(new Date());
+export function DataExportSection({ supportSession = false, today = businessDateString(new Date()) }: DataExportSectionProps) {
   const [kind, setKind] = useState<ExportKind>('orders');
   const [format, setFormat] = useState<ExportFormat>('csv');
   const [from, setFrom] = useState(() => addDays(today, -(EXPORT_DEFAULT_DAYS - 1)));

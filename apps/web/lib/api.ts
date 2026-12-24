@@ -100,6 +100,10 @@ export interface ApiFetchOptions {
   /** Sunucu tarafında (SSR) çerez iletmek için. */
   cookie?: string;
   cache?: RequestCache;
+  /** Yanıt (gövdesiyle) bu sürede gelmezse istek kesilir ve `network_error` döner: asılı kalan bağlantı ekranı kilitlemez. */
+  timeoutMs?: number;
+  /** Sayfa kapanırken de tamamlansın (tarayıcı isteği sürdürür). */
+  keepalive?: boolean;
 }
 
 function isRawBody(body: unknown): body is BodyInit {
@@ -117,7 +121,31 @@ function isRawBody(body: unknown): body is BodyInit {
  * Çerezler her zaman gönderilir (credentials: 'include').
  */
 export async function apiFetch<T = unknown>(path: string, options: ApiFetchOptions = {}): Promise<T> {
-  const { method = options.body !== undefined ? 'POST' : 'GET', body, signal, query, cookie, cache } = options;
+  const { timeoutMs, signal } = options;
+  if (!timeoutMs) return request<T>(path, options);
+  // AbortSignal.any eski telefonlarda yok: iki kaynak tek denetleyicide birleşir
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, timeoutMs);
+  const forward = () => ctrl.abort();
+  if (signal?.aborted) forward();
+  signal?.addEventListener('abort', forward);
+  try {
+    return await request<T>(path, { ...options, signal: ctrl.signal });
+  } catch (err) {
+    if (timedOut && !signal?.aborted) throw new ApiError(0, 'network_error', STATUS_MESSAGES[0] as string);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', forward);
+  }
+}
+
+async function request<T>(path: string, options: ApiFetchOptions): Promise<T> {
+  const { method = options.body !== undefined ? 'POST' : 'GET', body, signal, query, cookie, cache, keepalive } = options;
   const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
   let payload: BodyInit | undefined;
   if (body !== undefined && body !== null) {
@@ -140,6 +168,7 @@ export async function apiFetch<T = unknown>(path: string, options: ApiFetchOptio
       signal,
       credentials: 'include',
       cache: cache ?? 'no-store',
+      ...(keepalive ? { keepalive } : {}),
     });
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') throw err;
@@ -154,7 +183,8 @@ export async function apiFetch<T = unknown>(path: string, options: ApiFetchOptio
   if (isJson) {
     try {
       data = await res.json();
-    } catch {
+    } catch (err) {
+      if (signal?.aborted) throw err;
       data = undefined;
     }
   } else if (!res.ok) {
@@ -233,12 +263,12 @@ export function createQueryClient(options: { onQueryError?: (error: unknown, que
 export function useApiQuery<T>(
   key: QueryKey,
   path: string | null,
-  options: Omit<UseQueryOptions<T, ApiError, T, QueryKey>, 'queryKey' | 'queryFn'> & { query?: QueryParams } = {},
+  options: Omit<UseQueryOptions<T, ApiError, T, QueryKey>, 'queryKey' | 'queryFn'> & { query?: QueryParams; timeoutMs?: number } = {},
 ) {
-  const { query, enabled, ...rest } = options;
+  const { query, timeoutMs, enabled, ...rest } = options;
   return useQuery<T, ApiError, T, QueryKey>({
     queryKey: key,
-    queryFn: ({ signal }) => apiFetch<T>(path as string, { signal, query }),
+    queryFn: ({ signal }) => apiFetch<T>(path as string, { signal, query, timeoutMs }),
     enabled: path !== null && (enabled ?? true),
     ...rest,
   });

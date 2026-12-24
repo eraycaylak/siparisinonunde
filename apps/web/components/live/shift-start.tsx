@@ -8,6 +8,7 @@
 
 import { useState } from 'react';
 import { BellRing, CircleCheck, CircleX, Play, Volume2, Wifi } from 'lucide-react';
+import { UsersNoticeLink } from '@/components/common/users-notice-link';
 import { Button } from '@/components/ui';
 import { IosInstallPrompt } from '@/components/push/ios-install-steps';
 import { alarmSound, type ScreenWake } from './alarm-sound';
@@ -87,6 +88,9 @@ export function ShiftStart({
         <button type="button" onClick={onSkip} className="min-h-hit text-sm font-semibold text-fg-muted underline underline-offset-4">
           Sesi açmadan devam et
         </button>
+        <p className="text-sm text-fg-muted">
+          Tarayıcı bildirim izni sorabilir. <UsersNoticeLink />
+        </p>
       </div>
     </div>
   );

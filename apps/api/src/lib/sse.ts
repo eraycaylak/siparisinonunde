@@ -119,7 +119,7 @@ export function stripPrices(value: unknown): unknown {
   return value;
 }
 
-const PERSONAL_KEYS = new Set(['customerName', 'customerPhoneMasked', 'customerPhone', 'addressLine', 'directions', 'lat', 'lng', 'customer']);
+const PERSONAL_KEYS = new Set(['customerName', 'customerPhoneMasked', 'customerPhone', 'addressLine', 'directions', 'lat', 'lng', 'customer', 'internalNote']);
 
 /** Müşterinin adı/telefonu/adresi/konumu alanlarını derinlemesine null'lar — mutfak projeksiyonu (04 §4.14). */
 export function scrubPersonal(value: unknown): unknown {
@@ -165,6 +165,25 @@ export interface OpenBranchStreamOptions {
   role: TenantRole;
   lastEventId: number | null;
   pingMs?: number;
+  /** Oturumun bitişi: akış bu anda kapanır (destek oturumu 30 dk'yı açık sekmeyle aşamaz). */
+  expiresAt?: Date;
+  /**
+   * Yetki hâlâ geçerli mi; akış açıkken en geç `revalidateMs`'te bir sorulur, false dönerse akış kapanır. İstemci yeniden
+   * bağlanır: yetkisi kalktıysa 401/403 alır, değiştiyse yeni rolüyle açar. Hata fırlatırsa akış KAPANMAZ, sonraki turda sorulur.
+   */
+  revalidate?: () => Promise<boolean>;
+  revalidateMs?: number;
+  /** Role göre süzülmüş olaya son işlem (destek görünümünde kişisel veri maskesi). */
+  project?: (data: unknown) => unknown;
+}
+
+/** Açık akışta yetki en geç bu aralıkla yeniden sorulur. */
+export const SSE_REVALIDATE_MS = 30_000;
+
+/** Canlılık olayı; sürümü de taşır (imaja gömülü olan önce: APP_VERSION etiketi yayın sırasında imajdan farklı olabilir). */
+export function pingEvent(now = new Date()): string {
+  const version = process.env.IMAGE_VERSION || process.env.APP_VERSION;
+  return formatSseEvent({ type: 'ping', data: { at: now.toISOString(), ...(version ? { version } : {}) } });
 }
 
 /**
@@ -207,7 +226,7 @@ export async function openBranchStream(request: FastifyRequest, reply: FastifyRe
         for (const row of rows) {
           lastSeq = row.seq;
           const data = projectEventForRole(row.type, row.payload, role);
-          if (data !== null) write(formatSseEvent({ id: row.seq, type: row.type, data }));
+          if (data !== null) write(formatSseEvent({ id: row.seq, type: row.type, data: opts.project ? opts.project(data) : data }));
         }
         if (rows.length === 500) again = true;
       } while (again && !closed);
@@ -222,12 +241,36 @@ export async function openBranchStream(request: FastifyRequest, reply: FastifyRe
     if (seq > lastSeq) void drain();
   });
   const untrack = hub.trackStream(res);
-  const ping = setInterval(() => write(formatSseEvent({ type: 'ping', data: { at: new Date().toISOString() } })), opts.pingMs ?? SSE_PING_INTERVAL_MS);
+  const ping = setInterval(() => write(pingEvent()), opts.pingMs ?? SSE_PING_INTERVAL_MS);
+
+  // Yetki yalnız bağlantı açılırken denetlenseydi çıkarılan personelin açık sekmesi siparişleri izlemeyi sürdürürdü
+  let checking = false;
+  const checkAccess = async () => {
+    if (closed || checking) return;
+    checking = true;
+    try {
+      const expired = opts.expiresAt != null && opts.expiresAt.getTime() <= Date.now();
+      if (expired || (opts.revalidate && !(await opts.revalidate()))) {
+        cleanup();
+        res.end();
+      }
+    } catch (err) {
+      request.log.warn({ err }, 'SSE yetkisi doğrulanamadı');
+    } finally {
+      checking = false;
+    }
+  };
+  const recheck = setInterval(() => void checkAccess(), opts.revalidateMs ?? SSE_REVALIDATE_MS);
+  const untilExpiry = opts.expiresAt ? opts.expiresAt.getTime() - Date.now() : null;
+  // Uzak bitişler (30 günlük oturum) düzenli denetimde yakalanır; setTimeout zaten 24 günden uzun süreyi tutamaz
+  const expiry = untilExpiry != null && untilExpiry < 24 * 3600_000 ? setTimeout(() => void checkAccess(), Math.max(0, untilExpiry) + 50) : null;
 
   const cleanup = () => {
     if (closed) return;
     closed = true;
     clearInterval(ping);
+    clearInterval(recheck);
+    if (expiry) clearTimeout(expiry);
     unsubscribe();
     untrack();
   };

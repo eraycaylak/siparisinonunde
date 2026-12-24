@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { quoteCart, type PricingProduct } from '../src/pricing';
-import { RESTRICTION_REASON_MIN, resolveRestriction, suggestRestricted, suggestRestrictedCategory, type RestrictionInput } from '../src/menu/contracts';
+import { RESTRICTION_REASON_MIN, resolveOptionRestriction, resolveRestriction, suggestRestricted, suggestRestrictedCategory, type RestrictionInput } from '../src/menu/contracts';
 
 /** Listeden çıkarılamayacak alkol ve tütün kelimeleri (aksanlı/büyük harfli yazımlarıyla). */
 const LOCKED_WORDS = [
@@ -135,6 +135,7 @@ describe('resolveRestriction: sunucu kararı', () => {
   it('mevcut bayraksız ürün: metin değişmediyse yeniden bayraklanmaz, değiştiyse bayraklanır', () => {
     const prev = { ...base, previous: false, name: 'Çin Böreği' };
     expect(resolveRestriction({ ...prev, textChanged: false })).toMatchObject({ ok: true, restricted: false, autoFlagged: false });
+    expect(resolveRestriction({ ...prev, textChanged: false, reason: 'Börek' })).toMatchObject({ ok: true, restricted: false, overridden: true });
     expect(resolveRestriction({ ...prev, name: 'Rakı tabağı', textChanged: true })).toMatchObject({ ok: true, restricted: true, autoFlagged: true });
   });
 });
@@ -148,5 +149,47 @@ describe('fiyatlama bayraklı ürünü satmaz', () => {
     );
     expect(quote.ok).toBe(false);
     expect(quote.problems.map((p) => p.code)).toContain('restricted_item');
+  });
+
+  it('restricted_item: satılabilir üründe bayraklı seçenek fiyatlanmaz', () => {
+    const products: PricingProduct[] = [
+      {
+        id: 'p-menu',
+        name: 'Balık menü',
+        priceKurus: 30000,
+        optionGroups: [{ id: 'g', name: 'İçecek', minSelect: 1, maxSelect: 1, options: [{ id: 'o-bira', name: 'Bira', priceDeltaKurus: 15000, waRestricted: true }, { id: 'o-ayran', name: 'Ayran', priceDeltaKurus: 0 }] }],
+      },
+    ];
+    const quote = (optionId: string) => quoteCart({ fulfillmentType: 'pickup', items: [{ productId: 'p-menu', quantity: 1, optionIds: [optionId] }] }, { products });
+    expect(quote('o-bira').ok).toBe(false);
+    expect(quote('o-bira').problems).toContainEqual(expect.objectContaining({ code: 'restricted_item', optionId: 'o-bira', message: 'Bira online sipariş ile satılamaz.' }));
+    expect(quote('o-ayran').ok).toBe(true);
+  });
+});
+
+describe('ekli ve yaygın adlar (önek eşleştirmesi olmadan)', () => {
+  it.each(['Ev Şarabı', 'Fıçı birası', 'Yeni Rakısı', 'Sigarası', 'Efes Pilsen 50 cl', 'Efes 50cl', 'EFES MALT', 'Tuborg Gold', 'Şampanya', 'Konyak', 'Kokteyl', 'İçki Kokteyli', 'IQOS', 'Puff bar', 'Viskisi', 'Likörü'])(
+    '%s yakalanır',
+    (name) => expect(suggestRestricted(name)).toBe(true),
+  );
+  it.each(['Biraz acılı', 'Rakip menü', 'Efes Döner', 'Efes', 'Birasız sos', 'Alkolsüz kokteyl', 'Meyve Kokteyli', 'Karides kokteyl', 'Kokteyl sosis', 'Puf böreği', 'Purosa', 'Sarma', 'İlaçsız elma'])(
+    '%s yakalanmaz',
+    (name) => expect(suggestRestricted(name)).toBe(false),
+  );
+});
+
+describe('resolveOptionRestriction: seçenek bayrağı addan doğar', () => {
+  const opt = { previous: undefined as boolean | undefined, name: 'Bira', groupName: 'İçecek', textChanged: true, reason: null as string | null };
+  it('yeni seçenek otomatik bayraklanır; sebeple açık kalır; kısa sebep hata', () => {
+    expect(resolveOptionRestriction(opt)).toMatchObject({ ok: true, restricted: true, autoFlagged: true });
+    expect(resolveOptionRestriction({ ...opt, reason: 'Alkolsüz ürün' })).toMatchObject({ restricted: false, overridden: true });
+    expect(resolveOptionRestriction({ ...opt, reason: 'x' })).toEqual({ ok: false, code: 'restriction_reason_required' });
+    expect(resolveOptionRestriction({ ...opt, name: '50 cl', groupName: 'Bira çeşitleri' })).toMatchObject({ restricted: true });
+  });
+  it('ad değişmediyse bayrak (ve verilmiş izin) korunur; ad düzelirse bayrak kalkar', () => {
+    expect(resolveOptionRestriction({ ...opt, previous: true, textChanged: false })).toMatchObject({ restricted: true, autoFlagged: false });
+    expect(resolveOptionRestriction({ ...opt, previous: false, textChanged: false })).toMatchObject({ restricted: false, overridden: false });
+    expect(resolveOptionRestriction({ ...opt, previous: true, name: 'Ayran' })).toMatchObject({ restricted: false, overridden: false });
+    expect(resolveOptionRestriction({ ...opt, previous: true, textChanged: false, reason: 'Alkolsüz' })).toMatchObject({ restricted: false, overridden: true });
   });
 });

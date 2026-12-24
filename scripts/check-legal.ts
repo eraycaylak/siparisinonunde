@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { legalVersionProblems } from '../packages/core/src/legal/versions';
 import { LEGAL_DOCUMENTS, LEGAL_DOCUMENT_VERSION, isDraftLegalVersion } from '../packages/core/src/enums';
 import { readLegalEntityEnv } from '../apps/web/lib/legal-entity-env';
 import { LEGAL_NAV, resolveLegalEntity } from '../apps/web/lib/site';
@@ -27,6 +28,8 @@ const PINNED_TEXT_DIGEST: Record<string, string> = {
   '2026-12-14': '9fd6f9df7dc0d0c13b01cd2e6bb5c7453d5c1bea66a98190ef8a7ec868ce541d',
   // Otonom işletme kabulü (docs/00 §12a m.12): Cloudflare hizmet e-postası iletimi, kayıt formunda parola yok, yayın onayı.
   '2026-12-24': '082cf4c634883559082c7a668194914c7199a6a215c746585d3912f0d4111dee',
+  // Panelden paket seçme ve iptal, veri silme takvimi, personel aydınlatması, siparişle saklanan sözleşme örneği (docs/08 §7.5).
+  '2026-12-25': 'b036e6258b8d20eb531fc6c9225ee4c8e4eafea61eb054f48af47edb6789c785',
 };
 
 /** Satır bazlı muafiyet işareti: aynı satırda ya da bir üst satırda geçerse o satır taranmaz. */
@@ -44,15 +47,15 @@ const FORBIDDEN: Array<{ id: string; re: RegExp; why: string; skip?: string[] }>
     why: 'köşeli parantezli yer tutucu metin',
     // İŞLETME künyesi eksikken gösterilen yer tutucular ürünün belgelenmiş davranışıdır (08 §4.7): vitrin bu
     // hâldeyken yayına alınmaz. Platform künyesi artık yapılandırmadan gelir, orada yer tutucu yoktur.
-    skip: ['apps/web/components/storefront/legal/store-legal-imprint.ts'],
+    skip: ['packages/core/src/legal/store-legal-imprint.ts'],
   },
 ];
 
 /** İçerik özetine giren yasal metin kaynakları (platformun ve işletmenin belgeleri). */
 const TEXT_SOURCES = [
   'apps/web/lib/site.ts',
-  'apps/web/components/storefront/legal/store-legal.ts',
-  'apps/web/components/storefront/legal/store-legal-imprint.ts',
+  'packages/core/src/legal/store-legal.ts',
+  'packages/core/src/legal/store-legal-imprint.ts',
   ...legalPageFiles(),
 ];
 
@@ -61,7 +64,11 @@ const TEXT_SOURCES = [
  * parantez kuralına takılır). Vitrin metinlerine basılan etiketler (künyede ve ön bilgilendirme/mesafeli satışta
  * "İşletme türü") ve vitrinin "İletişim" bölümündeki "Talep ve şikâyet" kutusu da metnin parçasıdır.
  */
-const DIGEST_ONLY_SOURCES = ['packages/core/src/settings/imprint.ts', 'apps/web/components/storefront/legal/store-legal-links.tsx'];
+const DIGEST_ONLY_SOURCES = [
+  'packages/core/src/legal/platform.ts',
+  'packages/core/src/settings/imprint.ts',
+  'apps/web/components/storefront/legal/store-legal-links.tsx',
+];
 
 /** Yer tutucu taraması: metin kaynakları + yalnız çizim yapan kabuklar (künye sayfası, yasal metin kabı). */
 const SCANNED = [...TEXT_SOURCES, 'apps/web/app/(marketing)/kunye/page.tsx', 'apps/web/components/marketing/legal-page.tsx'];
@@ -110,6 +117,7 @@ function checkVersion(): void {
   } else {
     notes.push(`Yasal metin sürümü yayınlanmış: ${LEGAL_DOCUMENT_VERSION}`);
   }
+  errors.push(...legalVersionProblems(LEGAL_DOCUMENT_VERSION));
   if (!(LEGAL_DOCUMENTS as readonly string[]).includes('dpa')) errors.push('LEGAL_DOCUMENTS içinde "dpa" yok: DPA kabul kaydı yazılamaz.');
 }
 
@@ -158,8 +166,8 @@ function checkDigest(): void {
   }
   if (pinned !== digest) {
     errors.push(
-      `Yasal metin değişmiş ama sürüm aynı kalmış (08 §7.5: yayınlanmış sürüm değiştirilemez). Yeni bir sürüm yazın ` +
-        `ya da bu sürümün özetini güncelleyin. Beklenen: ${pinned} · Bulunan: ${digest}`,
+      `Yasal metin değişmiş ama sürüm aynı kalmış (08 §7.5: yayınlanmış sürüm değiştirilemez). Yeni sürüm anahtarı açın; ` +
+        `yalnız bu sürüm HENÜZ canlıya çıkmadıysa özetini güncelleyin. Beklenen: ${pinned} · Bulunan: ${digest}`,
     );
     return;
   }

@@ -1,16 +1,18 @@
 // Panel DPA bandının kararı ve admin rozeti (00 §9 "DPA kabul kaydı").
 
 import { describe, expect, it } from 'vitest';
-import type { DpaStatus } from '@siparis/core';
+import type { PanelDpaStatusResponse } from '@siparis/core';
 import { dpaAdminBadge, dpaBandModel } from './dpa-band';
 
-const base: DpaStatus = {
+const base: PanelDpaStatusResponse = {
   currentVersion: '2026-12-11-taslak',
   accepted: false,
   acceptedVersion: null,
   acceptedAt: null,
   acceptedByName: null,
   textDigest: null,
+  canAccept: true,
+  upcoming: null,
 };
 
 describe('dpaBandModel', () => {

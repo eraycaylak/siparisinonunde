@@ -2,11 +2,13 @@
 // kodda yer tutucu metin bulunmaz (08 §4.7; denetim B1, B12). Eksik değer uydurulmaz, açıkça "eksik yapılandırma"
 // durumu oluşur ve `scripts/check-legal.ts` dağıtımı durdurur.
 
-import { LEGAL_DOCUMENT_VERSION, type LegalEntityKind, isDraftLegalVersion, legalEntityKindOf } from '@siparis/core/enums';
+import { PLATFORM_DOMAIN, PLATFORM_NAME } from '@siparis/core/legal/platform';
+import { LEGAL_DOCUMENT_VERSION, type LegalEntityKind, type WaMode, isDraftLegalVersion, legalEntityKindOf } from '@siparis/core/enums';
+import { DEFAULT_WA_MODE } from '@siparis/core/plans';
 
-export const SITE_NAME = 'Yemek Gelsin';
+export const SITE_NAME = PLATFORM_NAME;
 /** Alan adı (00 §12a madde 9). */
-export const SITE_DOMAIN = 'yemekgelsin.net';
+export const SITE_DOMAIN = PLATFORM_DOMAIN;
 /**
  * Platformun marka e-postası (00 §12a madde 9): künye, yasal metinler ve KVKK başvuru adresi. Posta kutusunun gerçekten
  * açık olması canlıya çıkış ön koşuludur (KVKK m.13: 30 günlük cevap süresi, 15 §12). Künyede gösterilen adres
@@ -14,6 +16,25 @@ export const SITE_DOMAIN = 'yemekgelsin.net';
  */
 export const SUPPORT_EMAIL = 'destek@yemekgelsin.net';
 export const SITE_TAGLINE = 'Keşif pazaryerinde, sadakat sende.';
+
+/**
+ * Yeni açılan hesabın WhatsApp'ı nasıl çalışır: yasal ve tanıtım metinlerinin TEK cümlesi. Kaydın yazdığı moda bağlıdır
+ * (`DEFAULT_WA_MODE`, apps/api/src/routes/auth.ts): mod değişirse bütün metinler birlikte değişir.
+ */
+const WA_TEXTS: Record<WaMode, { start: string; processors: string }> = {
+  shared: {
+    start: `Bugün yeni açılan hesaplar ortak ${SITE_NAME} WhatsApp numarasıyla başlar`,
+    processors: 'bu kanalda Meta ve WhatsApp iş çözümü sağlayıcısı (Twilio ya da 360dialog) alt işleyendir',
+  },
+  own: {
+    start: 'Bugün yeni açılan hesaplar işletmenin kendi WhatsApp numarasıyla başlar',
+    processors: 'bu kanalda WhatsApp hesabı işletmenindir ve ilişki işletme ile Meta arasındadır',
+  },
+};
+const waMode: WaMode = DEFAULT_WA_MODE;
+const waDefault = WA_TEXTS[waMode];
+export const WA_DEFAULT_TEXT = `${waDefault.start}.`;
+export const WA_DEFAULT_NOTICE = `${waDefault.start}; ${waDefault.processors}.`;
 
 /**
  * Marka kırmızısı (logodan örneklendi; app/globals.css --brand-red ile aynı, 12 §3.2). CSS token'ı kullanılamayan yerler
@@ -271,6 +292,7 @@ export const LEGAL_NAV = [
   { href: '/yasal/kullanim-kosullari', label: 'Kullanım koşulları' },
   { href: '/yasal/gizlilik', label: 'Gizlilik politikası' },
   { href: '/yasal/kvkk-aydinlatma', label: 'KVKK aydınlatma metni' },
+  { href: '/yasal/panel-kullanicilari', label: 'Personel ve kurye aydınlatması' },
   { href: '/yasal/cerez', label: 'Çerez politikası' },
   { href: '/yasal/mesafeli-satis-sablonu', label: 'Mesafeli satış şablonu' },
   { href: '/yasal/dpa', label: 'Veri işleme sözleşmesi' },

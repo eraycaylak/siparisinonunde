@@ -47,7 +47,10 @@ export function normalizePhone(input: string | null | undefined, opts: Normalize
   if (!digits) return null;
 
   const tr = trFromDigits(digits);
-  if (tr) {
+  // "+49 30 901820" 10 hanedir ama Türkiye sabit hattı değildir: "+" ile yazılan 90 dışı ülke kodu ulusal numara sayılmaz.
+  // Cep numarasında "+" yazım hatası ("+532…") hoş görülür.
+  const foreignLandline = tr !== null && trimmed.startsWith('+') && /^[1-9]/.test(digits) && !digits.startsWith(TR_CC) && !tr.startsWith(`+${TR_CC}5`);
+  if (tr && !foreignLandline) {
     if (opts.mobileOnly && !tr.startsWith(`+${TR_CC}5`)) return null;
     return tr;
   }
@@ -97,6 +100,18 @@ export function formatPhone(e164: string | null | undefined): string {
   if (!n.startsWith(`+${TR_CC}`)) return n;
   const d = n.slice(3);
   return `0${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6, 8)} ${d.slice(8, 10)}`;
+}
+
+/** +905321234567 / 05321234567 → "0 (532) 123 45 67". Tanınmayan biçimi olduğu gibi döndürür. */
+export function formatPhoneGrouped(value: string | null | undefined): string {
+  if (!value) return '';
+  const digits = value.replace(/\D/g, '');
+  let local: string | null = null;
+  if (digits.length === 12 && digits.startsWith('90')) local = digits.slice(2);
+  else if (digits.length === 11 && digits.startsWith('0')) local = digits.slice(1);
+  else if (digits.length === 10) local = digits;
+  if (!local) return value;
+  return `0 (${local.slice(0, 3)}) ${local.slice(3, 6)} ${local.slice(6, 8)} ${local.slice(8, 10)}`;
 }
 
 /**

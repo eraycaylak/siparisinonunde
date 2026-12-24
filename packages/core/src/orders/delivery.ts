@@ -52,3 +52,17 @@ export function courierPaymentMethods(input: {
 export function courierCanChangePayment(orderPaymentMethod: PaymentMethod | string): boolean {
   return (COURIER_COLLECTED_PAYMENT_METHODS as readonly string[]).includes(orderPaymentMethod);
 }
+
+/** Bağlantı yokken biriken kurye bildirimi en çok bu kadar geriye yazılır. */
+export const COURIER_OCCURRED_AT_MAX_AGE_MS = 12 * 3600_000;
+
+/**
+ * Kuryenin düğmeye bastığı an (bağlantı yokken basılmış olabilir). Telefon saati güvenilir değildir: gelecekteki an şimdiye,
+ * önceki adımdan (`notBefore`) ya da 12 saatten eski an bu sınırlara çekilir. Verilmezse sunucu saati.
+ */
+export function clampOccurredAt(occurredAt: string | null | undefined, opts: { now: Date; notBefore?: Date | null }): Date {
+  const at = occurredAt ? Date.parse(occurredAt) : NaN;
+  if (Number.isNaN(at)) return opts.now;
+  const floor = Math.max(opts.now.getTime() - COURIER_OCCURRED_AT_MAX_AGE_MS, opts.notBefore?.getTime() ?? 0);
+  return new Date(Math.min(opts.now.getTime(), Math.max(at, floor)));
+}

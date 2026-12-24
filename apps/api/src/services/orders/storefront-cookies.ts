@@ -15,8 +15,9 @@ export { signCustomerCookie, verifyCustomerCookie };
 export const linkCookieName = (slug: string) => `sf_link_${slug}`;
 
 /**
- * "Bu cihazda hatırla" çerezi (sf_cust) yalnız telefonu doğrulanmış müşteriye verilir: sipariş geçerli bir menü
- * bağlantısıyla (Akış A) verilmiş ve bağlantının müşterisine yazılmış olmalı. Formda yazılan numara kanıt değildir.
+ * "Bu cihazda hatırla" çerezi (sf_cust), sipariş OLUŞTURMADA yalnız geçerli bir menü bağlantısının (Akış A) müşterisine
+ * verilir. Akış B'de formda yazılan numara kanıt değildir: seçim siparişte saklanır (`source_meta.rememberDevice`) ve
+ * çerez ancak SMS kodu eşleşince, doğrulanan numaranın müşterisi için yazılır (POST …/sms-verify).
  */
 export function rememberVerifiedDevice(
   reply: FastifyReply,

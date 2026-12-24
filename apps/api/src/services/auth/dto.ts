@@ -5,6 +5,7 @@ import { branches, memberships, tenants, users, type Database } from '@siparis/d
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Config } from '../../config';
 import type { AuthContext } from '../../types';
+import { listInvitations } from '../staff/invitations';
 import { isTotpEnabled, isTotpRequired } from './totp';
 
 type UserRow = typeof users.$inferSelect;
@@ -68,6 +69,8 @@ export async function loadTenantDto(db: Database, tenantId: string): Promise<Ten
 
 export async function buildMe(db: Database, auth: AuthContext, config: Pick<Config, 'ADMIN_TOTP_REQUIRED'>): Promise<MeResponse> {
   const tenant = auth.tenantId ? await loadTenantDto(db, auth.tenantId) : null;
+  // Davetler yalnız kişinin parolayla açtığı oturumda: kurye bağlantısını işletme de açabilir, destek görünümü yöneticinindir
+  const invitations = !auth.session.personal ? [] : await listInvitations(db, auth.user.id);
   const [totp] = await db
     .select({
       totpEnabledAt: users.totpEnabledAt,
@@ -83,6 +86,7 @@ export async function buildMe(db: Database, auth: AuthContext, config: Pick<Conf
     branchId: tenant ? auth.branchId : null,
     // Kurye oturumu yalnız açıldığı işletmeyi görür (hesabın diğer üyelikleri sızmaz)
     memberships: (await listMemberships(db, auth.user.id)).filter((m) => auth.session.kind !== 'courier' || m.tenantId === auth.session.tenantId),
+    ...(invitations.length ? { invitations } : {}),
     isPlatformAdmin: auth.isPlatformAdmin,
     totpEnabled: totp ? isTotpEnabled(totp) : false,
     ...(auth.session.kind === 'user' && totp ? { hasPassword: totp.hasPassword } : {}),

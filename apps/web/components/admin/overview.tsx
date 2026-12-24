@@ -7,13 +7,17 @@ import {
   Archive,
   Briefcase,
   Building2,
+  CalendarClock,
   Clock,
+  CreditCard,
   Inbox,
   Mail,
   MessageCircleWarning,
   RefreshCw,
   ShoppingBag,
+  Trash2,
   UserPlus,
+  UserX,
   type LucideIcon,
 } from 'lucide-react';
 import type { AdminOverview } from '@siparis/core/admin/contracts';
@@ -23,8 +27,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useApiQuery } from '@/lib/api';
-import { formatMoney, formatNumber, formatRelative, formatTime } from '@/lib/format';
-import { LIFECYCLE_STAGE_LABELS } from '@/lib/labels';
+import { formatDateLong, formatMoney, formatNumber, formatRelative, formatTime } from '@/lib/format';
+import { LIFECYCLE_STAGE_LABELS, PLAN_CODE_LABELS } from '@/lib/labels';
 import { LEAD_SOURCE_LABELS } from './admin-labels';
 import { QueryError, StatCard } from './common';
 
@@ -152,6 +156,57 @@ export function AdminOverviewScreen() {
               </ul>
             </CardContent>
           </Card>
+
+          <section aria-label="Abonelik işleri" className="grid items-start gap-4 lg:grid-cols-2">
+            <AlertList
+              title="Paket talepleri"
+              icon={CreditCard}
+              empty="Ödeme bekleyen talep yok."
+              items={o.billing.planRequests.map((r) => ({
+                key: r.tenantId,
+                href: `/admin/isletmeler/${r.tenantId}`,
+                title: `${r.tenantName} · ${PLAN_CODE_LABELS[r.planCode]}, ${formatMoney(r.grossKurus)}`,
+                meta: `${formatRelative(r.createdAt)} · ödeme bilgisini yazılı gönderin`,
+              }))}
+            />
+            <AlertList
+              title="Denemesi ve dönemi bitenler"
+              icon={CalendarClock}
+              empty="7 gün içinde biten deneme ya da dönem yok."
+              items={[...o.billing.periodsEnding.map((r) => ({ ...r, what: 'Ödenmiş dönem' })), ...o.billing.trialsEnding.map((r) => ({ ...r, what: 'Deneme' }))].map((r) => ({
+                key: `${r.what}:${r.tenantId}`,
+                href: `/admin/isletmeler/${r.tenantId}`,
+                title: `${r.tenantName} · ${LIFECYCLE_STAGE_LABELS[r.stage]}`,
+                meta: `${r.what} sonu: ${formatDateLong(r.endsAt)}`,
+              }))}
+            />
+            {o.billing.cancellations.length ? (
+              <AlertList
+                title="İptal isteyenler"
+                icon={UserX}
+                empty=""
+                items={o.billing.cancellations.map((r) => ({
+                  key: r.tenantId,
+                  href: `/admin/isletmeler/${r.tenantId}`,
+                  title: r.tenantName,
+                  meta: `Kapanış: ${formatDateLong(r.cancelAt)}`,
+                }))}
+              />
+            ) : null}
+            {o.billing.dataDeletions.length ? (
+              <AlertList
+                title={o.billing.deletionEnabled ? 'Verisi silinecekler' : 'Verisi silinecekler (silme kapalı)'}
+                icon={Trash2}
+                empty=""
+                items={o.billing.dataDeletions.map((r) => ({
+                  key: r.tenantId,
+                  href: `/admin/isletmeler/${r.tenantId}`,
+                  title: r.tenantName,
+                  meta: `${formatDateLong(r.deletionAt)} gününden sonra`,
+                }))}
+              />
+            ) : null}
+          </section>
 
           <div className="grid items-start gap-4 lg:grid-cols-2">
             <AlertList

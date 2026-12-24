@@ -200,15 +200,16 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
   {
     id: 'deneme',
     group: 'account',
-    title: 'Deneme süresi ve ücret',
+    title: 'Paket, ödeme ve iptal',
     intro: 'Deneme süresince ücret alınmaz ve kart bilgisi istenmez. Bittiğinde kendiliğinden ücret doğmaz.',
     steps: [
-      'Deneme bitmeden önce panelde uyarı görürsünüz.',
-      `Devam etmek için kayıtlı e-postanızdan ${SUPPORT_EMAIL} adresine hangi paketi istediğinizi yazın.`,
-      'Ücreti, dönemi ve ödeme yöntemini size yazılı bildiririz; siz onaylamadan ücret doğmaz. Panelde ödeme ekranı yoktur.',
+      'Ayarlar › Abonelik sayfasını açın.',
+      'Paketinizi ve ödeme dönemini seçin; tutarı ve yenileme kuralını okuyup onaylayın.',
+      'Ödeme bilgisini kayıtlı e-postanıza yazılı göndeririz. Paketiniz ödemeniz ulaşınca başlar.',
+      'Bırakmak isterseniz aynı sayfada “Aboneliği iptal et”e basın; ödediğiniz dönemin sonuna kadar hizmet sürer.',
     ],
-    notes: ['Paket seçmezseniz online sipariş alma durur; panel, sipariş geçmişi ve dışa aktarma açık kalır. Bilgileriniz 90 gün saklanır.'],
-    link: { href: '/fiyatlar', label: 'Paketleri gör' },
+    notes: ['Paket seçmezseniz online sipariş alma durur; panel, sipariş geçmişi ve dışa aktarma açık kalır. Bilgileriniz deneme bitiminden sonra 90 gün saklanır.'],
+    link: { href: '/panel/ayarlar/abonelik', label: 'Abonelik sayfasını aç' },
     roles: ['owner'],
   },
   {

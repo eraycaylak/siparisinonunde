@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import {
   LEGAL_ENTITY_KINDS,
+  allergenSchema,
   deliveryZoneKindSchema,
   fulfillmentTypeSchema,
   mealCardBrandSchema,
@@ -36,6 +37,8 @@ export const storeProductSchema = z.object({
   priceKurus: kurusSchema,
   imageUrl: z.string().nullable(),
   soldOut: z.boolean(),
+  /** null/yok = işletme bildirmedi ("alerjen yok" DEĞİL); [] = "alerjen içermez" beyanı. */
+  allergens: z.array(allergenSchema).nullable().optional(),
   optionGroups: z.array(storeOptionGroupSchema),
 });
 export type StoreProduct = z.infer<typeof storeProductSchema>;
@@ -162,6 +165,8 @@ export const storeSessionResponseSchema = z.object({
           name: z.string(),
           quantity: z.number().int(),
           optionIds: z.array(idSchema),
+          /** Seçeneklerden biri menüden tamamen silinmiş (kimliği yok): istemci "bazı seçenekler artık yok" der. */
+          optionsRemoved: z.boolean().optional(),
         }),
       ),
       totalKurus: kurusSchema,
@@ -240,8 +245,8 @@ export type QuoteResponse = z.infer<typeof quoteResponseSchema>;
 export const createOrderRequestSchema = quoteRequestSchema.extend({
   customerName: z.string().trim().min(2).max(80),
   /**
-   * Teslimat telefonu (03 §4.4): paket siparişte ve Akış B'de zorunlu. Akış A gel-al siparişinde boş bırakılabilir;
-   * sunucu WhatsApp bağlantısındaki müşterinin telefonunu kullanır.
+   * Teslimat telefonu (03 §4.4): Akış B'de zorunlu. Akış A'da boş bırakılabilir; sunucu WhatsApp bağlantısındaki
+   * müşterinin telefonunu kullanır (TR cep değilse yine istenir).
    */
   customerPhone: z.string().trim().min(10).max(20).optional(),
   addressLine: z.string().trim().max(300).optional(),
@@ -276,7 +281,8 @@ export const createOrderResponseSchema = z.object({
 });
 export type CreateOrderResponse = z.infer<typeof createOrderResponseSchema>;
 
-export const smsOtpRequestSchema = z.object({ phone: z.string().trim().min(10).max(20) });
+/** `phone` yoksa kod siparişte verilen numaraya gider (müşteri numarasını ikinci kez yazmaz, 03 §3.2.1). */
+export const smsOtpRequestSchema = z.object({ phone: z.string().trim().min(10).max(20).optional() });
 export type SmsOtpRequest = z.infer<typeof smsOtpRequestSchema>;
 
 export const smsVerifyRequestSchema = z.object({ code: z.string().trim().regex(/^\d{6}$/) });
@@ -300,6 +306,10 @@ export const trackResponseSchema = z.object({
         quantity: z.number().int(),
         options: z.array(z.string()),
         lineTotalKurus: kurusSchema,
+        /** "Aynısını sipariş ver" (03 §7.2): ürün ve seçenek kimlikleri; menüden silinmişse null / eksik. */
+        productId: idSchema.nullable().optional(),
+        optionIds: z.array(idSchema).optional(),
+        optionsRemoved: z.boolean().optional(),
       }),
     ),
     totals: z.object({

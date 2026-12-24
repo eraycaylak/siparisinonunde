@@ -46,6 +46,8 @@ export const ADMIN_PERMISSIONS = {
   'whatsapp:setup': ['platform_owner'],
   /** "SMS (Netgsm) kurulumu": başlık ve bakiye denetimi, yöneticinin kendi numarasına deneme (docs/18 §2). Yalnız platform sahibi. */
   'sms:setup': ['platform_owner'],
+  /** Kritik uyarıların gittiği yer ve yöneticinin kendi adresini doğrulaması (docs/18 §5). Yalnız platform sahibi. */
+  'ops_alerts:setup': ['platform_owner'],
   /** A-11 DLQ görüntüleme (SA okuma). */
   'jobs:read': ['platform_owner', 'platform_admin', 'support_agent'],
   /** A-11 yeniden işleme. */

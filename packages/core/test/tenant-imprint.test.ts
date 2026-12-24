@@ -17,6 +17,7 @@ import {
   isSafeHttpsUrl,
   parseEtbisVerification,
   tenantImprintMissing,
+  tenantImprintWarnings,
   type TenantImprintFields,
 } from '../src/settings/imprint';
 
@@ -125,7 +126,6 @@ describe('künye tamlığı (Kapı 1 ölçütü)', () => {
     email: 'a@b.test',
     address: 'Lise Cd. 1',
     mersisNo: '0123456789012345',
-    kepAddress: 'a@hs01.kep.tr',
     professionalChamber: 'Yozgat TSO',
   };
 
@@ -147,7 +147,6 @@ describe('künye tamlığı (Kapı 1 ölçütü)', () => {
       email: null,
       address: null,
       mersisNo: null,
-      kepAddress: null,
       professionalChamber: null,
     };
     expect(tenantImprintMissing(empty)).toEqual([
@@ -156,10 +155,14 @@ describe('künye tamlığı (Kapı 1 ölçütü)', () => {
       'VKN/TCKN',
       'Telefon',
       'E-posta',
-      'KEP adresi',
       'Meslek odası',
       'Adres',
     ]);
+  });
+
+  it('KEP eksiği yayını durdurmaz, ayrı uyarıdır', () => {
+    expect(tenantImprintWarnings({ kepAddress: ' ' })).toEqual([expect.stringMatching(/KEP.*yasal olarak zorunludur.*yayını durdurmaz/)]);
+    expect(tenantImprintWarnings({ kepAddress: 'a@hs01.kep.tr' })).toEqual([]);
   });
 
   it('künye adresi yoksa şube adresi yeter; boşluk dolu sayılmaz', () => {

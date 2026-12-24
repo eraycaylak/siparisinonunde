@@ -45,12 +45,12 @@ describe.each(all)('%s', (_name, mail) => {
     expect(Buffer.byteLength(mail.html)).toBeLessThan(90_000);
   });
 
-  it('bağlantılar yalnız kendi alan adımızda /panel, /s/, /q/ ya da destek adresi; izleme yok', () => {
+  it('bağlantılar yalnız kendi alan adımızda /panel, /s/, /q/, /yasal/ ya da destek adresi; izleme yok', () => {
     const hrefs = [...mail.html.matchAll(/href="([^"]*)"/g)].map((m) => unescape(m[1]!));
     expect(hrefs.length).toBeGreaterThan(1);
     for (const h of hrefs) {
       if (h.startsWith('mailto:')) expect(h).toMatch(/^mailto:destek@yemekgelsin\.net(\?subject=[^&]+)?$/);
-      else expect(h).toMatch(/^https:\/\/yemekgelsin\.net\/(panel($|\/)|s\/|q\/)/);
+      else expect(h).toMatch(/^https:\/\/yemekgelsin\.net\/(panel($|\/)|s\/|q\/|yasal\/)/);
     }
     // Tek görsel: alıcıya özel parametre taşımayan sabit işaret (açılma izlenemez)
     expect([...mail.html.matchAll(/src="([^"]*)"/g)].map((m) => m[1])).toEqual([`${BASE}/brand/icon-192.png`]);
@@ -133,7 +133,7 @@ describe('içerik', () => {
     expect(m.subject).toBe('Yemek Gelsin hesabınız açıldı: parolanızı belirleyin');
     expect(m.text).toContain('Giriş adresi: https://yemekgelsin.net/panel/giris');
     expect(m.text).toContain('Kullanıcı adınız: eray.usta@ornek.com');
-    expect(m.text).toContain('Parolanı belirle:\nhttps://yemekgelsin.net/panel/parola?t=');
+    expect(m.text).toContain('Parolanızı belirleyin:\nhttps://yemekgelsin.net/panel/parola?t=');
     expect(m.text).toContain('27 Aralık 2026 Pazar, saat 12.30');
     expect(m.text).toContain('Deneme süreniz: 7 Ocak 2027 Perşembe gününe kadar');
     for (const s of ['1. Parolanızı belirleyin', '2. İşletme bilgilerinizi girin', '3. Menünüzü', '7. ETBİS', '8. Kontrol edip yayın onayı verin']) expect(m.text).toContain(s);
@@ -157,10 +157,31 @@ describe('içerik', () => {
   it('hatırlatma yalnız EKSİK adımları ve eksik alanın kaynağını yazar; tek iş onaysa öyle söyler', () => {
     const m = get('setup_reminder');
     expect(m.subject).toBe('Kurulumda kalan 3 adım');
-    expect(m.text).toContain('Eksik: KEP adresi, Meslek odası');
+    expect(m.text).toContain('Eksik: E-posta, Meslek odası');
     expect(m.text).toContain('yetkili bir KEP hizmet sağlayıcısından');
     expect(m.text).not.toMatch(/Vergi levhası:|MERSİS numarası|Menünüzü ve fiyatlarınızı ekleyin|Çalışma saatlerinizi kontrol/);
     expect(get('setup_reminder_onay').text).toContain('Yalnız yayın onayınız kaldı');
+  });
+
+  it('hatırlatma KEP eksiğini yayını bekletmeyen, işletmeye ait yükümlülük olarak yazar; KEP varsa hiç yazmaz', () => {
+    const t = get('setup_reminder_onay').text;
+    expect(t).toContain('KEP adresiniz eksik.');
+    expect(t).toMatch(/yayına çıkmasını bekletmez[\s\S]*yükümlülük size aittir/);
+    expect(get('setup_reminder').text).not.toContain('KEP adresiniz eksik.');
+  });
+
+  it('abonelik: tutar KDV dahil ve yenileme kuralı yazılı; gecikmede duruş günü; iptalde hizmetin sonu; silmede kalan kayıtlar', () => {
+    const req = get('plan_request').text.replace(/\u00a0/g, ' ');
+    expect(req).toContain('17.184 TL + 3.436,80 TL KDV');
+    expect(req).toContain('20.620,80 TL');
+    expect(req).toContain('ödenmiş dönemin sonunda geçerli olur');
+    expect(get('payment_overdue').text).toContain('17 Şubat 2027 Çarşamba günü online sipariş alma durur.');
+    expect(get('payment_overdue_durdu').text).toContain('28 Şubat 2027 Pazar gününe kadar ödeme gelmezse');
+    expect(get('subscription_cancel').text).toContain('7 Şubat 2027 Pazar gününe kadar aynen sürer');
+    expect(get('subscription_cancel_hemen').text).not.toContain('iptali panelden geri alabilirsiniz');
+    expect(get('data_deletion').text).toMatch(/Silme geri alınamaz[\s\S]*sözleşme ve ödeme kayıtları/);
+    expect(get('data_deletion_kapanmis').text).not.toContain('paket seçin');
+    expect(get('legal_change').text).toMatch(/23 Ocak 2027[\s\S]*ceza ya da ek ücret ödemeden/);
   });
 
   it('yayın: menü ve QR bağlantısı, kopyalanacak karşılama metni, ilk sipariş, ETBİS ve İYS uyarısı', () => {
@@ -181,7 +202,8 @@ describe('içerik', () => {
       const t = get(n).text.replace(/\u00a0/g, ' ');
       expect(t).toContain('Aylık 990 TL + KDV (KDV dahil 1.188 TL)');
       expect(t).toContain('Aylık 1.790 TL + KDV (KDV dahil 2.148 TL)');
-      expect(t).toContain('Panelde ödeme ekranı yoktur');
+      expect(t).toContain('https://yemekgelsin.net/panel/ayarlar/abonelik');
+      expect(t).toContain('Kart bilgisi istemeyiz');
       expect(t).toContain('Siz onaylamadan ücret doğmaz');
     }
     expect(get('trial_ended').subject).toBe('Deneme süreniz bitti: online sipariş 11 Ocak günü durur');

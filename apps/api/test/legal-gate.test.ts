@@ -120,6 +120,7 @@ describe('yasal metin içerik özeti', () => {
     const HISTORICAL: Record<string, string> = {
       '2026-09-28-taslak': '0fb5c574496153a3a8855b79a3e1a15c7ac34b062e70c69c7153e05371c2d54f',
       '2026-12-14': '9fd6f9df7dc0d0c13b01cd2e6bb5c7453d5c1bea66a98190ef8a7ec868ce541d',
+      '2026-12-24': '082cf4c634883559082c7a668194914c7199a6a215c746585d3912f0d4111dee',
     };
     for (const [version, digest] of Object.entries(HISTORICAL)) {
       expect(legalTextDigest(version), version).toBe(digest);

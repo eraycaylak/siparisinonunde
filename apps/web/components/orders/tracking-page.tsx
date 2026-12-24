@@ -11,7 +11,7 @@
 // (doğrulama, takip, süresi dolmuş bağlantı) işletme adı biliniyorsa yazılır.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Circle, Frown, Meh, MessageCircle, Phone, Smile, TimerOff } from 'lucide-react';
+import { Check, Circle, Frown, Meh, MessageCircle, Phone, Smile, TimerOff, WifiOff } from 'lucide-react';
 import type { TrackExpiredDetails, TrackResponseExt } from '@siparis/core/orders/contracts';
 import type { OrderStatus } from '@siparis/core/enums';
 import { Alert, Button, ConfirmDialog, Field, ORDER_STATUS_ICONS, RadioGroup, Spinner, Textarea, statusClasses } from '@/components/ui';
@@ -19,6 +19,7 @@ import { apiFetch, errorMessage, isApiError, useApiQuery } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatMoney, formatTime } from '@/lib/format';
 import { storefrontHref } from '@/lib/storefront-url';
+import { ReorderBox } from './reorder-box';
 import { VerificationScreen } from './verification-screen';
 import { availableImprintRows, complaintContact, imprintEtbisUrl } from '@/components/storefront/legal/store-legal';
 import { ImprintSection, StoreLegalLinks } from '@/components/storefront/legal/store-legal-links';
@@ -33,6 +34,7 @@ export function TrackingPage({ token }: { token: string }) {
   const q = useApiQuery<TrackResponseExt>(trackKey(token), `/store/track/${token}`, {
     refetchInterval: (query) => (query.state.error && isApiError(query.state.error) && query.state.error.status === 410 ? false : fast ? 3_000 : 15_000),
     staleTime: 0,
+    timeoutMs: 10_000,
     retry: (n, err) => !(isApiError(err) && err.status >= 400 && err.status < 500) && n < 3,
   });
   const data = q.data;
@@ -41,6 +43,8 @@ export function TrackingPage({ token }: { token: string }) {
   }, [data?.order.status]);
 
   const apiError = isApiError(q.error) ? q.error : null;
+  // Bağlantı koptuysa ekrandaki durum bayattır: son güncelleme saati yazılır, yoksa müşteri eski durumu güncel sanır (MK-13)
+  const stale = Boolean(data) && (q.fetchStatus === 'paused' || (q.isError && !(apiError?.isClientError ?? false)));
   let body: ReactNode = null;
   if (q.isPending) {
     body = <Spinner label="Sipariş yükleniyor" />;
@@ -72,6 +76,17 @@ export function TrackingPage({ token }: { token: string }) {
       {/* Durum değişimi (ör. "Onayınız bekleniyor" → "Siparişiniz alındı") ekran okuyucuya duyurulur. Canlı bölge
           tüm dallarda ayakta kalır; yeni monte edilen bir aria-live kutusu güvenilir biçimde okunmaz. */}
       <StatusAnnouncer label={data?.order.statusLabel ?? null} />
+      <div role="status">
+        {stale ? (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 rounded-md border border-warning/40 bg-warning-bg px-4 py-2 text-base text-fg">
+            <WifiOff aria-hidden className="size-5 shrink-0 text-warning" />
+            <span className="min-w-0 flex-1">Bağlantı yok · Son güncelleme {formatTime(new Date(q.dataUpdatedAt).toISOString())}</span>
+            <button type="button" onClick={() => void q.refetch()} className="min-h-hit font-semibold underline underline-offset-4">
+              Yenile
+            </button>
+          </div>
+        ) : null}
+      </div>
       {body}
     </>
   );
@@ -139,6 +154,8 @@ function TrackingView({ token, data, refetch }: { token: string; data: TrackResp
   const [reqNote, setReqNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // Sonucu artık sunucu durumu söylüyor (başlık, talep kutusu): ekranda kalan yerel cümle eskimiş olur
+  useEffect(() => setMessage(null), [o.status, o.cancelRequestStatus]);
   const Icon = ORDER_STATUS_ICONS[o.status as OrderStatus];
 
   const noticeAt = o.approvalDelay ? new Date(o.approvalDelay.noticeAt).getTime() : null;
@@ -284,6 +301,8 @@ function TrackingView({ token, data, refetch }: { token: string; data: TrackResp
       ) : null}
       {message ? <Alert variant="info">{message}</Alert> : null}
 
+      {['delivered', 'rejected', 'cancelled'].includes(o.status) ? <ReorderBox slug={data.business.slug} items={o.items} /> : null}
+
       {o.status === 'delivered' ? <ReviewBox token={token} review={o.review} onDone={refetch} /> : null}
 
       <section aria-labelledby="ozet-baslik" className="flex flex-col gap-2 rounded-lg border border-border bg-surface-raised p-4">
@@ -319,6 +338,11 @@ function TrackingView({ token, data, refetch }: { token: string; data: TrackResp
         ) : null}
         {o.addressMasked ? <p className="text-sm">Adres: {o.addressMasked}</p> : null}
         {o.note ? <p className="text-sm">Not: {o.note}</p> : null}
+        {o.channel !== 'manual' ? (
+          <a href={`/t/${token}/sozlesme`} className="inline-flex min-h-hit items-center self-start font-semibold underline underline-offset-4">
+            Onayladığınız sözleşme
+          </a>
+        ) : null}
       </section>
 
       {(o.channel === 'web' || o.channel === 'manual') && reorderHref ? (

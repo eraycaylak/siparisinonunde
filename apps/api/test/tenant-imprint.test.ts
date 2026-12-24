@@ -62,19 +62,35 @@ describe('PATCH /panel/tenant — künye alanları', () => {
     expect(row!.etbisVerificationId).toBe('ABC123DEF456');
   });
 
-  it('tacirde MERSİS zorunlu; esnafta isteğe bağlı', async () => {
+  // Eksik listesi yayından ÖNCEKİ işletmede sınanır: yayındayken zorunlu alan boşaltılamaz (422 imprint_required)
+  const beforeLaunch = async (fn: () => Promise<void>) => {
+    const [row] = await ctx.db.select({ at: tenants.webLiveAt }).from(tenants).where(eq(tenants.id, a.tenantId));
+    await ctx.db.update(tenants).set({ webLiveAt: null }).where(eq(tenants.id, a.tenantId));
+    try {
+      await fn();
+    } finally {
+      await ctx.db.update(tenants).set({ webLiveAt: row!.at }).where(eq(tenants.id, a.tenantId));
+    }
+  };
+
+  it('yayındaki işletme zorunlu künye alanını boşaltamaz', async () => {
+    expectError(await patch(a.ownerCookie, { mersisNo: null }), 422, 'imprint_required');
+    expectError(await patch(a.ownerCookie, { email: null }), 422, 'imprint_required');
+  });
+
+  it('tacirde MERSİS zorunlu; esnafta isteğe bağlı', () => beforeLaunch(async () => {
     expect((await patch(a.ownerCookie, { mersisNo: null })).json().imprintMissing).toEqual(['MERSİS no']);
     const tradesman = await patch(a.ownerCookie, { legalEntityKind: 'tradesman' });
     expect(tradesman.json().imprintMissing).toEqual([]);
     const back = await patch(a.ownerCookie, { legalEntityKind: 'merchant', mersisNo: '0123456789012345' });
     expect(back.json().imprintMissing).toEqual([]);
-  });
+  }));
 
-  it('e-posta, KEP ve meslek odası zorunlu', async () => {
+  it('e-posta ve meslek odası zorunlu; KEP eksiği yayını durdurmaz', () => beforeLaunch(async () => {
     const res = await patch(a.ownerCookie, { email: null, kepAddress: null, professionalChamber: null });
-    expect(res.json().imprintMissing).toEqual(['E-posta', 'KEP adresi', 'Meslek odası']);
+    expect(res.json().imprintMissing).toEqual(['E-posta', 'Meslek odası']);
     expect((await patch(a.ownerCookie, { email: FULL_MERCHANT.email, kepAddress: FULL_MERCHANT.kepAddress, professionalChamber: FULL_MERCHANT.professionalChamber })).json().imprintMissing).toEqual([]);
-  });
+  }));
 
   it('biçim doğrulamaları (Zod): MERSİS 16 hane, VKN 10 / TCKN 11, KEP alan adı, https bağlantı, tür', async () => {
     const bad: Record<string, unknown>[] = [
@@ -197,7 +213,7 @@ describe('zaten açık vitrin ve admin işareti (00 §9 "İşletme künyesi" mad
     expect(detA.tenant).toMatchObject({ legalEntityKind: 'merchant', kepAddress: 'apide@hs01.kep.tr', imprintMissing: [] });
     const detB = (await ctx.request({ method: 'GET', url: `/api/v1/admin/tenants/${b.tenantId}`, cookie: p.support_agent.cookie })).json();
     expect(detB.tenant.kepAddress).toBeNull();
-    expect(detB.tenant.imprintMissing).toEqual(expect.arrayContaining(['KEP adresi', 'Meslek odası', 'E-posta']));
+    expect(detB.tenant.imprintMissing).toEqual(expect.arrayContaining(['Meslek odası', 'E-posta']));
   });
 });
 
@@ -208,10 +224,11 @@ describe('Kapı 1: künye eksikken yeni giriş kapalı', () => {
     const res = await ctx.request({ method: 'POST', url: '/api/v1/panel/onboarding/go-live', cookie: c.ownerCookie });
     expectError(res, 409, 'onboarding_incomplete');
     const missing = res.json().error.details.missing as string[];
-    expect(missing.join(' | ')).toContain('KEP adresi');
+    expect(missing.join(' | ')).toContain('Meslek odası');
+    expect(missing.join(' | ')).not.toContain('KEP');
     expect(missing.join(' | ')).toContain('İşletme türü');
 
-    const filled = await patch(c.ownerCookie, { ...FULL_MERCHANT, legalEntityKind: 'tradesman', mersisNo: null, etbisVerificationId: null });
+    const filled = await patch(c.ownerCookie, { ...FULL_MERCHANT, legalEntityKind: 'tradesman', mersisNo: null, kepAddress: null, etbisVerificationId: null });
     expect(filled.json().imprintMissing).toEqual([]);
     const status = (await ctx.request({ method: 'GET', url: '/api/v1/panel/onboarding', cookie: c.ownerCookie })).json();
     // Künye artık eksik değil; adımda kalan yalnız şubenin kendi adresi (künye dışı kural)

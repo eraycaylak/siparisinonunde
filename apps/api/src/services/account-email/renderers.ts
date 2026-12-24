@@ -4,21 +4,32 @@
 //
 // Tenant yalıtımı: her oluşturucu yalnız satırın kendi kullanıcısını (`user`) ve kendi işletmesini (`tenant`) okur.
 
-import { isOrderingBlockedStage } from '@siparis/core/admin/lifecycle';
+import { DUNNING_SUSPEND_DAYS, dunningReadOnlyAt, isOrderingBlockedStage } from '@siparis/core/admin/lifecycle';
 import type { SetupGuideCode } from '@siparis/core/onboarding/guide';
-import { qrLinkUrl } from '@siparis/core';
+import { PLAN_CODE_LABELS, findLegalVersion, qrLinkUrl } from '@siparis/core';
 import type { OnboardingStatus } from '@siparis/core/settings/contracts';
-import { branches, type Database } from '@siparis/db';
-import { asc, desc, eq } from 'drizzle-orm';
-import { passwordChangedEmail, passwordResetEmail, verifyEmail, welcomeEmail, type AccountTemplateData, type PasswordChangedData } from '../../email/templates/account';
+import { branches, legalChangeNotices, subscriptionPayments, subscriptionRequests, type Database } from '@siparis/db';
+import { and, asc, desc, eq, isNull } from 'drizzle-orm';
+import { passwordChangedEmail, passwordResetEmail, verifyAdminEmail,
+  verifyEmail, welcomeEmail, type AccountTemplateData, type PasswordChangedData } from '../../email/templates/account';
 import { platformIdentity } from '../../email/templates/identity';
 import { renderEmail, type EmailContent } from '../../email/templates/layout';
 import { setupReminderEmail, storePublishedEmail } from '../../email/templates/setup';
+import {
+  dataDeletionEmail,
+  legalChangeEmail,
+  paymentOverdueEmail,
+  paymentReceivedEmail,
+  planRequestEmail,
+  subscriptionCancelEmail,
+  type OverdueStage,
+} from '../../email/templates/subscription';
 import { trialEndedEmail, trialEndingEmail, trialPausedEmail, type TrialEmailData } from '../../email/templates/trial';
 import { displayName } from '../../email/text';
 import { trialStopsAt } from '../admin/trial';
 import { currentSubscription } from '../admin/tenants';
 import { accountEmailLink } from '../auth/account-tokens';
+import { loadDpaStatus } from '../legal/acceptances';
 import { storefrontUrl } from '../messaging/context';
 import { onboardingStatus } from '../onboarding/index';
 import { normalizeAlarmPolicy } from '../orders/alarm-policy';
@@ -91,7 +102,7 @@ async function renderSetupReminder(ctx: EmailRenderContext): Promise<EmailRender
   const remaining = remainingSetup(status, status.account?.verificationRequired ?? false);
   // Eksik yok ve onay var: `cron.onboarding_publish` bir dakika içinde yayınlar, hatırlatılacak iş kalmadı
   if (!remaining.length) return NOT_NEEDED;
-  return finish(ctx, setupReminderEmail({ baseUrl: ctx.config.APP_BASE_URL, ...names(ctx), remaining, trialEndsAt: tenant.trialEndsAt }));
+  return finish(ctx, setupReminderEmail({ baseUrl: ctx.config.APP_BASE_URL, ...names(ctx), remaining, trialEndsAt: tenant.trialEndsAt, kepMissing: !tenant.kepAddress?.trim() }));
 }
 
 async function renderStorePublished(ctx: EmailRenderContext): Promise<EmailRenderResult> {
@@ -122,10 +133,13 @@ function trialEmail(stage: 'trial' | 'read_only', timely: (endsAt: Date, now: Da
     const endsAt = tenant?.trialEndsAt;
     if (!tenant || !endsAt || tenant.isDemo || tenant.lifecycleStage !== stage) return NOT_NEEDED;
     if (row.data.trialEndsAt !== endsAt.toISOString() || !timely(endsAt, now)) return NOT_NEEDED;
-    if ((await currentSubscription(db, tenant.id))?.status === 'active') return NOT_NEEDED;
+    const sub = await currentSubscription(db, tenant.id);
+    // Ücretli pakete geçmiş ya da ayrılmak istemiş işletmeye "paket seçin" denmez
+    if (sub?.status === 'active' || sub?.cancelRequestedAt) return NOT_NEEDED;
     return finish(
       ctx,
       build({
+        baseUrl: ctx.config.APP_BASE_URL,
         ...names(ctx),
         supportEmail: platformIdentity().supportEmail,
         trialEndsAt: endsAt,
@@ -136,7 +150,101 @@ function trialEmail(stage: 'trial' | 'read_only', timely: (endsAt: Date, now: Da
   };
 }
 
+// ---------------------------------------------------------------------------
+// Abonelik (şablonlar: email/templates/subscription.ts). Her biri bugünkü duruma yeniden bakar: bayatlayan e-posta gitmez.
+
+const common = (ctx: EmailRenderContext) => ({ baseUrl: ctx.config.APP_BASE_URL, ...names(ctx), supportEmail: platformIdentity().supportEmail });
+const DAY = 86_400_000;
+
+async function renderPlanRequest(ctx: EmailRenderContext): Promise<EmailRenderResult> {
+  const { db, tenant, row } = ctx;
+  if (!tenant || typeof row.data.requestId !== 'string') return NOT_NEEDED;
+  const [r] = await db.select().from(subscriptionRequests).where(and(eq(subscriptionRequests.id, row.data.requestId), eq(subscriptionRequests.tenantId, tenant.id)));
+  if (!r || r.status !== 'pending') return NOT_NEEDED;
+  return finish(
+    ctx,
+    planRequestEmail({
+      ...common(ctx),
+      planName: PLAN_CODE_LABELS[r.planCode],
+      period: r.billingPeriod,
+      netKurus: r.netKurus,
+      vatKurus: r.vatKurus,
+      grossKurus: r.grossKurus,
+      renewalRule: r.renewalRule,
+      cancelUndone: row.data.cancelUndone === true,
+    }),
+  );
+}
+
+async function renderPaymentReceived(ctx: EmailRenderContext): Promise<EmailRenderResult> {
+  const { db, tenant, row } = ctx;
+  if (!tenant || typeof row.data.paymentId !== 'string') return NOT_NEEDED;
+  const [p] = await db
+    .select()
+    .from(subscriptionPayments)
+    .where(and(eq(subscriptionPayments.id, row.data.paymentId), eq(subscriptionPayments.tenantId, tenant.id), isNull(subscriptionPayments.voidedAt)));
+  if (!p) return NOT_NEEDED;
+  return finish(
+    ctx,
+    paymentReceivedEmail({ ...common(ctx), planName: PLAN_CODE_LABELS[p.planCode], amountKurus: p.amountKurus, periodEnd: p.periodEnd, invoiceNo: p.invoiceNo ?? null }),
+  );
+}
+
+async function renderPaymentOverdue(ctx: EmailRenderContext): Promise<EmailRenderResult> {
+  const { db, tenant, row } = ctx;
+  const stage = (['past_due', 'read_only', 'suspended'] as const satisfies readonly OverdueStage[]).find((v) => v === row.data.stage);
+  if (!tenant || !stage || tenant.lifecycleStage !== stage) return NOT_NEEDED;
+  const periodEnd = (await currentSubscription(db, tenant.id))?.currentPeriodEnd;
+  if (!periodEnd || row.data.periodEnd !== periodEnd.toISOString()) return NOT_NEEDED;
+  return finish(
+    ctx,
+    paymentOverdueEmail({
+      ...common(ctx),
+      stage,
+      periodEnd,
+      readOnlyAt: dunningReadOnlyAt(periodEnd),
+      suspendAt: new Date(periodEnd.getTime() + DUNNING_SUSPEND_DAYS * DAY),
+      deletionAt: tenant.dataDeletionAt,
+    }),
+  );
+}
+
+async function renderSubscriptionCancel(ctx: EmailRenderContext): Promise<EmailRenderResult> {
+  const { db, tenant, row } = ctx;
+  if (!tenant) return NOT_NEEDED;
+  const sub = await currentSubscription(db, tenant.id);
+  if (!sub?.cancelAt || sub.cancelRequestedAt?.toISOString() !== row.data.requestedAt) return NOT_NEEDED;
+  return finish(ctx, subscriptionCancelEmail({ ...common(ctx), cancelAt: sub.cancelAt, immediate: sub.cancelAt <= sub.cancelRequestedAt! }));
+}
+
+function renderDataDeletion(ctx: EmailRenderContext): EmailRenderResult {
+  const { tenant, row, now } = ctx;
+  if (!tenant?.dataDeletionAt || tenant.dataDeletedAt || row.data.deletionAt !== tenant.dataDeletionAt.toISOString()) return NOT_NEEDED;
+  // Kanal kapalıyken geç giden ilk bildirimde 30 günlük pencere yine tam yazılır (silme işi de bunu bekler)
+  const earliest = new Date(now.getTime() + (row.data.days === 7 ? 0 : 30 * DAY));
+  const deletionAt = tenant.dataDeletionAt > earliest ? tenant.dataDeletionAt : earliest;
+  return finish(ctx, dataDeletionEmail({ ...common(ctx), deletionAt, canReturn: tenant.lifecycleStage !== 'churned' }));
+}
+
+async function renderLegalChange(ctx: EmailRenderContext): Promise<EmailRenderResult> {
+  const { db, tenant, row } = ctx;
+  const version = typeof row.data.version === 'string' ? findLegalVersion(row.data.version) : null;
+  if (!tenant || !version || tenant.lifecycleStage === 'churned') return NOT_NEEDED;
+  const [notice] = await db
+    .select()
+    .from(legalChangeNotices)
+    .where(and(eq(legalChangeNotices.tenantId, tenant.id), eq(legalChangeNotices.version, version.version)));
+  if (!notice || (await loadDpaStatus(db, tenant.id, version.version)).accepted) return NOT_NEEDED;
+  return finish(ctx, legalChangeEmail({ ...common(ctx), effectiveAt: notice.effectiveAt, summary: version.summary }));
+}
+
 export function registerAccountEmailRenderers(): void {
+  registerEmailRenderer('plan_request', renderPlanRequest);
+  registerEmailRenderer('invoice', renderPaymentReceived);
+  registerEmailRenderer('payment_overdue', renderPaymentOverdue);
+  registerEmailRenderer('subscription_cancel', renderSubscriptionCancel);
+  registerEmailRenderer('data_deletion', renderDataDeletion);
+  registerEmailRenderer('legal_change', renderLegalChange);
   registerEmailRenderer(
     'account_welcome',
     // Kanal geç açıldıysa işletme çoktan yayında olabilir: "yayın onayı verin" yazan karşılama yerine yalnız doğrulama gider
@@ -144,7 +252,7 @@ export function registerAccountEmailRenderers(): void {
       ctx.tenant?.webLiveAt ? verifyEmail(d) : welcomeEmail({ ...d, business: names(ctx).business, trialEndsAt: ctx.tenant?.trialEndsAt ?? null, now: ctx.now }),
     ),
   );
-  registerEmailRenderer('email_verify', linkEmail(verifyEmail));
+  registerEmailRenderer('email_verify', linkEmail((d, ctx) => (ctx.user.isPlatformAdmin ? verifyAdminEmail(d) : verifyEmail(d))));
   registerEmailRenderer('password_reset', linkEmail(passwordResetEmail));
   registerEmailRenderer('password_changed', renderPasswordChanged);
   registerEmailRenderer('setup_reminder', renderSetupReminder);

@@ -36,6 +36,7 @@ import {
   dueWarnings,
   healthLimits,
   healthWarningAlert,
+  memAvailablePctFrom,
   metricsAllowed,
   resetHealthWarningCooldown,
   resourceWarnings,
@@ -53,6 +54,7 @@ const TOUCHED = [
   'HEALTH_MAX_BACKUP_AGE_SEC',
   'HEALTH_MIN_DISK_FREE_PCT',
   'HEALTH_MAX_MEM_USED_PCT',
+  'HEALTH_MIN_MEM_AVAILABLE_PCT',
   'HEALTH_DISK_PATH',
   'HEALTH_METRICS_TOKEN',
   'ALERT_WEBHOOK_URL',
@@ -61,7 +63,7 @@ const TOUCHED = [
 const saved: Record<string, string | undefined> = {};
 
 /** Ölçüm temeli: hiçbir eşiği aşmayan, "her şey bilinir" durumu. */
-const healthy: HealthResources = { lastBackupAgeSec: 60, diskFreePct: 50, diskFreeMb: 5000, memUsedPct: 20, memRssMb: 180 };
+const healthy: HealthResources = { lastBackupAgeSec: 60, diskFreePct: 50, diskFreeMb: 5000, memUsedPct: 20, memRssMb: 180, hostMemAvailablePct: 60 };
 
 /** Eşiğin (24) üstünde, gerçekçi uzunlukta test belirteci. */
 const METRICS_TOKEN = 'a3f9'.repeat(10);
@@ -92,6 +94,8 @@ const METRIC_FIELDS = [
   'memRssMb',
   'memUsedPct',
   'minDiskFreePct',
+  'hostMemAvailablePct',
+  'minHostMemAvailablePct',
 ] as const;
 
 beforeAll(async () => {
@@ -102,6 +106,7 @@ beforeAll(async () => {
   process.env.BACKUP_STATE_FILE = statusFile;
   process.env.HEALTH_MIN_DISK_FREE_PCT = '0';
   process.env.HEALTH_MAX_MEM_USED_PCT = '0';
+  process.env.HEALTH_MIN_MEM_AVAILABLE_PCT = '0';
   process.env.HEALTH_METRICS_TOKEN = METRICS_TOKEN;
   // Uyarı kanalı KAPALI: uç testleri dışarıya POST atmasın (uyarı mantığı jobs-alert.test.ts'te sınanır)
   delete process.env.ALERT_WEBHOOK_URL;
@@ -196,6 +201,7 @@ describe('healthLimits', () => {
       maxBackupAgeSec: 1800,
       minDiskFreePct: 15,
       maxMemUsedPct: 0,
+      minHostMemAvailablePct: HEALTH_LIMIT_DEFAULTS.minHostMemAvailablePct,
     });
   });
 
@@ -215,7 +221,7 @@ describe('resourceWarnings', () => {
   });
 
   it('bilinmeyen (null) ölçüm uyarı üretmez: ilk yedek turundan önce / disksiz geliştirme makinesi', () => {
-    expect(resourceWarnings({ lastBackupAgeSec: null, diskFreePct: null, diskFreeMb: null, memUsedPct: null, memRssMb: 90 }, limits)).toEqual([]);
+    expect(resourceWarnings({ lastBackupAgeSec: null, diskFreePct: null, diskFreeMb: null, memUsedPct: null, memRssMb: 90, hostMemAvailablePct: null }, limits)).toEqual([]);
   });
 
   it('her eşik kendi kodunu üretir', () => {
@@ -225,7 +231,7 @@ describe('resourceWarnings', () => {
   });
 
   it('birden çok eşik birlikte aşılırsa hepsi raporlanır', () => {
-    const kritik: HealthResources = { lastBackupAgeSec: 99_999, diskFreePct: 1, diskFreeMb: 10, memUsedPct: 99, memRssMb: 900 };
+    const kritik: HealthResources = { lastBackupAgeSec: 99_999, diskFreePct: 1, diskFreeMb: 10, memUsedPct: 99, memRssMb: 900, hostMemAvailablePct: 2 };
     expect(resourceWarnings(kritik, limits).sort()).toEqual([...HEALTH_WARNINGS].sort());
   });
 
@@ -236,8 +242,29 @@ describe('resourceWarnings', () => {
   });
 
   it('eşik 0 ise (kapalı) kritik ölçüm bile uyarı üretmez', () => {
-    const off = { maxBackupAgeSec: 0, minDiskFreePct: 0, maxMemUsedPct: 0 };
-    expect(resourceWarnings({ lastBackupAgeSec: 99_999, diskFreePct: 0, diskFreeMb: 0, memUsedPct: 100, memRssMb: 900 }, off)).toEqual([]);
+    const off = { maxBackupAgeSec: 0, minDiskFreePct: 0, maxMemUsedPct: 0, minHostMemAvailablePct: 0 };
+    expect(resourceWarnings({ lastBackupAgeSec: 99_999, diskFreePct: 0, diskFreeMb: 0, memUsedPct: 100, memRssMb: 900, hostMemAvailablePct: 0 }, off)).toEqual([]);
+  });
+});
+
+describe('container belleği (/proc/meminfo; ISL-13)', () => {
+  const meminfo = (total: number, available: number) => `MemTotal:       ${total} kB\nMemFree:          1000 kB\nMemAvailable:   ${available} kB\nCached:  5 kB\n`;
+
+  it('MemAvailable / MemTotal oranını verir; alan yoksa null (uyarı üretmez)', () => {
+    expect(memAvailablePctFrom(meminfo(1_000_000, 80_000))).toBe(8);
+    expect(memAvailablePctFrom('MemTotal: 100 kB\n')).toBeNull();
+    expect(memAvailablePctFrom('')).toBeNull();
+  });
+
+  it('API yığını boşken container dolduysa memory_high; ileti hangi ölçüm olduğunu söyler', () => {
+    const limits = healthLimits({});
+    const low: HealthResources = { ...healthy, hostMemAvailablePct: 8 };
+    expect(resourceWarnings(low, limits)).toEqual(['memory_high']);
+    const a = healthWarningAlert('memory_high', low, limits);
+    expect(a.message).toContain('%8');
+    expect(a.message).not.toContain('yığın');
+    expect(resourceWarnings({ ...healthy, hostMemAvailablePct: 10 }, limits)).toEqual([]);
+    expect(resourceWarnings(low, healthLimits({ HEALTH_MIN_MEM_AVAILABLE_PCT: '0' }))).toEqual([]);
   });
 });
 

@@ -6,7 +6,8 @@
 //
 // Mevcut işletmeler ve yeni sürüm: işletmenin YÜRÜRLÜKTEKİ sürüm için `dpa` satırı yoksa owner'a panelde kapanmayan
 // bant gösterilir ve `POST /panel/legal/dpa/accept` ile kabul edilir. Sürüm değişince (LEGAL_DOCUMENT_VERSION) eski
-// kabul yürürlükteki sürümü karşılamaz, bant geri gelir.
+// kabul yürürlükteki sürümü karşılamaz, bant geri gelir. Esaslı değişiklik 30 gün önceden duyurulur (notices.ts).
+// Bant kullanım koşullarını da gösterir: `alsoTerms` ile aynı kabul iki ayrı satır (`abonelik` + `dpa`) yazar.
 //
 // Kişisel veri: IP ve tarayıcı yalnız kabul satırına (kanıt) ve denetim kaydına yazılır; loga yazılmaz, panel ve admin
 // yanıtlarında gösterilmez. İşletme kabullerinin IP'si sözleşme kanıtıdır, son müşteri kabullerindeki gibi 1 yılda
@@ -84,17 +85,19 @@ export interface AcceptDpaResult {
 }
 
 /**
- * Yürürlükteki DPA sürümünü işletme adına kabul eder (owner). Tek transaction: kabul satırı + denetim kaydı.
- * Zaten kabul edilmişse yeni satır yazılmaz (idempotent). Yetki ve sürüm denetimi çağıran rotadadır.
+ * Yürürlükteki DPA sürümünü (ve `alsoTerms` ise kullanım koşullarını) işletme adına kabul eder (owner). Tek transaction:
+ * kabul satırları + denetim kaydı. Zaten kabul edilmişse yeni satır yazılmaz (idempotent). Yetki ve sürüm denetimi çağıran rotadadır.
  */
-export async function acceptDpa(db: Database, ctx: AcceptanceContext & { impersonatorUserId?: string | null }): Promise<AcceptDpaResult> {
+export async function acceptDpa(db: Database, ctx: AcceptanceContext & { impersonatorUserId?: string | null; alsoTerms?: boolean }): Promise<AcceptDpaResult> {
   const version = ctx.version ?? LEGAL_DOCUMENT_VERSION;
   const created = await db.transaction(async (tx) => {
     // Aynı işletmede eşzamanlı iki kabul tek satır yazsın: işletme başına danışma kilidi (transaction sonunda bırakılır)
     await tx.execute(sqlLock(ctx.tenantId));
     const before = await loadDpaStatus(tx, ctx.tenantId, version);
-    if (before.accepted) return false;
-    await recordTenantAcceptances(tx, { ...ctx, version }, ['dpa']);
+    const missing: LegalDocument[] = before.accepted ? [] : ['dpa'];
+    if (ctx.alsoTerms && !(await tenantAcceptedDocument(tx, ctx.tenantId, 'abonelik', version))) missing.unshift('abonelik');
+    if (!missing.length) return false;
+    await recordTenantAcceptances(tx, { ...ctx, version }, missing);
     await audit(tx, {
       tenantId: ctx.tenantId,
       actorUserId: ctx.userId,
@@ -102,12 +105,23 @@ export async function acceptDpa(db: Database, ctx: AcceptanceContext & { imperso
       action: 'legal.dpa_accept',
       entityType: 'tenant',
       entityId: ctx.tenantId,
-      data: { document: 'dpa', version, textDigest: legalTextDigest(version), previousVersion: before.acceptedVersion },
+      data: { document: 'dpa', documents: missing, version, textDigest: legalTextDigest(version), previousVersion: before.acceptedVersion },
       ip: ctx.ip,
     });
     return true;
   });
   return { status: await loadDpaStatus(db, ctx.tenantId, version), created };
+}
+
+async function tenantAcceptedDocument(db: Database, tenantId: string, document: LegalDocument, version: string): Promise<boolean> {
+  const [r] = await db
+    .select({ id: legalAcceptances.id })
+    .from(legalAcceptances)
+    .where(
+      and(eq(legalAcceptances.tenantId, tenantId), eq(legalAcceptances.document, document), eq(legalAcceptances.version, version), isNull(legalAcceptances.orderId)),
+    )
+    .limit(1);
+  return Boolean(r);
 }
 
 /** İşletme başına DPA kabul kilidi (transaction sonunda bırakılır). */

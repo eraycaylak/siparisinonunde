@@ -1,6 +1,6 @@
 'use client';
 
-// Canlı sipariş ekranı (P-04, 04 §4): tablet yatay öncelikli kanban, telefonda sekmeli; yanıp sönen kart; 45 sn
+// Canlı sipariş ekranı (P-04, 04 §4): geniş ekranda kanban, telefon ve tablette durum sekmeli; yanıp sönen kart; 45 sn
 // emniyet sorgusu; ekranda görünen yeni sipariş ack'lenir. Döngüsel alarm, kırmızı bant, sekme başlığı sayacı,
 // SSE aboneliği ve vardiya ekranı panel kabuğundadır (new-order-alarm.tsx): başka ekrandayken de çalışır.
 
@@ -20,17 +20,9 @@ import { OrderSheetsProvider, useOrderSheets } from '@/components/orders/order-s
 import { KitchenBoard } from './kitchen-board';
 import { useNewOrderAlarm } from './new-order-alarm';
 import { CardBlinkStyle, OrderCardView } from './order-card';
+import { useAutoPrint } from './auto-print';
+import { StaleOrders, splitStale } from './stale-orders';
 import { useNow } from './use-now';
-
-const AUTO_PRINT_KEY = 'siparisinonunde:auto-print';
-
-function readPref(key: string, fallback: string): string {
-  try {
-    return window.localStorage.getItem(key) ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 export function LiveScreen() {
   const me = useMe();
@@ -43,7 +35,8 @@ export function LiveScreen() {
   );
 }
 
-type ColumnKey = 'new' | 'accepted' | 'preparing' | 'ready' | 'on_the_way';
+const COLUMN_KEYS = ['new', 'accepted', 'preparing', 'ready', 'on_the_way'] as const;
+type ColumnKey = (typeof COLUMN_KEYS)[number];
 
 /** Sütunun DOM kimliği: telefon süzgeci `aria-controls` ile bu bölüme işaret eder. */
 export function columnDomId(key: ColumnKey): string {
@@ -56,8 +49,6 @@ function LiveInner({ kitchen }: { kitchen: boolean }) {
   const now = useNow(1000);
   const [showDone, setShowDone] = useState(false);
   const [tab, setTab] = useState<ColumnKey>('new');
-  // Cihaz tercihi (localStorage); yoksa şubenin fiş ayarı (auto_print)
-  const [autoPrintPref, setAutoPrintPref] = useState<boolean | null>(null);
 
   const q = useApiQuery<ActiveOrdersResponse>(ORDERS_ACTIVE_KEY, '/panel/orders/active', {
     refetchInterval: SAFETY_POLL_INTERVAL_MS,
@@ -65,16 +56,14 @@ function LiveInner({ kitchen }: { kitchen: boolean }) {
     staleTime: 2_000,
   });
 
-  useEffect(() => {
-    const pref = readPref(AUTO_PRINT_KEY, '');
-    setAutoPrintPref(pref === '' ? null : pref === '1');
-  }, []);
-
   const data = q.data;
-  const autoPrint = autoPrintPref ?? data?.branch.receipt?.autoPrint ?? true;
+  const [autoPrint, toggleAutoPrint] = useAutoPrint(data?.branch.receipt?.autoPrint);
   const printPlan = data?.branch.receipt;
   const usePreparingStep = Boolean(data?.branch.usePreparingStep) || Boolean(data?.items.some((c) => c.status === 'preparing'));
-  const items = useMemo(() => (data?.items ?? []).filter((c) => c.testKind !== 'canary'), [data]);
+  const allItems = useMemo(() => (data?.items ?? []).filter((c) => c.testKind !== 'canary'), [data]);
+  // Kapatılması unutulmuş eski siparişler sütunları doldurmasın: ayrı bantta toplu kapatılır (dakikada bir ayrılır)
+  const minute = Math.floor(now / 60_000);
+  const { stale, live: items } = useMemo(() => splitStale(allItems, minute * 60_000), [allItems, minute]);
   const awaiting = items.filter((c) => c.status === 'awaiting_customer');
   const byStatus = (s: OrderCard['status']) => items.filter((c) => c.status === s);
   const newOrders = useMemo(() => items.filter((c) => c.status === 'new'), [items]);
@@ -86,7 +75,9 @@ function LiveInner({ kitchen }: { kitchen: boolean }) {
     ack(newOrders);
   }, [newOrders, kitchen, shiftOpen, ack]);
 
-  // Yeni sipariş gelince telefonda "Yeni" sekmesi açılır (titreşim panel kabuğunda)
+  useFocusedOrder({ ready: Boolean(data), kitchen, items, usePreparingStep, setTab });
+
+  // Yeni sipariş gelince dar ekranda "Yeni" sekmesi açılır (titreşim panel kabuğunda)
   const newCount = newOrders.length;
   const prevNew = useRef(newCount);
   useEffect(() => {
@@ -95,20 +86,11 @@ function LiveInner({ kitchen }: { kitchen: boolean }) {
   }, [newCount]);
 
   const offline = stream?.status === 'offline';
-  const toggleAutoPrint = (v: boolean) => {
-    setAutoPrintPref(v);
-    try {
-      window.localStorage.setItem(AUTO_PRINT_KEY, v ? '1' : '0');
-    } catch {
-      /* yok say */
-    }
-  };
-
   if (kitchen) {
     return (
       <div className="flex flex-col gap-3">
         <h1 className="text-xl font-bold">Mutfak</h1>
-        <KitchenBoard data={data} loading={q.isPending} now={now} usePreparingStep={usePreparingStep} />
+        <KitchenBoard data={data ? { ...data, items } : undefined} loading={q.isPending} now={now} usePreparingStep={usePreparingStep} />
       </div>
     );
   }
@@ -136,21 +118,23 @@ function LiveInner({ kitchen }: { kitchen: boolean }) {
         </Link>
       </div>
 
+      {stale.length ? <StaleOrders cards={stale} truncated={data?.truncated} /> : null}
       {awaiting.length ? <AwaitingStrip cards={awaiting} now={now} /> : null}
 
       {q.isPending ? <Spinner label="Siparişler yükleniyor" /> : null}
       {q.isError && !data ? <Banner tone="warn">Siparişler yüklenemedi. Bağlantı gelince yeniden denenecek.</Banner> : null}
 
       {/*
-        Telefon: durum süzgeci. Bilinçli olarak role="tablist"/role="tab" DEĞİL: aynı <section> tablet ve
-        masaüstünde (süzgeç hiç görünmezken) kanban sütunudur, telefonda süzgecin seçtiği görünümdür. Görünür
+        Telefon ve tablet: durum süzgeci. Beş sütun ancak geniş ekranda (xl) yan yana sığar; dar ekranda sütunlar alta
+        kayınca "Hazır" ve "Yolda" gözden kaçıyordu. Bilinçli olarak role="tablist"/role="tab" DEĞİL: aynı <section>
+        masaüstünde (süzgeç hiç görünmezken) kanban sütunudur, dar ekranda süzgecin seçtiği görünümdür. Görünür
         sekme listesi olmadan `role="tabpanel"` geçersiz olur; `role="tab"` de ok tuşlarıyla dolaşım ve roving
         tabindex ister. Basılı durum düğmeleri (`aria-pressed`) iki düzende de geçerlidir ve hepsi Tab sırasında
         kalır — kasiyer klavyeyle her süzgece ulaşır (WCAG 2.1.1).
         components/ui/tabs.tsx'teki Tabs bileşeni doğru ARIA sekmesidir ama burada kullanılamaz: sütunların
         masaüstünde AYNI ANDA görünmesi gerekir, TabsContent ise yalnız seçili paneli basar. 04 §4.20.
       */}
-      <div role="group" aria-label="Sipariş durumu süzgeci" className="flex gap-1 overflow-x-auto md:hidden">
+      <div role="group" aria-label="Sipariş durumu süzgeci" className="flex gap-1 overflow-x-auto xl:hidden">
         {columns.map((c) => (
           <button
             key={c.key}
@@ -171,27 +155,27 @@ function LiveInner({ kitchen }: { kitchen: boolean }) {
         ))}
       </div>
 
-      <div className={cn('grid gap-3', usePreparingStep ? 'md:grid-cols-3 xl:grid-cols-5' : 'md:grid-cols-2 xl:grid-cols-4')}>
+      <div className={cn('grid gap-3', usePreparingStep ? 'xl:grid-cols-5' : 'xl:grid-cols-4')}>
         {columns.map((col) => (
           <section
             key={col.key}
             id={columnDomId(col.key)}
             aria-label={`${col.title}: ${col.cards.length} sipariş`}
-            className={cn('flex min-w-0 flex-col gap-3', tab !== col.key && 'max-md:hidden')}
+            className={cn('min-w-0 grid content-start gap-3 md:grid-cols-2 xl:grid-cols-1', tab !== col.key && 'max-xl:hidden')}
           >
-            <h2 className="hidden items-center gap-2 text-sm font-bold uppercase tracking-wide text-fg-muted md:flex">
+            <h2 className="hidden items-center gap-2 text-sm font-bold uppercase tracking-wide text-fg-muted xl:flex">
               {col.title}
               <span className={cn('rounded-full px-2 py-0.5 text-xs', col.key === 'new' && col.cards.length ? 'bg-status-new-bg text-status-new-fg' : 'bg-surface')}>
                 {col.cards.length}
               </span>
             </h2>
             {col.cards.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-fg-muted">
+              <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-fg-muted md:col-span-2 xl:col-span-1">
                 {col.key === 'new' ? 'Yeni sipariş yok.' : 'Boş'}
               </p>
             ) : null}
             {sortColumn(col.key, col.cards).map((c) => (
-              <div key={c.id} id={`siparis-${c.id}`}>
+              <div key={c.id} id={`siparis-${c.id}`} className="scroll-mt-[calc(var(--panel-top,4rem)+0.75rem)]">
                 <OrderCardView
                   card={c}
                   now={now}
@@ -208,13 +192,60 @@ function LiveInner({ kitchen }: { kitchen: boolean }) {
         ))}
       </div>
 
-      {items.length === 0 && !q.isPending ? (
+      {allItems.length === 0 && !q.isPending ? (
         <EmptyState icon={CheckCheck} title="Şu an açık sipariş yok" description="Yeni sipariş gelince burada sesli uyarıyla görünür." />
       ) : null}
 
       <CompletedList cards={data?.completed ?? []} open={showDone} onToggle={() => setShowDone((v) => !v)} />
     </div>
   );
+}
+
+/** Banttan ya da `/panel#siparis-<id>` bağlantısından gelen siparişi göster: sekmesini aç, karta kaydır; sütunda yoksa ayrıntısını aç. */
+function useFocusedOrder({
+  ready,
+  kitchen,
+  items,
+  usePreparingStep,
+  setTab,
+}: {
+  ready: boolean;
+  kitchen: boolean;
+  items: readonly OrderCard[];
+  usePreparingStep: boolean;
+  setTab: (key: ColumnKey) => void;
+}) {
+  const { focusRequest, focusOrder, clearFocus } = useNewOrderAlarm();
+  const { openDetail } = useOrderSheets();
+  useEffect(() => {
+    const readHash = () => {
+      const id = /^#siparis-([0-9a-f-]{36})$/i.exec(window.location.hash)?.[1];
+      if (!id) return;
+      // Adres temizlenir: sayfa yenilenince aynı sipariş yeniden açılmasın
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+      focusOrder(id);
+    };
+    readHash();
+    // Panel zaten açıkken gelen bağlantı (bildirime dokunma) yalnız adresin sonunu değiştirir
+    window.addEventListener('hashchange', readHash);
+    return () => window.removeEventListener('hashchange', readHash);
+  }, [focusOrder]);
+  useEffect(() => {
+    if (!focusRequest || !ready) return;
+    clearFocus();
+    // Mutfak panosunda bütün kartlar zaten görünür
+    if (kitchen) return;
+    const { orderId } = focusRequest;
+    const status = items.find((c) => c.id === orderId)?.status;
+    const column = COLUMN_KEYS.find((k) => k === status && (k !== 'preparing' || usePreparingStep));
+    if (!column) {
+      openDetail(orderId);
+      return;
+    }
+    setTab(column);
+    // Sekme değişince kart bir sonraki çizimde görünür olur
+    requestAnimationFrame(() => document.getElementById(`siparis-${orderId}`)?.scrollIntoView({ block: 'start' }));
+  }, [focusRequest, ready, kitchen, items, usePreparingStep, setTab, openDetail, clearFocus]);
 }
 
 function sortColumn(key: ColumnKey, cards: OrderCard[]): OrderCard[] {

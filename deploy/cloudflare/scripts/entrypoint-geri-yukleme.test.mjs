@@ -99,8 +99,9 @@ test('restore_abort izi YALNIZ yarım veritabanı gerçekten düştüyse siler',
 test('send_alert: yalnız http/https, kişisel veri yok, açılışı durdurmaz', () => {
   const fn = sh.slice(sh.indexOf('send_alert() {'), sh.indexOf('# Yedek yolu dönemi taşır'));
   assert.match(fn, /url="\$\{ALERT_WEBHOOK_URL:-\}"/);
-  assert.match(fn, /http:\/\/\*\|https:\/\/\*\) ;;/);
-  assert.match(fn, /''\) return 0 ;;/);
+  assert.match(fn, /http:\/\/\*\|https:\/\/\*\)\n/);
+  // Webhook yoksa Worker'ın e-posta ucu denenir; o da yoksa sessizce vazgeçilir
+  assert.match(fn, /\[ -n "\$\{EMAIL_GATEWAY_URL:-\}" \] \|\| return 0/);
   // apps/api/src/lib/alert.ts ile aynı alan adları; kaynağı `service` ayırır
   assert.match(fn, /"service":"yemekgelsin-container","env":"%s","kind":"%s","severity":"critical","message":"%s","data":%s,"at":"%s"/);
   assert.match(fn, /--max-time 5 -X POST/);

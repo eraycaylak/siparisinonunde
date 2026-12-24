@@ -20,6 +20,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { apiFetch, errorMessage, useApiQuery } from '@/lib/api';
 import { currentRole, useMe } from '@/lib/auth';
 import { formatMoney, formatPhone, formatRelative } from '@/lib/format';
+import { INVITE_VOIDED_TEXT } from '@/lib/labels';
 import { CourierLinkDialog } from './courier-link-dialog';
 
 /** Kuryeler (04 §7.11 P-24, §4.15): kurye personeli, giriş bağlantısı (QR + kopyala), aktif atamalar. */
@@ -81,6 +82,14 @@ export function CouriersView() {
                       <Badge variant="neutral" size="sm">
                         Pasif
                       </Badge>
+                    ) : c.inviteVoided ? (
+                      <Badge variant="danger" size="sm">
+                        Davet geçersiz oldu
+                      </Badge>
+                    ) : c.invitePending ? (
+                      <Badge variant="warning" size="sm">
+                        Daveti kabul etmesi bekleniyor
+                      </Badge>
                     ) : c.activeOrders.some((o) => o.status === 'on_the_way') ? (
                       <Badge variant="info" size="sm">
                         Yolda · {c.activeOrders.length} sipariş
@@ -116,9 +125,9 @@ export function CouriersView() {
                   ))}
                 </ul>
               ) : (
-                <p className="text-sm text-fg-muted">Atanmış açık sipariş yok.</p>
+                <p className="text-sm text-fg-muted">{c.inviteVoided ? INVITE_VOIDED_TEXT : 'Atanmış açık sipariş yok.'}</p>
               )}
-              {canManage && !c.disabled ? (
+              {canManage && !c.disabled && !c.inviteVoided ? (
                 <div className="flex flex-wrap gap-2">
                   <Button onClick={() => setLinkFor(c)}>
                     <Link2 aria-hidden />
@@ -167,8 +176,12 @@ function AddCourierForm({ onDone }: { onDone: (created: CourierDto | null) => vo
     setSaving(true);
     setError(null);
     try {
-      const res = await apiFetch<{ staff: { userId: string; name: string } }>('/panel/staff', { method: 'POST', body: { name: name.trim(), phone: phone.trim(), role: 'courier' } });
-      toast.success(`${res.staff.name} eklendi. Şimdi giriş bağlantısını gönderin.`);
+      const res = await apiFetch<{ staff: { userId: string; name: string; invitePending: boolean } }>('/panel/staff', { method: 'POST', body: { name: name.trim(), phone: phone.trim(), role: 'courier' } });
+      toast.success(
+        res.staff.invitePending
+          ? `${res.staff.name} davet edildi. Giriş bağlantısını açınca eklenir.`
+          : `${res.staff.name} eklendi. Şimdi giriş bağlantısını gönderin.`,
+      );
       onDone({ userId: res.staff.userId, name: res.staff.name } as CourierDto);
     } catch (err) {
       setError(errorMessage(err, 'Eklenemedi.'));

@@ -7,6 +7,7 @@ import { Ban, Download, MessageCircle, Phone, Search, StickyNote, Trash2, UserRo
 import { FULFILLMENT_TYPE_LABELS, PAYMENT_METHOD_LABELS } from '@siparis/core';
 import type { CustomerDetail, CustomerListItem, CustomerOrderItem } from '@siparis/core/settings/contracts';
 import { SettingsError, SettingsLoading } from '@/components/settings/settings-shell';
+import { telHref } from '@/components/orders/labels';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialog';
@@ -181,8 +182,10 @@ function CustomerDrawer({ id, onErased }: { id: string; onErased: () => void }) 
           {c.name || 'İsimsiz'}
           {c.isBlocked ? <Badge variant="danger">Kara liste</Badge> : null}
         </span>
-        {c.phone ? (
-          <a href={`tel:${c.phone}`} className="inline-flex min-h-hit items-center gap-2 self-start text-base font-semibold text-fg underline underline-offset-4">
+        {c.phone && !telHref(c.phone) ? (
+          <span className="text-base font-semibold text-fg">{c.phone}</span>
+        ) : c.phone ? (
+          <a href={telHref(c.phone)} className="inline-flex min-h-hit items-center gap-2 self-start text-base font-semibold text-fg underline underline-offset-4">
             <Phone aria-hidden className="size-4" />
             {formatPhone(c.phone)}
           </a>

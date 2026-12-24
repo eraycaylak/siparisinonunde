@@ -38,6 +38,8 @@ export interface CreateSessionInput {
   readOnly?: boolean;
   impersonatorUserId?: string | null;
   impersonationReason?: string | null;
+  /** Kurye giriş bağlantısıyla açılıyor: bağlantıyı işletme de açabilir, kişinin kendisi sayılmaz */
+  viaLink?: boolean;
 }
 
 export async function createSession(db: Database, input: CreateSessionInput) {
@@ -56,6 +58,7 @@ export async function createSession(db: Database, input: CreateSessionInput) {
       readOnly: input.readOnly ?? false,
       impersonatorUserId: input.impersonatorUserId ?? null,
       impersonationReason: input.impersonationReason ?? null,
+      viaLink: input.viaLink ?? false,
     })
     .returning();
   return { token, session: row! };
@@ -77,6 +80,33 @@ export function clearSessionCookie(reply: FastifyReply, config: Config): void {
 
 export async function destroySessionByToken(db: Database, token: string): Promise<void> {
   await db.delete(sessions).where(eq(sessions.tokenHash, sha256Hex(token)));
+}
+
+export interface StreamGrant {
+  sessionId: string;
+  tenantId: string;
+  role: TenantRole;
+  /** Üyeliğin şube kısıtı (null = bütün şubeler) */
+  branchId: string | null;
+}
+
+/**
+ * Açık canlı akışın yetkisi sürüyor mu (`last_seen_at` güncellenmez: açık sekme oturumu canlı tutmaz). Oturum silinmiş ya da
+ * süresi dolmuşsa, kullanıcı veya üyelik devre dışıysa, işletme, rol ya da şube kısıtı değişmişse false.
+ */
+export async function streamStillAllowed(db: Database, grant: StreamGrant, now = new Date()): Promise<boolean> {
+  const [row] = await db
+    .select({ s: sessions })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(and(eq(sessions.id, grant.sessionId), gt(sessions.expiresAt, now), isNull(users.disabledAt)));
+  if (!row || row.s.tenantId !== grant.tenantId) return false;
+  if (row.s.kind === 'impersonation') return grant.role === 'owner';
+  const [m] = await db
+    .select({ role: memberships.role, branchId: memberships.branchId })
+    .from(memberships)
+    .where(and(eq(memberships.tenantId, grant.tenantId), eq(memberships.userId, row.s.userId), isNull(memberships.disabledAt)));
+  return Boolean(m && m.role === grant.role && m.branchId === grant.branchId);
 }
 
 /** Çerezdeki token'dan AuthContext çözer; süresi dolmuş/kilitlenmiş oturum null döner (ve silinir). */
@@ -141,6 +171,7 @@ export async function resolveSession(db: Database, token: string): Promise<AuthC
       readOnly: s.readOnly,
       impersonatorUserId: s.impersonatorUserId,
       tenantId: s.tenantId,
+      personal: s.kind === 'user' || (s.kind === 'courier' && s.viaLink === false),
     },
     tenantId,
     role,

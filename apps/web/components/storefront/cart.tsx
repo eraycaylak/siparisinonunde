@@ -16,6 +16,7 @@ import { brandButtonClass } from './brand';
 import { deliveryFeeRange, deliveryMinOrderKurus } from './format';
 import { QUANTITY_MAX, lineStatus, productIndex } from './menu-logic';
 import { QuantityStepper } from './quantity-stepper';
+import { useBackToClose } from './use-back-to-close';
 
 /** Gösterim ara toplamı: güncel menü fiyatıyla (satışta olmayan satırlar hariç). */
 export function useCartView(store: StorefrontView, cart: UseCart) {
@@ -60,6 +61,7 @@ export interface CartSheetProps {
 
 /** S-03 sepet çekmecesi: satırlar, adet, sil (5 sn geri al), ara toplam, min. sepet ipucu, "Siparişi tamamla". */
 export function CartSheet({ open, onOpenChange, slug, store, cart, acceptsOrders, closedText }: CartSheetProps) {
+  useBackToClose(open, () => onOpenChange(false));
   const view = useCartView(store, cart);
   const minOrder = deliveryMinOrderKurus(store);
   const feeRange = deliveryFeeRange(store);
@@ -97,7 +99,9 @@ export function CartSheet({ open, onOpenChange, slug, store, cart, acceptsOrders
               </p>
             ) : null}
             {acceptsOrders ? (
-              <Link href={storefrontHref(slug, '/siparis')} className={cn(brandButtonClass, 'min-h-hit-primary w-full text-lg')} onClick={() => onOpenChange(false)}>
+              // `replace`: sepetin geçmiş kaydı ödeme sayfasına dönüşür, geri tuşu doğrudan menüye götürür. Sepet elle
+              // kapatılmaz; kapatılsaydı kaydı geri alan `history.back()` bu geçişle yarışırdı.
+              <Link replace href={storefrontHref(slug, '/siparis')} className={cn(brandButtonClass, 'min-h-hit-primary w-full text-lg')}>
                 Siparişi tamamla
               </Link>
             ) : (
@@ -129,7 +133,7 @@ export function CartSheet({ open, onOpenChange, slug, store, cart, acceptsOrders
                   {!available ? (
                     <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-warning">
                       <TriangleAlert aria-hidden className="size-4 shrink-0" />
-                      Şu an satışta değil; siparişe eklenmez.
+                      Şu an satışta değil. Siparişi tamamlamak için sepetten çıkarın.
                     </p>
                   ) : null}
                 </div>

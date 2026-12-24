@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { STREAM_EVENT_TYPES, type StreamEventMap, type StreamEventType } from '@siparis/core/contracts/events';
+import { noteServerVersion } from './app-version';
 
 export type StreamStatus = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'offline';
 
@@ -171,7 +172,10 @@ export function useBranchStream<T = unknown>(
       if (type === 'message' && data && typeof data === 'object' && 'type' in data) {
         eventType = String((data as { type: unknown }).type);
       }
-      if (eventType === 'ping') return;
+      if (eventType === 'ping') {
+        noteServerVersion((data as { version?: unknown } | null)?.version);
+        return;
+      }
       try {
         onEventRef.current({
           type: eventType,

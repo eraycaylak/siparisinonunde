@@ -47,7 +47,7 @@ export function VerificationScreen({ token, track, onChanged }: VerificationScre
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
-  const [smsMode, setSmsMode] = useState(order.verification?.method === 'sms_otp');
+  const [smsMode, setSmsMode] = useState(order.verification?.method === 'sms_otp' || Boolean(order.verification?.smsCode));
   /** Yöntemi müşteri mi değiştirdi: odak yönetimi yalnız kullanıcı eylemiyle yapılır (açılışta odak çalınmaz). */
   const [switched, setSwitched] = useState(false);
   const waHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -240,6 +240,7 @@ export function VerificationScreen({ token, track, onChanged }: VerificationScre
           orderId={order.id}
           focusOnMount={switched}
           maskedPhone={order.phoneMasked}
+          pending={v?.smsCode ?? null}
           slug={business.slug}
           businessName={business.name}
           onVerified={() => onChanged?.()}
@@ -299,6 +300,15 @@ export function VerificationScreen({ token, track, onChanged }: VerificationScre
         <p className="text-sm text-fg-muted">
           Sipariş #{order.number} · Bu sayfayı yenileyebilir, daha sonra aynı bağlantıdan geri dönebilirsiniz.
         </p>
+        {/* Yöntem yoksa yukarıdaki uyarı zaten arama düğmesi taşır (MK-12) */}
+        {business.phone && (method || smsMode) ? (
+          <p>
+            {method === 'wa_code' && !v?.smsAvailable ? "WhatsApp'ınız yoksa ya da sorun yaşarsanız: " : 'Sorun mu var? '}
+            <a href={telHref(business.phone)} className="inline-flex min-h-hit items-center gap-2 font-semibold underline underline-offset-4">
+              <Phone aria-hidden className="size-5" /> İşletmeyi arayın · Sipariş #{order.number}
+            </a>
+          </p>
+        ) : null}
         <button
           type="button"
           className="min-h-hit self-start text-sm font-semibold text-fg-muted underline underline-offset-4"

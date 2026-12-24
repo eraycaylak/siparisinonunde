@@ -26,6 +26,7 @@ import { EMAIL_PURPOSE_LABELS, EMAIL_STATUS_LABELS, SUBSCRIPTION_STATUS_LABELS, 
 import { InfoRow, LoadMore, QueryError, StageBadge, StatCard, useAdminAccess, useCursorList } from './common';
 import { ImpersonateButton } from './impersonate-dialog';
 import { PasswordResetButton, PasswordResetDialog, type PasswordResetTarget } from './password-reset-dialog';
+import { TenantBillingCard } from './tenant-billing';
 import { TenantManageForm } from './tenant-manage-form';
 import { TenantNotes } from './tenant-notes';
 import { TenantWhatsappCard } from './tenant-whatsapp';
@@ -199,6 +200,8 @@ function GeneralTab({ d }: { d: AdminTenantDetail }) {
         </Card>
       </div>
 
+      <TenantBillingCard detail={d} />
+
       <ImprintCard d={d} />
 
       <DpaCard d={d} />
@@ -256,7 +259,7 @@ function GeneralTab({ d }: { d: AdminTenantDetail }) {
  */
 function ImprintCard({ d }: { d: AdminTenantDetail }) {
   const t = d.tenant;
-  const badge = imprintAdminBadge(t.imprintMissing, Boolean(t.webLiveAt));
+  const badge = imprintAdminBadge(t.imprintMissing, Boolean(t.webLiveAt), t.kepAddress);
   const etbisUrl = etbisVerificationUrl(t.etbisVerificationId);
   return (
     <Card>
@@ -443,7 +446,7 @@ function MembersTab({ d, canReset }: { d: AdminTenantDetail; canReset: boolean }
                 {m.name}
                 {m.disabled ? (
                   <Badge variant="neutral" size="sm" className="ms-2">
-                    Devre dışı
+                    {m.invitePending ? 'Davet bekliyor' : 'Devre dışı'}
                   </Badge>
                 ) : null}
               </TD>
@@ -459,9 +462,9 @@ function MembersTab({ d, canReset }: { d: AdminTenantDetail; canReset: boolean }
               <TD>{m.hasTotp ? <Badge variant="success" size="sm">Açık</Badge> : <Badge variant="warning" size="sm">Yok</Badge>}</TD>
               {canReset ? (
                 <TD>
-                  <PasswordResetButton
+                  {m.invitePending ? null : <PasswordResetButton
                     onClick={() => setResetTarget({ userId: m.userId, name: m.name, roleLabel: TENANT_ROLE_LABELS[m.role] })}
-                  />
+                  />}
                 </TD>
               ) : null}
             </TR>

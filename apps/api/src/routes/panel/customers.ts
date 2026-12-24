@@ -13,6 +13,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { audit, auditActor } from '../../lib/audit';
 import { requireTenantRole, tenantAuth } from '../../plugins/auth';
+import { maskSupportResponses } from '../../services/admin/support-mask';
 import {
   customerDetail,
   customerOrders,
@@ -28,6 +29,7 @@ const OMC: readonly TenantRole[] = ['owner', 'manager', 'cashier'];
 const idParams = z.object({ id: z.uuid() });
 
 const customerRoutes: FastifyPluginAsyncZod = async (app) => {
+  maskSupportResponses(app);
   app.get(
     '/customers',
     {

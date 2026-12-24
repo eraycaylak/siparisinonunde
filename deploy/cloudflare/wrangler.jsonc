@@ -69,7 +69,7 @@
   // (Worker'ın 03:00 UTC cron turu siler; src/erisim-kaydi.ts). Kovaya yedekleri kapsayan bir yaşam döngüsü kuralı
   // eklenirse öneki "e<dönem>/db/" ve "e<dönem>/uploads/" ile sınırlayın — erişim kaydını 2 yıldan önce silmesin.
   // Canlı veritabanı ve görsel yedekleri (bölge ENAM, Kuzey Amerika doğusu; kişisel veri yurt dışında, KVKK m.9 — 08 §2.11).
-  // Container her açılışta son yedeği buradan geri yükler; entrypoint.sh 2 dakikada bir (değişiklik varsa) ve kapanışta yazar.
+  // Container her açılışta son yedeği buradan geri yükler; entrypoint.sh 30 saniyede bir (değişiklik varsa) ve kapanışta yazar.
   "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "siparisinonunde-dev-yedek" }],
   // E-posta gönderimi (Cloudflare Email Service; src/eposta.ts, docs/18 §3): container'ın http://eposta.internal ucu bu
   // bağlamayla gönderir; API anahtarı yoktur. Bağlama, alan adı "Email Sending"e alınmadan da dağıtılır (belge: deploy
@@ -146,6 +146,9 @@
     "WABA_CONVERSATION_CAP": "",
     // "1": tavana yaklaşıldığında yalnız ÖNEMSİZ durum mesajları düşürülür (sipariş mesajları düşmez)
     "WABA_SHED_NONCRITICAL": "",
+    // "1": ayrılan işletmenin verisi, 30 gün önce haber verildikten sonra GERÇEKTEN silinir (15 §13 "Ayrılan işletme").
+    // Geri alınamaz. Boşken iş yalnız ne yapacağını imha tutanağına yazar; açmadan önce o satırları denetleyin.
+    "TENANT_DELETION_ENABLED": "",
 
     // --- SMS (18 §2) ----------------------------------------------------------------------------------------
     // Doğrulama kodunun kanalı: "sms" (varsayılan; normal SMS, OTP hizmeti gerekmez, iletim raporu okunur) | "otp"

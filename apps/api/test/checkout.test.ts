@@ -13,6 +13,7 @@ import {
   orderItems,
   orderVerificationCodes,
   orders,
+  otpVerifications,
   tenants,
 } from '@siparis/db';
 import { and, eq } from 'drizzle-orm';
@@ -157,8 +158,9 @@ describe('POST /store/:slug/orders — Akış B (WhatsApp kodu)', () => {
     expect(timeout[0]!.dedupeKey).toBe(`awaiting_timeout:${o!.id}`);
     expect(Math.round((timeout[0]!.runAt.getTime() - Date.now()) / 60000)).toBe(30);
     expect(await jobsFor(ctx, o!.id, 'order.alarm_step')).toHaveLength(0);
-    const [c] = await ctx.db.select().from(customers).where(eq(customers.id, o!.customerId!));
-    expect(c!.name).toBe('Ayşe Yılmaz');
+    // Numara doğrulanmadı: sipariş müşterisiz doğar, müşteri kaydı da açılmaz (order-identity.test.ts)
+    expect(o!.customerId).toBeNull();
+    expect(await ctx.db.select().from(customers).where(eq(customers.phoneE164, o!.customerPhone!))).toHaveLength(0);
   });
 
   it('"Bu cihazda hatırla": doğrulanmamış telefon çerez ALAMAZ (numarayı bilen başkasının adresini okuyamaz)', async () => {
@@ -241,11 +243,13 @@ describe('POST /store/:slug/orders — Akış A (link çerezi)', () => {
     const alarms = await jobsFor(ctx, o!.id, 'order.alarm_step');
     expect(alarms.map((j) => j.dedupeKey).sort()).toEqual([2, 3, 4, 5, 6].map((n) => `alarm:${o!.id}:${n}`).sort());
     const [c] = await ctx.db.select().from(customers).where(eq(customers.id, link.customerId));
-    expect(c!.phoneE164).toBe(o!.customerPhone);
+    // Formdaki telefon doğrulanmamıştır: müşteri kaydına yazılmaz (02 §8.3 kural 3), siparişte durur
+    expect(c!.phoneE164).toBeNull();
+    expect(o!.customerPhone).toMatch(/^\+90532/);
     expect(c!.orderCount).toBe(1);
   });
 
-  it('Akış A gel-al: telefon boşsa WhatsApp müşterisinin numarası kullanılır; paket siparişte ve Akış B\'de telefon zorunlu', async () => {
+  it('Akış A: telefon boşsa WhatsApp müşterisinin numarası kullanılır (gel-al ve paket); numara TR cep değilse ve Akış B\'de zorunlu', async () => {
     const link = await createLinkToken(ctx, s);
     await ctx.db.update(customers).set({ phoneE164: '+905337001122' }).where(eq(customers.id, link.customerId));
     const pickup = { fulfillmentType: 'pickup', paymentMethod: 'pay_at_counter', neighborhood: undefined, addressLine: undefined, directions: undefined, changeForKurus: undefined, customerPhone: undefined };
@@ -253,11 +257,19 @@ describe('POST /store/:slug/orders — Akış A (link çerezi)', () => {
     expect(res.statusCode, res.body).toBe(200);
     const [o] = await ctx.db.select().from(orders).where(eq(orders.id, res.json().orderId));
     expect(o).toMatchObject({ customerPhone: '+905337001122', customerId: link.customerId, verificationMethod: 'wa_link' });
-    // Paket siparişte telefon yine zorunlu
     const delivery = await placeOrder(ctx, s.slug, orderBody(s, { customerPhone: undefined }), { cookie: link.cookie });
-    expectError(delivery, 400, 'validation_error');
-    // Akış B (bağlantı yok): gel-al da olsa zorunlu
+    expect(delivery.statusCode, delivery.body).toBe(200);
+    const [d] = await ctx.db.select().from(orders).where(eq(orders.id, delivery.json().orderId));
+    expect(d).toMatchObject({ status: 'new', fulfillmentType: 'delivery', customerPhone: '+905337001122' });
+    // Yabancı ya da bilinmeyen numara: alan yine istenir (kurye arayamaz, SMS gitmez)
+    for (const phoneE164 of ['+4915112345678', null]) {
+      const other = await createLinkToken(ctx, s);
+      await ctx.db.update(customers).set({ phoneE164 }).where(eq(customers.id, other.customerId));
+      expectError(await placeOrder(ctx, s.slug, orderBody(s, { customerPhone: undefined }), { cookie: other.cookie }), 400, 'validation_error');
+    }
+    // Akış B (bağlantı yok): gel-al da paket de zorunlu
     expectError(await placeOrder(ctx, s.slug, orderBody(s, pickup)), 400, 'validation_error');
+    expectError(await placeOrder(ctx, s.slug, orderBody(s, { customerPhone: undefined })), 400, 'validation_error');
   });
 
   it('geçersiz/başka işletmenin çerezi Akış B\'ye düşer', async () => {
@@ -320,6 +332,28 @@ describe('WhatsApp\'sız mod (SMS OTP)', () => {
     expect(await jobsFor(ctx, r.orderId, 'order.alarm_step')).toHaveLength(5);
     const timeout = await jobsFor(ctx, r.orderId, 'order.awaiting_timeout');
     expect(timeout[0]!.status).toBe('cancelled');
+  });
+
+  it('telefonsuz istek siparişteki numaraya gider; takip yanıtı bekleyen kodu maskeli verir, kilitlenince/doğrulanınca vermez', async () => {
+    const r = (await placeOrder(ctx, sms.slug, orderBody(sms))).json();
+    const track = async () => (await ctx.request({ method: 'GET', url: new URL(r.trackingUrl).pathname.replace('/t/', '/api/v1/store/track/') })).json();
+    expect((await track()).order.verification).toMatchObject({ method: 'sms_otp', smsCode: null });
+    const [o] = await ctx.db.select().from(orders).where(eq(orders.id, r.orderId));
+    const send = await ctx.request({ method: 'POST', url: `/api/v1/store/orders/${r.orderId}/sms-otp`, body: {}, headers: { 'x-forwarded-for': freshIp() } });
+    expect(send.statusCode, send.body).toBe(200);
+    const job = (await jobsFor(ctx, r.orderId, 'sms.send'))[0]!.payload as { to: string };
+    expect(job.to).toBe(o!.customerPhone);
+
+    const t = await track();
+    expect(t.order.verification.smsCode).toEqual({ phoneMasked: send.json().phoneMasked, expiresAt: send.json().expiresAt, resendAfterSec: expect.any(Number) });
+    expect(t.order.verification.smsCode.resendAfterSec).toBeGreaterThan(50);
+    expect(t.order.verification.smsCode.resendAfterSec).toBeLessThanOrEqual(60);
+    expect(JSON.stringify(t)).not.toContain(o!.customerPhone!.slice(3));
+
+    await ctx.db.update(otpVerifications).set({ attempts: 5 }).where(eq(otpVerifications.orderId, r.orderId));
+    expect((await track()).order.verification.smsCode).toBeNull();
+    await ctx.db.update(otpVerifications).set({ attempts: 0, expiresAt: new Date(Date.now() - 1000) }).where(eq(otpVerifications.orderId, r.orderId));
+    expect((await track()).order.verification.smsCode).toBeNull();
   });
 
   it('5 hatalı denemeden sonra kod kilitlenir', async () => {

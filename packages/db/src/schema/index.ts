@@ -15,3 +15,4 @@ export * from './shared-wa-ext';
 export * from './wa-content-ext';
 export * from './account-email-ext';
 export * from './sms-ext';
+export * from './subscription-ext';

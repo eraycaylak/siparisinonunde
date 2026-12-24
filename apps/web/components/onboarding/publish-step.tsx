@@ -7,6 +7,7 @@ import { Check, Circle, ExternalLink, Rocket, TriangleAlert, Undo2 } from 'lucid
 import { toast } from 'sonner';
 import type { OnboardingStatus, OnboardingStepCode } from '@siparis/core/settings/contracts';
 import { AccountEmailCard } from '@/components/auth/account-email-card';
+import { PhoneVerifyCard } from '@/components/auth/phone-verify-card';
 import { SETTINGS_KEYS } from '@/components/settings/api';
 import { Section } from '@/components/settings/settings-shell';
 import { publicStorefrontUrl } from '@/components/settings/urls';
@@ -16,9 +17,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { apiFetch, errorMessage } from '@/lib/api';
 import { currentRole, ME_QUERY_KEY, useMe } from '@/lib/auth';
 import { cn } from '@/lib/cn';
-import { planMailto } from '@/lib/panel-bands';
+import { SUBSCRIPTION_PATH } from '@/lib/panel-bands';
 import { publishBlockers, publishState } from '@/lib/setup-progress';
-import { SUPPORT_EMAIL } from '@/lib/site';
 
 /**
  * Sihirbazın son adımı (00 §12a madde 12): sahibin tek seferlik yayın onayı. Platform onayı YOKTUR; onay varken son eksik
@@ -59,13 +59,16 @@ export function PublishStep({ status, onGo }: { status: OnboardingStatus; onGo: 
         variant="danger"
         title={status.webLiveAt ? 'Online sipariş alma durdu' : 'Sayfanız şu an yayına alınamaz'}
         action={
-          <a href={planMailto(me.data?.tenant?.name)} className={buttonVariants({ variant: 'secondary' })}>
-            {SUPPORT_EMAIL} adresine yaz
-          </a>
+          isOwner ? (
+            <Link href={SUBSCRIPTION_PATH} className={buttonVariants({ variant: 'secondary' })}>
+              Aboneliği aç
+            </Link>
+          ) : undefined
         }
       >
         {status.webLiveAt ? 'Müşterileriniz sayfanızı açabilir ama sipariş veremez. ' : ''}
-        Deneme süreniz bitmiş ya da hesabınız askıda. Bilgileriniz duruyor. Devam etmek için kayıtlı e-postanızdan bize yazın.
+        Deneme süreniz bitmiş ya da hesabınız askıda. Bilgileriniz duruyor.{' '}
+        {isOwner ? 'Paketinizi Abonelik ekranından seçin.' : 'Paketi işletme sahibi Abonelik ekranından seçer.'}
       </Alert>
     );
   }
@@ -113,6 +116,7 @@ export function PublishStep({ status, onGo }: { status: OnboardingStatus; onGo: 
       </Section>
 
       {status.account ? <AccountEmailCard account={status.account} email={me.data?.user.email ?? null} /> : null}
+      <PhoneVerifyCard />
 
       {state === 'waiting' ? (
         <Alert

@@ -7,6 +7,7 @@ import { loadConfig, productionConfigWarnings, webPushConfigWarnings } from './c
 import { registerAllJobs } from './jobs/index';
 import { runWorker } from './lib/jobs';
 import { logSerializers } from './lib/log';
+import { syncOpsAlertRecipient } from './services/admin/ops-alert';
 import { syncSharedWaAccounts } from './services/messaging/shared';
 import { configureTwilioRuntime } from './wa/twilio-runtime';
 
@@ -28,6 +29,8 @@ async function main() {
   configureTwilioRuntime(config, handle.db);
   // Ortak numara satırlarının gösterim numarası (API açılışıyla aynı; hangisi önce açılırsa)
   await syncSharedWaAccounts(handle.db, config).catch((err: unknown) => log.warn({ err }, 'ortak numara satırları güncellenemedi'));
+  // Kritik uyarının e-posta alıcısı (Worker'da saklanır; sonra saatte bir: cron.ops_alert_recipient)
+  void syncOpsAlertRecipient({ db: handle.db, config, log });
 
   const controller = new AbortController();
   const stop = (signal: string) => {

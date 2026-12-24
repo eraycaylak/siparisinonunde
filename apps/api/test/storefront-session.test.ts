@@ -106,13 +106,14 @@ describe('POST /store/:slug/session', () => {
     expect(after2!.firstOpenedAt!.getTime()).toBe(after!.firstOpenedAt!.getTime());
   });
 
-  it('son teslim edilen sipariş: yalnız hâlâ aktif ürün ve seçenekler, güncel toplam', async () => {
+  it('son teslim edilen sipariş: satıştan kalkan ürün ve seçenek işaretli kalır, toplam yalnız satılanlardan', async () => {
     const { token } = await createLinkToken(a.tenantId, customerId);
     const { body } = await postSession({ linkToken: token });
     expect(body.lastOrderSource).toBe('link');
     expect(body.lastOrder).not.toBeNull();
     expect(body.lastOrder!.items).toEqual([
-      { productId: menu.pide, name: 'Kıymalı Pide', quantity: 2, optionIds: [menu.optAcili, menu.optKasar] },
+      { productId: menu.pide, name: 'Kıymalı Pide', quantity: 2, optionIds: [menu.optAcili, menu.optKasar, menu.optInactive] },
+      { productId: null, name: 'Pasif Ürün', quantity: 1, optionIds: [] },
       { productId: menu.ayran, name: 'Ayran', quantity: 1, optionIds: [] },
     ]);
     // Güncel fiyat: (20000 + 0 + 3000) × 2 + 3000
@@ -144,6 +145,14 @@ describe('POST /store/:slug/session', () => {
     expect(res.body).toMatchObject({ customer: null, linkStatus: 'expired' });
   });
 
+  it('sohbetteki eski bağlantıya basmak yeni bağlantının geçerli oturumunu düşürmez; eski bağlantı kimlik vermez', async () => {
+    const fresh = await createLinkToken(a.tenantId, customerId);
+    const old = await createLinkToken(a.tenantId, null, -60_000);
+    const { res, body } = await postSession({ linkToken: old.token }, `sf_link_${SLUG}=${fresh.token}`);
+    expect(body).toMatchObject({ linkStatus: 'active', customer: { name: 'Ayşe' } });
+    expect(cookieOf(res, `sf_link_${SLUG}`)).toBeUndefined();
+  });
+
   it('süresi dolmuş çerez temizlenir', async () => {
     const { token } = await createLinkToken(a.tenantId, customerId, -60_000);
     const { res, body } = await postSession({}, `sf_link_${SLUG}=${token}`);
@@ -163,7 +172,7 @@ describe('POST /store/:slug/session', () => {
     const ok = await postSession({}, `sf_cust_${SLUG}=${signed}`);
     expect(ok.body.customer).toBeNull();
     expect(ok.body.lastOrderSource).toBe('device');
-    expect(ok.body.lastOrder?.items).toHaveLength(2);
+    expect(ok.body.lastOrder?.items).toHaveLength(3);
 
     const tampered = `${customerId}.${'0'.repeat(64)}`;
     const bad = await postSession({}, `sf_cust_${SLUG}=${tampered}`);
@@ -193,6 +202,10 @@ describe('POST /store/:slug/session', () => {
     const link = await postSession({ linkToken: token });
     expect(link.body.prefill).toMatchObject({ source: 'link', name: 'Ayşe', phone: null, phoneMasked: '0*** *** 45 12', phoneKnown: true });
     expect(link.body.prefill?.address?.neighborhood).toBe('Medrese');
+    // Yabancı numara siparişte kullanılamaz: form alanı zorunlu tutar
+    await ctx.db.update(customers).set({ phoneE164: '+4915112345678' }).where(eq(customers.id, customerId));
+    expect((await postSession({ linkToken: token })).body.prefill?.phoneKnown).toBe(false);
+    await ctx.db.update(customers).set({ phoneE164: '+905321234512' }).where(eq(customers.id, customerId));
     expect((await postSession({})).body.prefill).toBeNull();
     const foreign = await postSession({}, `sf_cust_${SLUG}=${signCustomerCookie(ctx.config.SESSION_SECRET, otherCustomerId)}`);
     expect(foreign.body.prefill).toBeNull();
@@ -220,12 +233,20 @@ describe('POST /store/:slug/session', () => {
     expect(body).toMatchObject({ linkStatus: 'active', customer: null, lastOrder: null });
   });
 
-  it('sonradan pasifleşen ürün son siparişten düşer', async () => {
+  it('sonradan pasifleşen ürün ve silinen seçenek işaretlenir; satılan ürün kalmazsa kart yok', async () => {
     await ctx.db.update(products).set({ isActive: false }).where(eq(products.id, menu.ayran));
     const { token } = await createLinkToken(a.tenantId, customerId);
     const { body } = await postSession({ linkToken: token });
-    expect(body.lastOrder!.items.map((i) => i.name)).toEqual(['Kıymalı Pide']);
+    expect(body.lastOrder!.items.map((i) => [i.name, Boolean(i.productId)])).toEqual([['Kıymalı Pide', true], ['Pasif Ürün', false], ['Ayran', false]]);
+    expect(body.lastOrder!.totalKurus).toBe(46000);
+
+    await ctx.db.update(orderItemOptions).set({ optionId: null }).where(eq(orderItemOptions.optionId, menu.optInactive));
+    expect((await postSession({ linkToken: token })).body.lastOrder!.items[0]).toMatchObject({ optionIds: [menu.optAcili, menu.optKasar], optionsRemoved: true });
+
+    await ctx.db.update(products).set({ isActive: false }).where(eq(products.id, menu.pide));
+    expect((await postSession({ linkToken: token })).body.lastOrder).toBeNull();
     await ctx.db.update(products).set({ isActive: true }).where(eq(products.id, menu.ayran));
+    await ctx.db.update(products).set({ isActive: true }).where(eq(products.id, menu.pide));
   });
 });
 

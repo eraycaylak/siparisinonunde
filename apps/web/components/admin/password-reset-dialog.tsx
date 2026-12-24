@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Textarea } from '@/components/ui/textarea';
-import { apiFetch, errorMessage, fieldErrorsOf } from '@/lib/api';
+import { Checkbox } from '@/components/ui/checkbox';
+import { apiFetch, errorMessage, fieldErrorsOf, isApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 
 /** Gerekçe alt sınırı adminReasonSchema ile aynı (05 §A.1 #6). */
@@ -41,6 +42,9 @@ export function PasswordResetDialog({
   const [reason, setReason] = useState('');
   const [fieldError, setFieldError] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
+  // Hesap başka işletmelerde de etkin: sunucu ayrı onay istedi (409 shared_account_confirm)
+  const [sharedWarning, setSharedWarning] = useState<string | null>(null);
+  const [sharedConfirmed, setSharedConfirmed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AdminPasswordResetResponse | null>(null);
 
@@ -50,6 +54,8 @@ export function PasswordResetDialog({
       setReason('');
       setFieldError(undefined);
       setError(null);
+      setSharedWarning(null);
+      setSharedConfirmed(false);
       setResult(null);
     }
     onOpenChange(open);
@@ -66,13 +72,17 @@ export function PasswordResetDialog({
     setFieldError(undefined);
     setLoading(true);
     try {
-      const body: AdminPasswordResetRequest = { reason: reason.trim() };
+      const body: AdminPasswordResetRequest = { reason: reason.trim(), ...(sharedConfirmed ? { confirmOtherTenants: true } : {}) };
       const res = await apiFetch<AdminPasswordResetResponse>(`/admin/tenants/${tenantId}/members/${target.userId}/reset-password`, {
         method: 'POST',
         body,
       });
       setResult(res);
     } catch (err) {
+      if (isApiError(err) && err.code === 'shared_account_confirm') {
+        setSharedWarning(err.message);
+        return;
+      }
       setFieldError(fieldErrorsOf(err).reason);
       setError(errorMessage(err, 'Parola sıfırlanamadı.'));
     } finally {
@@ -117,7 +127,7 @@ export function PasswordResetDialog({
             <Button variant="secondary" onClick={() => close(false)} disabled={loading}>
               Vazgeç
             </Button>
-            <Button type="submit" form="password-reset-form" variant="danger" loading={loading}>
+            <Button type="submit" form="password-reset-form" variant="danger" loading={loading} disabled={Boolean(sharedWarning) && !sharedConfirmed}>
               <KeyRound aria-hidden />
               Parolayı sıfırla
             </Button>
@@ -165,6 +175,16 @@ export function PasswordResetDialog({
           >
             <Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={500} autoFocus />
           </Field>
+          {sharedWarning ? (
+            <Alert variant="warning" title="Bu hesap başka işletmelerde de kullanılıyor">
+              <p>{sharedWarning}</p>
+              <Checkbox
+                label="Talebin kişinin kendisinden geldiğini doğruladım"
+                checked={sharedConfirmed}
+                onChange={(e) => setSharedConfirmed(e.target.checked)}
+              />
+            </Alert>
+          ) : null}
           {error ? <Alert variant="danger">{error}</Alert> : null}
         </form>
       )}

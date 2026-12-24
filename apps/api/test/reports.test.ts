@@ -1,10 +1,11 @@
-// Dilim 4 — raporlar: gün sonu (İstanbul gün sınırı, test siparişi hariç, ödeme yöntemi kırılımı, en çok satanlar,
+// Dilim 4 — raporlar: gün sonu (iş günü 05.00–05.00 İstanbul, test siparişi hariç, ödeme yöntemi kırılımı, en çok satanlar,
 // onay süresi), dönem özeti (seri, kanal, ısı haritası), tasarruf (04 §11.3); yetki ve yalıtım.
 
-import { tenants } from '@siparis/db';
+import { orders, tenants } from '@siparis/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestContext, expectError, type TestContext, type TestTenant } from './helpers';
+import { businessToday } from '../src/services/reports/index';
 import { insertOrder } from './settings-helpers';
 
 let ctx: TestContext;
@@ -22,8 +23,8 @@ beforeAll(async () => {
   b = await ctx.createTenantWithOwner();
   cashier = await ctx.createStaff(a.tenantId, 'cashier');
   const base = { tenantId: a.tenantId, branchId: a.branchId };
-  // 20 Eylül 2026 (Pazar) — İstanbul günü
-  const o1 = await insertOrder(ctx.db, { ...base, placedAt: ist('2026-09-20T00:10:00'), totalKurus: 20000, paymentMethod: 'cash_on_delivery', itemName: 'Lahmacun', quantity: 4, channel: 'web' });
+  // 20 Eylül 2026 (Pazar) iş günü: 20 Eylül 05.00 – 21 Eylül 05.00. İlk sipariş gece yarısından SONRA (01.30)
+  const o1 = await insertOrder(ctx.db, { ...base, placedAt: ist('2026-09-21T01:30:00'), totalKurus: 20000, paymentMethod: 'cash_on_delivery', itemName: 'Lahmacun', quantity: 4, channel: 'web' });
   await insertOrder(ctx.db, {
     ...base,
     placedAt: ist('2026-09-20T23:30:00'),
@@ -38,9 +39,9 @@ beforeAll(async () => {
   await insertOrder(ctx.db, { ...base, placedAt: ist('2026-09-20T13:00:00'), status: 'rejected', totalKurus: 9000 });
   await insertOrder(ctx.db, { ...base, placedAt: ist('2026-09-20T14:00:00'), status: 'cancelled', totalKurus: 7000 });
   await insertOrder(ctx.db, { ...base, placedAt: ist('2026-09-20T15:00:00'), status: 'awaiting_customer', totalKurus: 5000 });
-  // Test siparişi (hariç) ve gün sınırı dışı (21 Eylül 00:30 İstanbul = 20 Eylül 21:30 UTC)
+  // Test siparişi (hariç) ve iş günü dışı (21 Eylül 05.30 İstanbul)
   await insertOrder(ctx.db, { ...base, placedAt: ist('2026-09-20T18:00:00'), totalKurus: 99900, testKind: 'onboarding_test', itemName: 'Test Ürünü' });
-  await insertOrder(ctx.db, { ...base, placedAt: ist('2026-09-21T00:30:00'), totalKurus: 50000, itemName: 'Ertesi Gün' });
+  await insertOrder(ctx.db, { ...base, placedAt: ist('2026-09-21T05:30:00'), totalKurus: 50000, itemName: 'Ertesi Gün' });
   await insertOrder(ctx.db, { ...base, placedAt: ist('2026-09-19T23:50:00'), totalKurus: 40000, itemName: 'Önceki Gün' });
   // Başka tenant (yalıtım)
   await insertOrder(ctx.db, { tenantId: b.tenantId, branchId: b.branchId, placedAt: ist('2026-09-20T12:00:00'), totalKurus: 77700 });
@@ -52,12 +53,12 @@ afterAll(async () => {
 });
 
 describe('GET /panel/reports/daily', () => {
-  it('İstanbul günü; test siparişi ve başka tenant hariç; kasa özeti', async () => {
+  it('iş günü 05.00–05.00 (01.30 siparişi akşamın kasasında); test siparişi ve başka tenant hariç; kasa özeti', async () => {
     const res = await req('/reports/daily?date=2026-09-20', a.ownerCookie);
     expect(res.statusCode, res.body).toBe(200);
     const r = res.json();
-    expect(r.from).toBe('2026-09-19T21:00:00.000Z');
-    expect(r.to).toBe('2026-09-20T21:00:00.000Z');
+    expect(r.from).toBe('2026-09-20T02:00:00.000Z');
+    expect(r.to).toBe('2026-09-21T02:00:00.000Z');
     expect(r.byStatus).toEqual({ delivered: 3, rejected: 1, cancelled: 1, awaiting_customer: 1 });
     expect(r.deliveredCount).toBe(3);
     expect(r.receivedCount).toBe(5);
@@ -100,6 +101,56 @@ describe('GET /panel/reports/daily', () => {
   });
 });
 
+describe('iş günü sınırı ve doğrulanmamış sipariş', () => {
+  it('sınır saati şubeye aittir: 00.00 seçilince takvim günü; ayar uç noktasından değişir', async () => {
+    const c = await ctx.createTenantWithOwner();
+    await insertOrder(ctx.db, { tenantId: c.tenantId, branchId: c.branchId, placedAt: ist('2026-09-21T01:30:00'), totalKurus: 12300 });
+    expect((await req('/reports/daily?date=2026-09-20', c.ownerCookie)).json()).toMatchObject({ businessDayCutoff: '05:00', revenueKurus: 12300 });
+    const patch = (value: string) =>
+      ctx.request({ method: 'PATCH', url: `/api/v1/panel/branches/${c.branchId}`, cookie: c.ownerCookie, body: { businessDayCutoff: value } });
+    expect((await patch('00:00')).json().businessDayCutoff).toBe('00:00');
+    expect((await req('/reports/daily?date=2026-09-20', c.ownerCookie)).json().revenueKurus).toBe(0);
+    expect((await req('/reports/daily?date=2026-09-21', c.ownerCookie)).json().revenueKurus).toBe(12300);
+    expect((await patch('14:00')).statusCode).toBe(400);
+  });
+
+  it('GET /reports/today iş gününü ve sınırı verir; kasiyer görür, mutfak göremez', async () => {
+    const res = await req('/reports/today', cashier.cookie);
+    expect(res.json()).toEqual({ today: businessToday('05:00'), cutoff: '05:00' });
+    expect((await req('/reports/daily', cashier.cookie)).json().date).toBe(res.json().today);
+    const kitchen = await ctx.createStaff(a.tenantId, 'kitchen');
+    expectError(await req('/reports/today', kitchen.cookie), 403, 'forbidden');
+    expectError(await req(`/reports/today?branchId=${b.branchId}`, a.ownerCookie), 404, 'not_found');
+  });
+
+  it('businessToday: 04.59 dün, 05.00 bugün', () => {
+    expect(businessToday('05:00', ist('2026-09-21T04:59:00'))).toBe('2026-09-20');
+    expect(businessToday('05:00', ist('2026-09-21T05:00:00'))).toBe('2026-09-21');
+  });
+
+  it('sipariş geçmişi ve dışa aktarma aynı sınırı kullanır', async () => {
+    const list = (await req('/orders?from=2026-09-20&to=2026-09-20&limit=100', a.ownerCookie)).json();
+    expect(list.items.some((o: { placedAt: string }) => o.placedAt === '2026-09-20T22:30:00.000Z')).toBe(true);
+    expect(list.items.some((o: { placedAt: string }) => o.placedAt === '2026-09-21T02:30:00.000Z')).toBe(false);
+    const csv = await req('/exports/orders.csv?from=2026-09-20&to=2026-09-20', a.ownerCookie);
+    expect(csv.body).toContain('200,00');
+    expect(csv.body).not.toContain('500,00');
+  });
+
+  it('müşterinin doğrulamadan vazgeçtiği sipariş hiçbir toplamda görünmez', async () => {
+    const c = await ctx.createTenantWithOwner();
+    const base = { tenantId: c.tenantId, branchId: c.branchId, placedAt: ist('2026-09-20T12:00:00') };
+    const o = await insertOrder(ctx.db, { ...base, status: 'cancelled', extra: { cancelledBy: 'customer', cancelReason: 'customer_request', verifiedAt: null } });
+    let r = (await req('/reports/daily?date=2026-09-20', c.ownerCookie)).json();
+    expect(r).toMatchObject({ receivedCount: 0, cancelledCount: 0, cancelledKurus: 0, cancelReasons: [], byChannel: [] });
+    expect((await req('/reports/summary?from=2026-09-20&to=2026-09-20', c.ownerCookie)).json().totals.receivedCount).toBe(0);
+    // Doğrulandıktan sonra iptal edilen sayılır
+    await ctx.db.update(orders).set({ verifiedAt: base.placedAt }).where(eq(orders.id, o.id));
+    r = (await req('/reports/daily?date=2026-09-20', c.ownerCookie)).json();
+    expect(r).toMatchObject({ receivedCount: 1, cancelledCount: 1, cancelReasons: [{ reason: 'customer_request', count: 1 }] });
+  });
+});
+
 describe('GET /panel/reports/summary', () => {
   it('günlük seri, önceki dönem, kanal kırılımı ve saat×gün ısı haritası', async () => {
     const res = await req('/reports/summary?from=2026-09-14&to=2026-09-20', a.ownerCookie);
@@ -112,8 +163,8 @@ describe('GET /panel/reports/summary', () => {
     expect(r.previous).toEqual({ receivedCount: 0, deliveredCount: 0, revenueKurus: 0 });
     expect(r.heatmap).toHaveLength(7);
     expect(r.heatmap[0]).toHaveLength(24);
-    // 20 Eylül 2026 Pazar (0): 00.10, 12.00, 13.00, 14.00 (iptal tenant_no_response sayılır), 23.30
-    expect(r.heatmap[0][0]).toBe(1);
+    // Isı haritasında gün ve saat GERÇEKTİR: 01.30 siparişi pazartesi (1) 01 hücresinde
+    expect(r.heatmap[1][1]).toBe(1);
     expect(r.heatmap[0][23]).toBe(1);
     expect(r.heatmap[0][18]).toBe(0); // test siparişi
     expect(r.heatmap[6][23]).toBe(1); // 19 Eylül Cumartesi 23.50

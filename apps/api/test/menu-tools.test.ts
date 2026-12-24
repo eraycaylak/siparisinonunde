@@ -9,6 +9,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { computeNewPrice } from '../src/services/menu/bulk-price';
 import { parseCsv, parseMenuCsv } from '../src/services/menu/csv';
+import { UPLOAD_QUOTA, createUploadGate, isDiskLow, readBodyWithTimeout } from '../src/services/menu/upload-guard';
 import { parseVariantName, variantName } from '../src/services/menu/image-variants';
 import { createTestContext, expectError, type TestContext, type TestTenant } from './helpers';
 import { TINY_PNG, multipartBody, seedMenu, type SeededMenu } from './menu-helpers';
@@ -95,9 +96,36 @@ describe('POST /panel/menu/bulk-price', () => {
     // 24 sa içinde geri al
     const revert = await post(`/menu/bulk-price/${body.batchId}/revert`, a.ownerCookie, {});
     expect(revert.statusCode, revert.body).toBe(200);
-    expect(revert.json()).toEqual({ ok: true, restoredCount: 2 });
+    expect(revert.json()).toEqual({ ok: true, restoredCount: 2, skippedCount: 0 });
     expect(await price(menuA.pide)).toBe(20000);
     expectError(await post(`/menu/bulk-price/${body.batchId}/revert`, a.ownerCookie, {}), 409, 'already_reverted');
+  });
+
+  it('geri al bandı sunucudan gelir; geri alma elle değiştirilen fiyatı ezmez; eski (yeni fiyatı yazılmamış) kayıtta davranış aynı', async () => {
+    const menuOf = async (cookie: string) => (await ctx.request({ method: 'GET', url: `${P}/menu`, cookie })).json();
+    expect((await menuOf(a.ownerCookie)).lastPriceBatch).toBeNull();
+    const apply = async () =>
+      (await post('/menu/bulk-price', a.ownerCookie, { productIds: [menuA.pide, menuA.ayran], kind: 'percent', value: 10, rounding: 'none', preview: false })).json() as BulkPriceResponse;
+    const first = await apply();
+    expect((await menuOf(a.ownerCookie)).lastPriceBatch).toMatchObject({ id: first.batchId, count: 2 });
+    // Kasiyer düzenleyemez: bant alanı hiç gelmez; başka işletme de görmez
+    expect(await menuOf(cashier)).not.toHaveProperty('lastPriceBatch');
+    expect((await menuOf(b.ownerCookie)).lastPriceBatch).toBeNull();
+    expectError(await post(`/menu/bulk-price/${first.batchId}/revert`, b.ownerCookie, {}), 404, 'not_found');
+
+    await ctx.db.update(products).set({ priceKurus: 4200 }).where(eq(products.id, menuA.ayran));
+    const res = await post(`/menu/bulk-price/${first.batchId}/revert`, a.ownerCookie, {});
+    expect(res.json()).toEqual({ ok: true, restoredCount: 1, skippedCount: 1 });
+    expect(await price(menuA.pide)).toBe(20000);
+    expect(await price(menuA.ayran)).toBe(4200);
+    expect((await menuOf(a.ownerCookie)).lastPriceBatch).toBeNull();
+
+    await ctx.db.update(products).set({ priceKurus: 3000 }).where(eq(products.id, menuA.ayran));
+    const second = await apply();
+    await ctx.db.update(priceChangeBatches).set({ newPrices: null }).where(eq(priceChangeBatches.id, second.batchId!));
+    await ctx.db.update(products).set({ priceKurus: 4200 }).where(eq(products.id, menuA.ayran));
+    expect((await post(`/menu/bulk-price/${second.batchId}/revert`, a.ownerCookie, {})).json()).toMatchObject({ restoredCount: 2 });
+    expect(await price(menuA.ayran)).toBe(3000);
   });
 
   it('negatif fiyat yasak: önizlemede işaretlenir, uygulama 400 invalid_price', async () => {
@@ -207,6 +235,63 @@ describe('POST /panel/uploads', () => {
     const res = await upload(a.ownerCookie, { filename: 'orta.png', contentType: 'image/png', data: mid });
     expect(res.statusCode, res.body).toBe(201);
     expect((res.json() as { size: number }).size).toBeLessThan(mid.length);
+  });
+
+  it('aşamalı büyük JPEG 415 image_too_large', async () => {
+    const data = await sharp({ create: { width: 7000, height: 7000, channels: 3, background: '#c0392b' } }).jpeg({ progressive: true }).toBuffer();
+    expectError(await upload(a.ownerCookie, { filename: 'dev.jpg', contentType: 'image/jpeg', data }), 415, 'image_too_large');
+  });
+
+  it('günlük kota işletme başınadır: dolan işletme 429 alır, diğer işletme yüklemeye devam eder', async () => {
+    const rows = Array.from({ length: UPLOAD_QUOTA.perDay }, () => ({ tenantId: a.tenantId, action: 'menu.upload', entityType: 'kota-testi' }));
+    await ctx.db.insert(auditLog).values(rows);
+    try {
+      const file = { filename: 'a.png', contentType: 'image/png', data: TINY_PNG };
+      expectError(await upload(a.ownerCookie, file), 429, 'upload_quota_exceeded');
+      expect((await upload(b.ownerCookie, file)).statusCode).toBe(201);
+    } finally {
+      await ctx.db.delete(auditLog).where(eq(auditLog.entityType, 'kota-testi'));
+    }
+  });
+
+  it('kapı: görseller sırayla işlenir; yer dolunca ve işletme payı dolunca 429, bırakılınca açılır', async () => {
+    const gate = createUploadGate(3, 2);
+    const l1 = gate.enter('t1');
+    gate.enter('t1');
+    expect(() => gate.enter('t1')).toThrow(/Çok fazla/);
+    gate.enter('t2');
+    expect(() => gate.enter('t3')).toThrow(/Çok fazla/);
+    l1();
+    l1(); // ikinci çağrı ikinci bir yer AÇMAZ
+    gate.enter('t3');
+    expect(() => gate.enter('t2')).toThrow(/Çok fazla/);
+
+    let active = 0;
+    let peak = 0;
+    const job = (fail: boolean) => async () => {
+      peak = Math.max(peak, ++active);
+      await new Promise((r) => setTimeout(r, 5));
+      active--;
+      if (fail) throw new Error('x');
+      return 1;
+    };
+    const res = await Promise.allSettled([gate.run(job(false)), gate.run(job(true)), gate.run(job(false))]);
+    expect(res.map((x) => x.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
+    expect(peak).toBe(1);
+  });
+
+  it('gövde zamanında gelmezse 408 ve akış kesilir', async () => {
+    let aborted = false;
+    await expect(readBodyWithTimeout(() => new Promise<Buffer>(() => {}), () => (aborted = true), 10)).rejects.toMatchObject({ statusCode: 408 });
+    expect(aborted).toBe(true);
+  });
+
+  it('disk eşiği: oran VE mutlak alan birlikte düşükse kapanır; okunamazsa kapanmaz', () => {
+    const MB = 1024 * 1024;
+    expect(isDiskLow({ pct: 10, bytes: 400 * MB })).toBe(true);
+    expect(isDiskLow({ pct: 10, bytes: 20_000 * MB })).toBe(false);
+    expect(isDiskLow({ pct: 40, bytes: 400 * MB })).toBe(false);
+    expect(isDiskLow(null)).toBe(false);
   });
 
   it('5 MB üstü 413', async () => {

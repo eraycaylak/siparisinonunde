@@ -18,7 +18,7 @@ import { Sheet } from '@/components/ui/sheet';
 import { apiFetch, errorMessage } from '@/lib/api';
 import { currentRole, useMe } from '@/lib/auth';
 import { formatPhone, formatRelative } from '@/lib/format';
-import { TENANT_ROLE_LABELS } from '@/lib/labels';
+import { INVITE_VOIDED_TEXT, TENANT_ROLE_LABELS } from '@/lib/labels';
 import { SETTINGS_KEYS, useStaff } from './api';
 import { Section, SettingsError, SettingsLoading, issuesOf } from './settings-shell';
 
@@ -63,7 +63,7 @@ export function StaffManager() {
     try {
       await apiFetch(`/panel/staff/${s.userId}`, { method: 'DELETE' });
       await refresh();
-      toast.success(`${s.name} personel listesinden çıkarıldı.`);
+      toast.success(s.invitePending ? 'Davet geri çekildi.' : `${s.name} personel listesinden çıkarıldı.`);
     } catch (err) {
       toast.error(errorMessage(err, 'Kaldırılamadı.'));
     } finally {
@@ -95,9 +95,22 @@ export function StaffManager() {
                     {s.name}
                     {s.isSelf ? <Badge variant="info" size="sm">Siz</Badge> : null}
                     {s.disabled ? <Badge variant="neutral" size="sm">Devre dışı</Badge> : null}
+                    {s.inviteVoided ? (
+                      <Badge variant="danger" size="sm">Davet geçersiz oldu</Badge>
+                    ) : s.invitePending ? (
+                      <Badge variant="warning" size="sm">Daveti kabul etmesi bekleniyor</Badge>
+                    ) : null}
                   </span>
                   <span className="truncate text-sm text-fg-muted">{[s.email, s.phone ? formatPhone(s.phone) : null].filter(Boolean).join(' · ')}</span>
-                  <span className="text-sm text-fg-muted">{s.lastLoginAt ? `Son giriş ${formatRelative(s.lastLoginAt)}` : 'Henüz giriş yapmadı'}</span>
+                  <span className="text-sm text-fg-muted">
+                    {s.inviteVoided
+                      ? INVITE_VOIDED_TEXT
+                      : s.invitePending
+                      ? 'Kişi kendi hesabıyla giriş yapıp daveti kabul edince çalışmaya başlar.'
+                      : s.lastLoginAt
+                        ? `Son giriş ${formatRelative(s.lastLoginAt)}`
+                        : 'Henüz giriş yapmadı'}
+                  </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {canTouch(s) ? (
@@ -112,19 +125,19 @@ export function StaffManager() {
                   ) : (
                     <Badge variant="outline">{TENANT_ROLE_LABELS[s.role]}</Badge>
                   )}
-                  {s.role === 'courier' && !s.disabled ? (
+                  {s.role === 'courier' && !s.disabled && !s.inviteVoided ? (
                     <Button variant="secondary" onClick={() => setLinkFor(s)}>
                       <Link2 aria-hidden />
                       Giriş bağlantısı
                     </Button>
                   ) : null}
-                  {canTouch(s) && s.role !== 'courier' && !s.sharedAccount ? (
+                  {canTouch(s) && s.role !== 'courier' && !s.sharedAccount && !s.invitePending ? (
                     <Button variant="ghost" onClick={() => setResetFor(s)}>
                       <KeyRound aria-hidden />
                       Parola
                     </Button>
                   ) : null}
-                  {canTouch(s) ? (
+                  {canTouch(s) && !s.invitePending ? (
                     <Button
                       variant="ghost"
                       loading={busy === s.userId}
@@ -163,7 +176,7 @@ export function StaffManager() {
         </dl>
       </Section>
 
-      <Sheet open={adding} onOpenChange={setAdding} title="Personel ekle" description="Kişi başka bir işletmede kayıtlıysa mevcut hesabına üyelik eklenir.">
+      <Sheet open={adding} onOpenChange={setAdding} title="Personel ekle" description="Kişinin zaten hesabı varsa davet gider; kendi hesabından kabul edince eklenir.">
         {adding ? (
           <AddStaffForm
             onDone={() => {
@@ -180,9 +193,13 @@ export function StaffManager() {
       <ConfirmDialog
         open={removeFor !== null}
         onOpenChange={(o) => !o && setRemoveFor(null)}
-        title="Personel kaldırılsın mı?"
-        description={`${removeFor?.name ?? ''} bu işletmeye artık giriş yapamaz. Hesabı başka işletmelerde varsa etkilenmez.`}
-        confirmLabel="Kaldır"
+        title={removeFor?.invitePending ? 'Davet geri çekilsin mi?' : 'Personel kaldırılsın mı?'}
+        description={
+          removeFor?.invitePending
+            ? `${removeFor.name} artık daveti kabul edemez.`
+            : `${removeFor?.name ?? ''} bu işletmeye artık giriş yapamaz. Hesabı başka işletmelerde varsa etkilenmez.`
+        }
+        confirmLabel={removeFor?.invitePending ? 'Daveti geri çek' : 'Kaldır'}
         onConfirm={() => removeFor && void remove(removeFor)}
         loading={busy === removeFor?.userId}
       />
@@ -217,7 +234,13 @@ function AddStaffForm({ onDone }: { onDone: () => void }) {
     setSaving(true);
     try {
       const res = await apiFetch<{ staff: StaffDto; existingUser: boolean }>('/panel/staff', { method: 'POST', body });
-      toast.success(res.existingUser ? `${res.staff.name} mevcut hesabıyla eklendi.` : `${res.staff.name} eklendi.`);
+      toast.success(
+        !res.staff.invitePending
+          ? `${res.staff.name} eklendi.`
+          : courier
+            ? `${res.staff.name} davet edildi. Giriş bağlantısını gönderin; hesabında parola varsa kendi hesabından kabul etmeli.`
+            : `${res.staff.name} davet edildi. Kendi hesabıyla giriş yapıp kabul etmeli; yazdığınız parola kullanılmaz.`,
+      );
       onDone();
     } catch (err) {
       setErrors(issuesOf(err));

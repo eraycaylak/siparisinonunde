@@ -47,6 +47,21 @@ test('www → kök alan adı 301 (yol ve sorgu korunur), gövdeli istek 308', ()
     location: 'https://yemekgelsin.net/api/v1/x',
   });
   assert.equal(redirectFor(new URL('https://yemekgelsin.net/'), 'GET', HTML, SITE), null);
+  // Şifresiz istek (G2-05): aynı alan adında http → https; yöntem korunur
+  assert.deepEqual(redirectFor(new URL('http://yemekgelsin.net/panel/giris?a=b'), 'GET', HTML, SITE), {
+    status: 301,
+    location: 'https://yemekgelsin.net/panel/giris?a=b',
+  });
+  assert.deepEqual(redirectFor(new URL('http://yemekgelsin.net/api/v1/auth/login'), 'POST', null, SITE), {
+    status: 308,
+    location: 'https://yemekgelsin.net/api/v1/auth/login',
+  });
+  // Webhook ve sağlık uçları yönlendirilmez (sağlayıcı/izleme yönlendirmeyi izlemeyebilir)
+  assert.equal(redirectFor(new URL('http://yemekgelsin.net/api/v1/webhooks/wa/shared/x'), 'POST', null, SITE), null);
+  assert.equal(redirectFor(new URL('http://yemekgelsin.net/api/v1/health'), 'GET', '*/*', SITE), null);
+  assert.equal(redirectFor(new URL('http://yemekgelsin.net/api/v1/health/worker'), 'GET', '*/*', SITE), null);
+  // Yerel geliştirme (site adresi http): yönlendirme döngüsü oluşmaz
+  assert.equal(redirectFor(new URL('http://localhost/'), 'GET', HTML, 'http://localhost'), null);
 });
 
 test('workers.dev: sayfa gezintisi özel alan adına 302, API ve webhook çalışmaya devam eder', () => {

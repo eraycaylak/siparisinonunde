@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { ApiError, apiPath, errorMessage, fieldErrorsOf, withQuery } from './api';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, apiFetch, apiPath, errorMessage, fieldErrorsOf, withQuery } from './api';
 
 describe('api yardımcıları', () => {
   it('yol çözümleme', () => {
@@ -27,5 +27,37 @@ describe('api yardımcıları', () => {
   it('hata metni', () => {
     expect(errorMessage(new ApiError(0, 'network_error', 'Sunucuya ulaşılamadı.'))).toBe('Sunucuya ulaşılamadı.');
     expect(errorMessage(new Error('x'), 'Varsayılan')).toBe('Varsayılan');
+  });
+});
+
+describe('apiFetch zaman aşımı', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  /** Yanıtı hiç gelmeyen sunucu; yalnız kesilince reddeder. */
+  const hang = (init?: RequestInit) =>
+    new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('x', 'AbortError'))));
+
+  it('süre dolunca network_error döner (yeniden denenebilir), çağıranın iptali iptal olarak kalır', async () => {
+    vi.stubGlobal('fetch', vi.fn((_: string, init?: RequestInit) => hang(init)));
+    await expect(apiFetch('/x', { timeoutMs: 20 })).rejects.toMatchObject({ status: 0, code: 'network_error' });
+    const ctrl = new AbortController();
+    const p = apiFetch('/x', { timeoutMs: 5_000, signal: ctrl.signal });
+    ctrl.abort();
+    await expect(p).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('başlıklar gelip gövde takılırsa da kesilir', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_: string, init?: RequestInit) => {
+        const body = new ReadableStream({ start: (c) => init?.signal?.addEventListener('abort', () => c.error(new DOMException('x', 'AbortError'))) });
+        return new Response(body, { headers: { 'content-type': 'application/json' } });
+      }),
+    );
+    await expect(apiFetch('/x', { timeoutMs: 20 })).rejects.toMatchObject({ status: 0, code: 'network_error' });
+  });
+
+  it('zamanında gelen yanıt etkilenmez', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"a":1}', { headers: { 'content-type': 'application/json' } })));
+    await expect(apiFetch('/x', { timeoutMs: 1_000 })).resolves.toEqual({ a: 1 });
   });
 });

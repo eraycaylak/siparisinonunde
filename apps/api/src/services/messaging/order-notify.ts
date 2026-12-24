@@ -14,6 +14,7 @@ import {
   formatPhone,
   formatTL,
   greetingName,
+  isStaleOpenOrder,
   m05Received,
   m06AcceptedCombined,
   m06AcceptedDelivery,
@@ -127,6 +128,9 @@ export function registerMessagingHooks(): void {
   onOrderTransition('messaging.notify', async ({ tx, order, from, to }) => {
     if (order.testKind === 'canary') return;
     if (to === 'new') return; // Akış B (wa_code) M05'i motor anında gönderir; sms_otp'de "alındı" gitmez
+    // Kapatılması unutulmuş eski sipariş sonradan kapatılıyor: günler sonra "yolda / teslim edildi" mesajı gitmez.
+    // Müşterinin kendi iptal isteğinin sonucu yine bildirilir.
+    if (isStaleOpenOrder({ ...order, status: from }) && order.cancelReason !== 'customer_request') return;
     if (from === 'awaiting_customer') return; // doğrulanmamış sipariş (Akış B zaman aşımı / vazgeçme): mesaj yok
     let combined = false;
     if (to === 'accepted' || to === 'rejected' || to === 'cancelled') {
@@ -512,6 +516,25 @@ export async function handleReceivedDebounced(deps: NotifyDeps, orderId: string,
   return notifyStatus(deps, orderId, 'new', { now });
 }
 
+/** Pencere dışı mesajı olmayan bildirimler (M13, M34) için kanal: WhatsApp konuşması var, 24 sa penceresi açık, opt-out yok. */
+async function freeFormTarget(tx: Database, order: OrderRow, now: Date): Promise<{ t: Target; conv: ConversationRow } | { reason: string }> {
+  const t = await resolveTarget(tx, order);
+  if (!t || !waUsable(t)) return { reason: 'wa_unavailable' };
+  const conv = t.conv!;
+  if (!windowOpen(conv.lastInboundAt, now)) return { reason: 'window_closed' };
+  if (await optedOutForOrder(tx, t)) return { reason: 'opted_out' };
+  return { t, conv };
+}
+
+/**
+ * Gecikme bilgisi bu müşteriye GERÇEKTEN gidebilir mi. SMS ile doğrulanan sipariş, kapalı 24 saat penceresi ya da bildirim
+ * onayı olmayan telefon siparişinde gidemez: panel "bildirildi" demez, "lütfen arayın" der.
+ */
+export async function canNotifyCustomer(tx: Database, order: OrderRow, now: Date = new Date()): Promise<boolean> {
+  if (order.testKind === 'canary') return false;
+  return !('reason' in (await freeFormTarget(tx, order, now)));
+}
+
 /** M13 (onay gecikmesi, t=10) — bütçe dışı, sipariş başına ≤ 1, yalnız pencere açıkken; butonlar Beklerim / İptal. */
 export async function notifyApprovalDelay(deps: NotifyDeps, orderId: string, now: Date = new Date(), remainingMinutes?: number | null): Promise<NotifyOutcome> {
   return deps.db.transaction(async (tx) => {
@@ -519,11 +542,9 @@ export async function notifyApprovalDelay(deps: NotifyDeps, orderId: string, now
     if (!order) return { sent: 'none', reason: 'order_not_found' };
     if (order.testKind) return { sent: 'none', reason: 'test_order' };
     if (order.status !== 'new' || order.rejectionScheduledAt) return { sent: 'none', reason: 'not_waiting' };
-    const t = await resolveTarget(tx, order);
-    if (!t || !waUsable(t)) return { sent: 'none', reason: 'wa_unavailable' };
-    const conv = t.conv!;
-    if (!windowOpen(conv.lastInboundAt, now)) return { sent: 'none', reason: 'window_closed' };
-    if (await optedOutForOrder(tx, t)) return { sent: 'none', reason: 'opted_out' };
+    const target = await freeFormTarget(tx, order, now);
+    if ('reason' in target) return { sent: 'none', reason: target.reason };
+    const { t, conv } = target;
     const [dup] = await tx
       .select({ id: messages.id })
       .from(messages)
@@ -556,11 +577,9 @@ export async function notifyDelay(deps: NotifyDeps, orderId: string, extraMinute
     if (!order) return { sent: 'none', reason: 'order_not_found' };
     if (order.testKind === 'canary') return { sent: 'none', reason: 'canary' };
     if (!['accepted', 'preparing', 'ready', 'on_the_way'].includes(order.status)) return { sent: 'none', reason: 'not_active' };
-    const t = await resolveTarget(tx, order);
-    if (!t || !waUsable(t)) return { sent: 'none', reason: 'wa_unavailable' };
-    const conv = t.conv!;
-    if (!windowOpen(conv.lastInboundAt, now)) return { sent: 'none', reason: 'window_closed' };
-    if (await optedOutForOrder(tx, t)) return { sent: 'none', reason: 'opted_out' };
+    const target = await freeFormTarget(tx, order, now);
+    if ('reason' in target) return { sent: 'none', reason: target.reason };
+    const { conv } = target;
     const saat = order.estimatedReadyAt ? formatClockTR(order.estimatedReadyAt) : formatClockTR(new Date(now.getTime() + extraMinutes * 60_000));
     const draft = m34Delay({ no: formatOrderNo(order.number), ekDk: Math.max(1, Math.round(extraMinutes)), saat, trackingUrl: orderTrackingUrl(deps.config, order.id) });
     const q = await queueOutbound(tx, {

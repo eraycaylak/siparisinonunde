@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Ban, Plus, RotateCcw, Search, SearchX, Store, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { StorefrontView } from '@siparis/core/menu/contracts';
@@ -9,8 +8,8 @@ import { ResponsiveImage } from '@/components/common/responsive-image';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
-import { apiFetch, errorMessage, isApiError, type ApiError } from '@/lib/api';
-import { useCart } from '@/lib/cart';
+import { errorMessage, isApiError } from '@/lib/api';
+import { QUANTITY_LIMIT_TEXT, useCart } from '@/lib/cart';
 import { cn } from '@/lib/cn';
 import { formatMoney, searchKey } from '@/lib/format';
 import { CartBar, CartSheet, useCartView } from './cart';
@@ -19,6 +18,7 @@ import { orderingStatus } from './format';
 import type { ReorderPlan, StoreProduct } from './menu-logic';
 import { ProductSheet } from './product-sheet';
 import { StoreHeader } from './store-header';
+import { useStore } from './use-store';
 import { useStoreSession } from './use-store-session';
 
 export interface StorefrontMenuProps {
@@ -29,14 +29,7 @@ export interface StorefrontMenuProps {
 
 /** S-01 menü (03 §4.1): başlık, "Son siparişin", arama, yapışkan kategori sekmeleri, ürün kartları, sepet. */
 export function StorefrontMenu({ slug, initialStore }: StorefrontMenuProps) {
-  const query = useQuery<StorefrontView, ApiError>({
-    queryKey: ['store', slug],
-    queryFn: ({ signal }) => apiFetch<StorefrontView>(`/store/${encodeURIComponent(slug)}`, { signal }),
-    initialData: initialStore ?? undefined,
-    staleTime: 15_000,
-    // Tükendi/açık-kapalı değişimleri açık sayfaya da yansısın
-    refetchInterval: 60_000,
-  });
+  const query = useStore(slug, initialStore);
   const store = query.data;
 
   if (!store) {
@@ -114,15 +107,17 @@ function MenuView({ slug, store }: { slug: string; store: StorefrontView }) {
 
   const quickAdd = useCallback(
     (p: StoreProduct) => {
-      cart.add({ productId: p.id, quantity: 1, optionIds: [], name: p.name, unitPriceKurus: p.priceKurus, optionLabels: [], imageUrl: p.imageUrl });
+      const capped = cart.add({ productId: p.id, quantity: 1, optionIds: [], name: p.name, unitPriceKurus: p.priceKurus, optionLabels: [], imageUrl: p.imageUrl });
+      if (capped) return void toast.warning(QUANTITY_LIMIT_TEXT);
       toast.success('Sepete eklendi', { description: p.name, duration: 2500 });
     },
     [cart],
   );
 
   const reorder = (plan: ReorderPlan) => {
-    for (const line of plan.lines) cart.add(line);
-    toast.success('Son siparişindeki ürünler sepete eklendi.');
+    const capped = plan.lines.map((line) => cart.add(line)).some(Boolean);
+    if (capped) toast.warning(QUANTITY_LIMIT_TEXT);
+    else toast.success('Son siparişindeki ürünler sepete eklendi.');
     setCartOpen(true);
   };
 
@@ -202,9 +197,11 @@ function MenuView({ slug, store }: { slug: string; store: StorefrontView }) {
         onClose={() => setOpenProduct(null)}
         canOrder={status.acceptsOrders}
         closedText={closedText}
+        businessPhone={store.branch.phone ?? store.tenant.phone ?? null}
         onAdd={({ product, optionIds, quantity, note, optionLabels, unitPriceKurus }) => {
-          cart.add({ productId: product.id, quantity, optionIds, note: note || undefined, name: product.name, unitPriceKurus, optionLabels, imageUrl: product.imageUrl });
+          const capped = cart.add({ productId: product.id, quantity, optionIds, note: note || undefined, name: product.name, unitPriceKurus, optionLabels, imageUrl: product.imageUrl });
           setOpenProduct(null);
+          if (capped) return void toast.warning(QUANTITY_LIMIT_TEXT);
           toast.success('Sepete eklendi', { description: `${quantity}× ${product.name}`, duration: 2500 });
         }}
       />

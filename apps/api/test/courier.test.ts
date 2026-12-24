@@ -303,4 +303,91 @@ describe('kurye görünümü', () => {
       'payment_method_locked',
     );
   });
+
+  // -------------------------------------------------------------------------
+  // Panel önce teslim etti (denetim ISLEV-07)
+
+  it('panel önce "Teslim edildi" dese de kuryenin kapıda aldığı yöntem kaydolur; ikinci gönderim olay çoğaltmaz', async () => {
+    const o = await onTheWayOrder(burak.user.id, burak.cookie);
+    const byPanel = await ctx.request({ method: 'POST', url: `/api/v1/panel/orders/${o.id}/advance`, cookie: s.ownerCookie, body: { to: 'delivered' } });
+    expect(byPanel.statusCode, byPanel.body).toBe(200);
+    const deliver = (body: Record<string, unknown>) =>
+      ctx.request({ method: 'POST', url: `/api/v1/courier/orders/${o.id}/delivered`, cookie: burak.cookie, body });
+    const before = (await ctx.db.select().from(orders).where(eq(orders.id, o.id)))[0]!;
+
+    expect((await deliver({})).json()).toEqual({ order: null, status: 'delivered' });
+    expect((await ctx.db.select().from(orders).where(eq(orders.id, o.id)))[0]!.version).toBe(before.version);
+
+    const r = await deliver({ paidWith: 'card_on_delivery' });
+    expect(r.statusCode, r.body).toBe(200);
+    const [row] = await ctx.db.select().from(orders).where(eq(orders.id, o.id));
+    expect(row).toMatchObject({ status: 'delivered', paymentMethod: 'card_on_delivery', paymentStatus: 'paid', version: before.version + 1 });
+    expect(row!.deliveredAt).toEqual(before.deliveredAt);
+    expect(await eventsOf(o.id, 'payment_method_changed')).toHaveLength(1);
+    const [ev] = await ctx.db.select().from(branchEvents).where(eq(branchEvents.branchId, s.branchId)).orderBy(desc(branchEvents.seq)).limit(1);
+    expect(ev!.payload).toMatchObject({ change: 'payment_method', order: { id: o.id, paymentMethod: 'card_on_delivery' } });
+
+    await deliver({ paidWith: 'card_on_delivery' });
+    expect(await eventsOf(o.id, 'payment_method_changed')).toHaveLength(1);
+    expect((await eventsOf(o.id, 'status_changed')).filter((e) => e.toStatus === 'delivered')).toHaveLength(1);
+
+    // Günler önce kapanmış teslimatın kasa kaydı kurye ekranından değişmez
+    await ctx.db.update(orders).set({ deliveredAt: new Date(Date.now() - 13 * 3600_000) }).where(eq(orders.id, o.id));
+    expectError(await deliver({ paidWith: 'cash_on_delivery' }), 409, 'delivery_closed');
+  });
+
+  // -------------------------------------------------------------------------
+  // Bağlantı yokken basılan düğme (denetim KY-01)
+
+  it('occurredAt: basıldığı an yazılır; gelecekteki ve önceki adımdan eski an sınırlanır', async () => {
+    const act = (id: string, step: string, body: Record<string, unknown>) =>
+      ctx.request({ method: 'POST', url: `/api/v1/courier/orders/${id}/${step}`, cookie: burak.cookie, body });
+    const at = (min: number) => new Date(Date.now() - min * 60_000);
+    const o = await assignedOrder(burak.user.id);
+    await ctx.db.update(orders).set({ acceptedAt: at(60) }).where(eq(orders.id, o.id));
+    const out = at(40);
+    const done = at(10);
+    expect((await act(o.id, 'on-the-way', { occurredAt: out.toISOString() })).statusCode).toBe(200);
+    const d = await act(o.id, 'delivered', { occurredAt: done.toISOString(), paidWith: 'card_on_delivery' });
+    expect(d.statusCode, d.body).toBe(200);
+    const [row] = await ctx.db.select().from(orders).where(eq(orders.id, o.id));
+    expect(row).toMatchObject({ status: 'delivered', onTheWayAt: out, deliveredAt: done, paidAt: done });
+
+    const early = await onTheWayOrder(burak.user.id, burak.cookie);
+    expect((await act(early.id, 'delivered', { occurredAt: at(300).toISOString() })).statusCode).toBe(200);
+    const [e] = await ctx.db.select().from(orders).where(eq(orders.id, early.id));
+    expect(e!.deliveredAt).toEqual(e!.onTheWayAt);
+
+    const future = await onTheWayOrder(burak.user.id, burak.cookie);
+    expect((await act(future.id, 'delivered', { occurredAt: at(-300).toISOString() })).statusCode).toBe(200);
+    const [f] = await ctx.db.select().from(orders).where(eq(orders.id, future.id));
+    expect(f!.deliveredAt!.getTime()).toBeLessThanOrEqual(Date.now());
+    expectError(await act(future.id, 'delivered', { occurredAt: 'dün' }), 400, 'validation_error');
+  });
+
+  it('yanıtı kaybolup yeniden gönderilen "teslim edilemedi" tek deneme sayılır', async () => {
+    const o = await onTheWayOrder(burak.user.id, burak.cookie);
+    await ctx.db.update(orders).set({ onTheWayAt: new Date(Date.now() - 600_000) }).where(eq(orders.id, o.id));
+    const send = (occurredAt: string) =>
+      ctx.request({ method: 'POST', url: `/api/v1/courier/orders/${o.id}/undeliverable`, cookie: burak.cookie, body: { reason: 'customer_absent', occurredAt } });
+    const first = new Date(Date.now() - 120_000).toISOString();
+    expect((await send(first)).statusCode).toBe(200);
+    expect((await send(first)).statusCode).toBe(200);
+    expect(await ctx.db.select().from(orderDeliveryAttempts).where(eq(orderDeliveryAttempts.orderId, o.id))).toHaveLength(1);
+    expect((await send(new Date().toISOString())).statusCode).toBe(200);
+    expect(await ctx.db.select().from(orderDeliveryAttempts).where(eq(orderDeliveryAttempts.orderId, o.id))).toHaveLength(2);
+  });
+
+  it('listede ve panel detayında şubenin ili/ilçesi, listede kabul edilen yemek kartları gelir (KY-05)', async () => {
+    const o = await assignedOrder(burak.user.id);
+    await ctx.db.update(branches).set({ city: 'Kayseri', district: 'Melikgazi', mealCardBrands: ['multinet'] }).where(eq(branches.id, s.branchId));
+    const list = await ctx.request({ method: 'GET', url: '/api/v1/courier/orders', cookie: burak.cookie });
+    expect(list.json().items.find((i: { id: string }) => i.id === o.id)).toMatchObject({
+      branchCity: 'Kayseri',
+      branchDistrict: 'Melikgazi',
+      acceptedMealCardBrands: ['multinet'],
+    });
+    const detail = await ctx.request({ method: 'GET', url: `/api/v1/panel/orders/${o.id}`, cookie: s.ownerCookie });
+    expect(detail.json()).toMatchObject({ branchCity: 'Kayseri', branchDistrict: 'Melikgazi' });
+  });
 });

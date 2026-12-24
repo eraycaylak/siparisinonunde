@@ -69,7 +69,8 @@ export interface StreamEventMap {
   'conversation.message': ConversationMessagePayload;
   'conversation.updated': ConversationUpdatedPayload;
   'branch.state': BranchStatePayload;
-  ping: { at: string };
+  /** version: çalışan sürüm; istemci ilk gördüğünden farklısında "Yenile" bandını gösterir. Bilinmiyorsa alan yoktur. */
+  ping: { at: string; version?: string };
   resync: { reason: string };
 }
 

@@ -239,6 +239,16 @@ describe('log URL maskeleme', () => {
     expect(redactUrlForLog('/api/v1/health?')).toBe('/api/v1/health');
   });
 
+  it("Worker'ın erişim kaydında maskelediği her API yolu API günlüğünde de maskelenir (iki liste ayrışmasın)", async () => {
+    const { MASKELI_YOLLAR } = (await import('../../../deploy/cloudflare/src/erisim-kaydi')) as { MASKELI_YOLLAR: readonly (readonly string[])[] };
+    const apiPaths = MASKELI_YOLLAR.filter((x) => x[0] === 'api');
+    expect(apiPaths.length).toBeGreaterThanOrEqual(4);
+    for (const parts of apiPaths) {
+      const prefix = `/${parts.join('/')}/`;
+      expect(redactUrlForLog(`${prefix}gizli-belirtec-123?x=1`), prefix).toBe(`${prefix}***?x=***`);
+    }
+  });
+
   it('Caddy erişim logu kuralı (Caddyfile) ortak numara belirtecini de maskeler', () => {
     const caddyfile = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../Caddyfile'), 'utf8');
     const rules = [...caddyfile.matchAll(/request>uri regexp "([^"]+)" "([^"]+)"/g)];

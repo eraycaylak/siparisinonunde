@@ -5,12 +5,18 @@ import { FileSignature } from 'lucide-react';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import type { PanelDpaStatusResponse } from '@siparis/core';
+import type { DpaAcceptRequest, PanelDpaStatusResponse } from '@siparis/core';
 import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { apiFetch, errorMessage, isApiError, useApiQuery } from '@/lib/api';
 import { hasRole, type Me } from '@/lib/auth';
 import { DPA_BAND_READ_ONLY_NOTE, DPA_QUERY_KEY, dpaBandModel } from '@/lib/dpa-band';
+
+/** Kabul düğmesi iki belgeyi birlikte kapsar; ikisinin de bağlantısı yanında durur. */
+const DOCS = [
+  { href: '/yasal/kullanim-kosullari', label: 'Koşullar' },
+  { href: '/yasal/dpa', label: 'DPA' },
+] as const;
 
 /** Bandın görünümü (saf; testte statik olarak çizilir). */
 export function DpaBandView({
@@ -30,16 +36,14 @@ export function DpaBandView({
       icon={FileSignature}
       action={
         <>
-          <Link
-            href="/yasal/dpa"
-            target="_blank"
-            className="rounded-md px-2 py-1 font-semibold underline underline-offset-4"
-          >
-            Metni oku
-          </Link>
+          {DOCS.map((d) => (
+            <Link key={d.href} href={d.href} target="_blank" className="inline-flex min-h-hit items-center rounded-md px-2 font-semibold underline underline-offset-4">
+              {d.label}
+            </Link>
+          ))}
           {status.canAccept ? (
             <Button variant="secondary" size="sm" loading={pending} onClick={onAccept}>
-              Okudum, kabul ediyorum
+              İkisini de okudum, kabul ediyorum
             </Button>
           ) : null}
         </>
@@ -52,7 +56,7 @@ export function DpaBandView({
 }
 
 /**
- * Veri işleme sözleşmesi (DPA) bandı (00 §9 "DPA kabul kaydı"). Yalnız işletme sahibine gösterilir ve KAPATILAMAZ:
+ * Kullanım koşulları ve veri işleme sözleşmesi (DPA) bandı (00 §9 "DPA kabul kaydı"). Yalnız işletme sahibine gösterilir ve KAPATILAMAZ:
  * yürürlükteki sürüm kabul edilene kadar durur. Yeni sürüm yayımlanınca (LEGAL_DOCUMENT_VERSION) geri gelir.
  */
 export function DpaBand({ me }: { me: Me }) {
@@ -72,10 +76,10 @@ export function DpaBand({ me }: { me: Me }) {
     try {
       const next = await apiFetch<PanelDpaStatusResponse>('/panel/legal/dpa/accept', {
         method: 'POST',
-        body: { version: q.data.currentVersion, accept: true },
+        body: { version: q.data.currentVersion, accept: true, acceptTerms: true } satisfies DpaAcceptRequest,
       });
       qc.setQueryData([...DPA_QUERY_KEY, me.tenant?.id ?? null], next);
-      toast.success('Veri işleme sözleşmesini kabul ettiniz.');
+      toast.success('Kullanım koşullarını ve veri işleme sözleşmesini kabul ettiniz.');
     } catch (err) {
       if (isApiError(err) && err.code === 'legal_version_changed') await qc.invalidateQueries({ queryKey: DPA_QUERY_KEY });
       toast.error(errorMessage(err, 'Kabul kaydedilemedi.'));

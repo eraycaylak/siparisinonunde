@@ -12,6 +12,7 @@ const ROUTES: Array<{ path: string; priority: number; changeFrequency: 'weekly' 
   { path: '/yasal/kullanim-kosullari', priority: 0.3, changeFrequency: 'yearly' },
   { path: '/yasal/gizlilik', priority: 0.3, changeFrequency: 'yearly' },
   { path: '/yasal/kvkk-aydinlatma', priority: 0.3, changeFrequency: 'yearly' },
+  { path: '/yasal/panel-kullanicilari', priority: 0.2, changeFrequency: 'yearly' },
   { path: '/yasal/cerez', priority: 0.3, changeFrequency: 'yearly' },
   { path: '/yasal/mesafeli-satis-sablonu', priority: 0.2, changeFrequency: 'yearly' },
   { path: '/yasal/islem-rehberi', priority: 0.3, changeFrequency: 'yearly' },

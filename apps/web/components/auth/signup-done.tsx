@@ -13,6 +13,7 @@ import { useMe } from '@/lib/auth';
 import { AccountEmailCard } from './account-email-card';
 import { AuthLayout } from './auth-layout';
 import { NewPasswordForm } from './new-password-form';
+import { PhoneVerifyCard } from './phone-verify-card';
 
 const SETUP_PATH = '/panel/kurulum';
 /** Bekleyen e-posta varken durum yenileme aralığı */
@@ -85,6 +86,7 @@ export function SignupDone() {
           </>
         )}
         <AccountEmailCard account={account} email={email} />
+        <PhoneVerifyCard />
         <section aria-labelledby="hazirlik" className="border-t border-border pt-5">
           <h2 id="hazirlik" className="text-lg font-bold text-fg">
             Kurulumda yanınızda olsun

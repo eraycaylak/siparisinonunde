@@ -1,9 +1,9 @@
 // Dilim 4 — müşteriler: liste (maskeli, arama, sayfalama), profil (tam telefon), not/kara liste, sipariş geçmişi,
 // KVKK dışa aktarma ve silme/anonimleştirme (08 §2.10, SMS gönderim kayıtları dahil); yetki ve yalıtım.
 
-import { localDateString, maskPhone } from '@siparis/core';
-import { auditLog, cancellationRequests, conversations, customerAddresses, customers, messages, orderDeliveryAttempts, orderEvents, orderItems, orders, smsMessages, tenants, waAccounts } from '@siparis/db';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { businessDateString, DEFAULT_BUSINESS_DAY_CUTOFF, maskPhone } from '@siparis/core';
+import { auditLog, cancellationRequests, conversations, customerAddresses, customers, jobs, legalAcceptances, messages, orderDeliveryAttempts, orderEvents, orderItems, orders, smsMessages, tenants, waAccounts } from '@siparis/db';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { SMS_REDACTED_BODY } from '../src/services/customers/index';
 import { signCustomerCookie } from '../src/services/storefront/cookies';
 import { findTenantCustomer } from '../src/services/storefront/session';
@@ -231,7 +231,7 @@ describe('KVKK: dışa aktarma ve silme', () => {
 
   it('silinen müşteri: rapor ciro/sayıları korunur (mali kayıt); sipariş kartı/detayında ve storefront "hatırla" çerezinde müşteri yok', async () => {
     // Rapor: dünkü (anonimleşmiş) sipariş ciroda kalır
-    const yesterday = localDateString(new Date(Date.now() - 86400000));
+    const yesterday = businessDateString(new Date(Date.now() - 86400000), DEFAULT_BUSINESS_DAY_CUTOFF);
     const daily = await req('GET', `/reports/daily?date=${yesterday}`, a.ownerCookie);
     expect(daily.statusCode, daily.body).toBe(200);
     expect(daily.json()).toMatchObject({ deliveredCount: 1, revenueKurus: 10000 });
@@ -281,7 +281,7 @@ describe('KVKK: aynı kişinin başka müşteri kaydındaki siparişleri ve serb
       branchId: a.branchId,
       customerId: recB.id,
       status: 'cancelled',
-      extra: { customerPhone: phone, customerName: 'Fatma Kaya', directions: 'Eczanenin üstü', note: 'Zili çalmayın', cancelNote: 'Adresim Yeni Mah.' },
+      extra: { customerPhone: phone, customerName: 'Fatma Kaya', directions: 'Eczanenin üstü', note: 'Zili çalmayın', internalNote: 'Fatma Hanım titiz', cancelNote: 'Adresim Yeni Mah.' },
     });
     const untouched = await insertOrder(ctx.db, { tenantId: a.tenantId, branchId: a.branchId, customerId: other.id, extra: { customerPhone: '+905337770000' } });
     await ctx.db.update(orderItems).set({ note: 'Fatma Kaya için, kapıcı Mehmet' }).where(eq(orderItems.orderId, wa.id));
@@ -305,7 +305,7 @@ describe('KVKK: aynı kişinin başka müşteri kaydındaki siparişleri ve serb
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json()).toMatchObject({ orderCount: 2 });
     const [w] = await ctx.db.select().from(orders).where(eq(orders.id, wa.id));
-    expect(w).toMatchObject({ customerName: 'Anonim müşteri', customerPhone: null, directions: null, note: null, cancelNote: null });
+    expect(w).toMatchObject({ customerName: 'Anonim müşteri', customerPhone: null, directions: null, note: null, internalNote: null, cancelNote: null });
     const items = await ctx.db.select({ note: orderItems.note }).from(orderItems).where(eq(orderItems.orderId, wa.id));
     expect(items.every((i) => i.note === null)).toBe(true);
     const [cr] = await ctx.db.select().from(cancellationRequests).where(eq(cancellationRequests.orderId, wa.id));
@@ -319,5 +319,52 @@ describe('KVKK: aynı kişinin başka müşteri kaydındaki siparişleri ve serb
     expect(attempts.every((x) => x.note === null)).toBe(true);
     const [u] = await ctx.db.select().from(orders).where(eq(orders.id, untouched.id));
     expect(u!.customerPhone).toBe('+905337770000');
+  });
+});
+
+describe('KVKK: onay kaydındaki IP, SMS ve iş kuyruğu yükü', () => {
+  const PHONE = '+905339990011';
+  const IP = '198.51.100.23';
+  const UA = 'Deneme Tarayıcısı 1.0';
+
+  it('dışa aktarma onayları, IP/tarayıcıyı, SMS gönderimini ve konumu gösterir; silmeden sonra telefon ve IP hiçbir tabloda kalmaz', async () => {
+    const c = await createCustomer(ctx.db, a.tenantId, { name: 'Hasan Demir', phone: PHONE });
+    // Doğrulanmamış web siparişi müşteri kaydına bağlanmaz (customer_id boş); kişiye telefonla bağlanır
+    const o = await insertOrder(ctx.db, { tenantId: a.tenantId, branchId: a.branchId, customerId: null, status: 'cancelled', extra: { customerPhone: PHONE, confirmationIp: IP, confirmationUserAgent: UA, lat: 39.82, lng: 34.81 } });
+    const foreignOrder = await insertOrder(ctx.db, { tenantId: b.tenantId, branchId: b.branchId, customerId: null, extra: { customerPhone: PHONE, confirmationIp: IP } });
+    await ctx.db.insert(legalAcceptances).values([
+      { tenantId: a.tenantId, orderId: o.id, document: 'mesafeli_satis', version: 'v1', textDigest: 'ozet', ip: IP, userAgent: UA },
+      { tenantId: b.tenantId, orderId: foreignOrder.id, document: 'mesafeli_satis', version: 'v1', ip: IP, userAgent: UA },
+    ]);
+    await ctx.db.insert(smsMessages).values({ tenantId: a.tenantId, orderId: o.id, toPhone: PHONE, body: 'Kod 123456', purpose: 'otp', provider: 'log', status: 'sent' });
+    const payload = (tenantId: string, orderId: string | null) => ({ tenantId, orderId, to: PHONE, body: 'Kod 123456', purpose: 'otp' });
+    await ctx.db.insert(jobs).values([
+      { queue: 'notify', type: 'sms.send', status: 'done', tenantId: a.tenantId, payload: payload(a.tenantId, o.id) },
+      { queue: 'notify', type: 'sms.send', status: 'failed', tenantId: a.tenantId, payload: payload(a.tenantId, null), lastError: `${PHONE} reddedildi` },
+      { queue: 'notify', type: 'sms.send', status: 'done', tenantId: b.tenantId, payload: payload(b.tenantId, foreignOrder.id) },
+    ] as never);
+
+    const exp = (await req('POST', `/customers/${c.id}/export`, a.ownerCookie)).json();
+    expect(exp.orders).toEqual([expect.objectContaining({ number: o.number, lat: 39.82, lng: 34.81, confirmationIp: IP, confirmationUserAgent: UA })]);
+    expect(exp.legalAcceptances).toEqual([expect.objectContaining({ orderNumber: o.number, document: 'mesafeli_satis', version: 'v1', ip: IP, userAgent: UA })]);
+    expect(exp.sms).toEqual([expect.objectContaining({ orderNumber: o.number, to: PHONE, purpose: 'otp', status: 'sent' })]);
+    expect(JSON.stringify(exp)).not.toContain('123456');
+
+    expect((await req('POST', `/customers/${c.id}/erase`, a.ownerCookie)).statusCode).toBe(200);
+    const left = async (tenantId: string) => {
+      const out: string[] = [];
+      for (const t of ['customers', 'orders', 'legal_acceptances', 'sms_messages', 'jobs', 'messages', 'order_events', 'otp_verifications']) {
+        const [r] = (await ctx.db.execute(
+          sql`select count(*)::int as n from ${sql.raw(t)} x where x.tenant_id = ${tenantId}::uuid and (x::text like ${`%${PHONE}%`} or x::text like ${`%${IP}%`} or x::text like ${`%${UA}%`})`,
+        )) as unknown as { n: number }[];
+        if (r!.n) out.push(t);
+      }
+      return out;
+    };
+    expect(await left(a.tenantId)).toEqual([]);
+    // Kabulün kanıtı kalır; başka işletmenin kayıtlarına dokunulmaz
+    const [acc] = await ctx.db.select().from(legalAcceptances).where(eq(legalAcceptances.orderId, o.id));
+    expect(acc).toMatchObject({ document: 'mesafeli_satis', version: 'v1', textDigest: 'ozet', ip: null, userAgent: null });
+    expect(await left(b.tenantId)).toEqual(['orders', 'legal_acceptances', 'jobs']);
   });
 });

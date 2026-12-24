@@ -1,9 +1,11 @@
 // Storefront metin yardımcıları: sipariş alma durumu, teslimat özeti, Türkçe saat ekleri (03 §4.1, §4.7, §5.4).
 
 import { formatNextOpenTR } from '@siparis/core/hours';
-import { etaRange } from '@siparis/core/pricing';
+import { deliveryEtaText } from '@siparis/core/legal/store-legal';
 import type { StorefrontView } from '@siparis/core/menu/contracts';
 import { formatMoney, formatTime } from '@/lib/format';
+
+export { deliveryEtaText };
 
 const LAST_WORD_SUFFIX: Record<number, string> = {
   0: 'da', // sıfır
@@ -119,17 +121,6 @@ function closingText(closesAt: string | null | undefined, now: Date): string | n
 export function nextOpenText(iso: string, now: Date = new Date()): string {
   const text = formatNextOpenTR(new Date(iso), now);
   return `${text}${clockLocative(text)} açılıyor`;
-}
-
-/** Paket servis süre aralığı (tüm bölgeler, hazırlık + yoğun ek süre dahil): "30–50 dk"; paket yoksa null. */
-export function deliveryEtaText(store: StorefrontView): string | null {
-  const b = store.branch;
-  if (!b.acceptsDelivery || !store.zones.length) return null;
-  const busy = b.busyExtraMinutes ?? 0;
-  const etas = store.zones.map((z) => z.etaMinutes);
-  const lo = etaRange({ zoneEtaMinutes: Math.min(...etas), prepMinutes: b.prepMinutes, busyExtraMinutes: busy }).minMinutes;
-  const hi = etaRange({ zoneEtaMinutes: Math.max(...etas), prepMinutes: b.prepMinutes, busyExtraMinutes: busy }).maxMinutes;
-  return `${lo}–${hi} dk`;
 }
 
 export interface SummaryItem {

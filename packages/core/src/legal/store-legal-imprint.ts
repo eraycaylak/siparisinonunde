@@ -1,11 +1,14 @@
 // Satıcı / veri sorumlusu künyesi ve belge yapı taşları (08 §4.7). İşletmeye özel yasal metinlerin ortak tarafı:
 // künyeyi yer tutucularla tamamlama, künye tabloları ve şikâyet/başvuru cümleleri. Belge metinleri store-legal.ts'te.
 
-import type { LegalEntityKind } from '@siparis/core/enums';
-import type { StorefrontView } from '@siparis/core/menu/contracts';
-import { LEGAL_ENTITY_KIND_LABELS, etbisVerificationUrl, isSafeHttpsUrl, tenantImprintMissing } from '@siparis/core/settings/imprint';
-import { formatPhone } from '@/lib/format';
-import { SITE_NAME } from '@/lib/site';
+import type { LegalEntityKind } from '../enums';
+import type { StorefrontView } from '../menu/contracts';
+import { formatPhoneGrouped as formatPhone } from '../phone';
+import { LEGAL_ENTITY_KIND_LABELS, etbisVerificationUrl, isSafeHttpsUrl, tenantImprintMissing } from '../settings/imprint';
+import { PLATFORM_NAME as SITE_NAME } from './platform';
+
+/** Belgelerin ihtiyaç duyduğu vitrin verisi (menü yok): sipariş ucu sözleşme örneğini menüyü yüklemeden üretir. */
+export type LegalStore = Pick<StorefrontView, 'tenant' | 'branch' | 'zones' | 'legal'>;
 
 /** Zorunlu künye alanı boşsa gösterilen yer tutucular (08 §4.7 zorunlu alanlar; 00 §9 "İşletme künyesi"). */
 export const IMPRINT_PLACEHOLDERS = {
@@ -15,7 +18,6 @@ export const IMPRINT_PLACEHOLDERS = {
   phone: '[İşletme telefonu]',
   taxNo: '[Vergi kimlik no]',
   email: '[İşletme e-posta adresi]',
-  kepAddress: '[İşletme KEP adresi]',
   mersisNo: '[MERSİS no]',
   professionalChamber: '[Meslek odası]',
 } as const;
@@ -56,7 +58,8 @@ export interface SellerImprint {
   /** Biçimli telefon ya da yer tutucu. */
   phone: string;
   email: string;
-  kepAddress: string;
+  /** Girilmediyse null: satır ve cümle hiç basılmaz (panelde uyarı durur, `tenantImprintWarnings`). */
+  kepAddress: string | null;
   professionalChamber: string;
   taxOffice: string | null;
   taxNo: string;
@@ -99,7 +102,6 @@ export function sellerImprint(input: ImprintInput): SellerImprint {
       email: clean(l.email),
       address,
       mersisNo: mersis,
-      kepAddress: clean(l.kepAddress),
       professionalChamber: clean(l.professionalChamber),
     },
     null,
@@ -112,7 +114,7 @@ export function sellerImprint(input: ImprintInput): SellerImprint {
     address: address ?? IMPRINT_PLACEHOLDERS.address,
     phone: phoneRaw ? formatPhone(phoneRaw) : IMPRINT_PLACEHOLDERS.phone,
     email: clean(l.email) ?? IMPRINT_PLACEHOLDERS.email,
-    kepAddress: clean(l.kepAddress) ?? IMPRINT_PLACEHOLDERS.kepAddress,
+    kepAddress: clean(l.kepAddress),
     professionalChamber: clean(l.professionalChamber) ?? IMPRINT_PLACEHOLDERS.professionalChamber,
     taxOffice: clean(l.taxOffice),
     taxNo: taxNo ?? IMPRINT_PLACEHOLDERS.taxNo,
@@ -125,7 +127,7 @@ export function sellerImprint(input: ImprintInput): SellerImprint {
 }
 
 /** Storefront yanıtından künye. */
-export function storeImprint(store: StorefrontView): SellerImprint {
+export function storeImprint(store: LegalStore): SellerImprint {
   return sellerImprint({
     name: store.tenant.name,
     legal: store.legal,
@@ -162,7 +164,7 @@ export function imprintRows(i: SellerImprint): ImprintRow[] {
     { label: 'Adres', value: i.address },
     { label: 'Telefon', value: i.phone },
     { label: 'E-posta', value: i.email },
-    { label: 'KEP adresi', value: i.kepAddress },
+    ...(i.kepAddress ? [{ label: 'KEP adresi', value: i.kepAddress }] : []),
     { label: 'Meslek odası', value: i.professionalChamber },
   );
   if (i.codeOfConductUrl) rows.push({ label: 'Meslek ve davranış kuralları', value: i.codeOfConductUrl, href: i.codeOfConductUrl });
@@ -246,7 +248,9 @@ export function contactPhrase(i: SellerImprint): string {
 
 /** KVKK başvurusu yazılıdır (Başvuru Tebliği): adres, e-posta ya da KEP; telefon yalnız bilgi için. */
 export function writtenContactPhrase(i: SellerImprint): string {
-  return `${i.address} adresine, ${i.email} e-posta adresine ya da ${i.kepAddress} KEP adresine`;
+  return i.kepAddress
+    ? `${i.address} adresine, ${i.email} e-posta adresine ya da ${i.kepAddress} KEP adresine`
+    : `${i.address} adresine ya da ${i.email} e-posta adresine`;
 }
 
 // ---------------------------------------------------------------------------

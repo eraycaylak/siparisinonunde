@@ -5,11 +5,13 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { requireAdminTotpEnrollment } from '../../plugins/auth';
 import auditRoutes from './audit';
+import billingRoutes from './billing';
 import flagRoutes from './flags';
 import impersonationRoutes from './impersonation';
 import jobRoutes from './jobs';
 import leadRoutes from './leads';
 import noteRoutes from './notes';
+import opsAlertRoutes from './ops-alerts';
 import overviewRoutes from './overview';
 import recoveryRoutes from './recovery';
 import smsSetupRoutes from './sms-setup';
@@ -27,12 +29,14 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   });
   await app.register(overviewRoutes);
   await app.register(tenantRoutes);
+  await app.register(billingRoutes);
   await app.register(impersonationRoutes);
   await app.register(recoveryRoutes);
   await app.register(noteRoutes);
   await app.register(whatsappRoutes);
   await app.register(whatsappSetupRoutes);
   await app.register(smsSetupRoutes);
+  await app.register(opsAlertRoutes);
   await app.register(jobRoutes);
   await app.register(flagRoutes);
   await app.register(leadRoutes);

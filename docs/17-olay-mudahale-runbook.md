@@ -29,8 +29,9 @@ yoktur** — `docker compose …` ve `psql` komutları yalnız isteğe bağlı V
 
 ## 1. Uyarı türleri: ne demek, ne yapılır
 
-Uyarı kanalı **tek**: `ALERT_WEBHOOK_URL` (Worker secret'ı; docs/15 §13 madde 5). Tanımsızsa uyarılar **yalnız günlüğe**
-düşer — o zaman tek haber kaynağı dış izlemenin 503'leri olur.
+Anlık uyarı kanalı `ALERT_WEBHOOK_URL`'dir (Worker secret'ı; kurulumu docs/18 §5). Tanımsızsa ya da yanıt vermezse
+**kritik** uyarılar platform sahibinin e-postasına gider (aynı tür 6 saatte bir, günde en çok 5+5; docs/18 §5), gerisi
+yalnız günlüğe düşer. Kime gittiği: `/admin/guvenlik` → "Kritik uyarılar". Bütün gövdelerde tek satırlık `text` vardır.
 
 - **API gövdesi** (`apps/api/src/lib/alert.ts`): `{service:"yemekgelsin-api", env, kind, severity, message, data, at}`.
   Aynı `dedupeKey` için **10 dk soğuma** (aksi yazılmadıkça), `ALERT_MIN_SEVERITY` varsayılanı `warning`.
@@ -64,7 +65,7 @@ düşer — o zaman tek haber kaynağı dış izlemenin 503'leri olur.
 
 | U-25 | `backup_stale` | critical | Son **başarılı** veritabanı yedeği `HEALTH_MAX_BACKUP_AGE_SEC`'ten (900 sn) eski: yedek zinciri kopmuş olabilir, canlı veri yalnız **geçici** container diskinde. **Uç 503 DÖNMEZ** (`degraded:true`); tek haber yolu bu uyarıdır | §2.2 | `curl -s /api/v1/health/worker` → `warnings`; sayılar (`lastBackupAgeSec`, `maxBackupAgeSec`) **belirteçle** (§1 tablosu). Uyarının kendi `data` gövdesi de o anın sayılarını taşır | §2.2. Soğuma **30 dk** (iki katman: log satırı eşik düzelince sıfırlanır, **webhook gönderimi sıfırlanmaz**). Yani 30 dk içinde düzelip tekrarlayan bir arıza günlükte hemen görünür ama webhook pencerenin sonunu bekler: **uyarı gelmiyor olması "yedek düzeldi" demek DEĞİLDİR**, §2.2 adım 1 ile doğrula |
 | U-26 | `disk_low` | warning | Boş disk `HEALTH_MIN_DISK_FREE_PCT`'in (%15) altında. `/data` hem PostgreSQL verisini hem görselleri tutar | §2.6 | `curl -s /api/v1/health/worker` → `warnings`; `diskFreePct`, `diskFreeMb` **belirteçle** (§1 tablosu) ya da uyarının `data` gövdesinden | §2.6. Soğuma 30 dk |
-| U-27 | `memory_high` | critical | API sürecinin yığın kullanımı `HEALTH_MAX_MEM_USED_PCT`'i (%95) aştı: OOM'a yakın, süreç ölürse işler yarıda kalır (U-6 ile birlikte gelebilir) | §2.6 | `curl -s /api/v1/health/worker` → `warnings`; `memUsedPct`, `memRssMb` **belirteçle** (§1 tablosu) ya da uyarının `data` gövdesinden | §2.6. Soğuma 30 dk |
+| U-27 | `memory_high` | critical | API sürecinin yığın kullanımı `HEALTH_MAX_MEM_USED_PCT`'i (%95) aştı **ya da** container'ın toplam boş belleği `HEALTH_MIN_MEM_AVAILABLE_PCT`'in (%10) altına indi (hangisi: `data`): OOM'a yakın, süreç ölürse işler yarıda kalır (U-6 ile birlikte gelebilir) | §2.6 | `curl -s /api/v1/health/worker` → `warnings`; `memUsedPct`, `memRssMb` **belirteçle** (§1 tablosu) ya da uyarının `data` gövdesinden | §2.6. Soğuma 30 dk |
 | U-46 | `email_channel_not_ready` | warning | E-posta gönderimi hazır değil (alan adı Cloudflare Email Sending'e alınmamış, kurulum sürüyor ya da hesap duraklatılmış). **Kayıt ve panel çalışır**; e-postalar bekler | `data.code`: `E_SENDER_DOMAIN_*` / `E_RECIPIENT_NOT_ALLOWED` → alan adını ekle (18 §3); `E_ACCOUNT_SUSPENDED` → Cloudflare panelinde gönderim itibarı | Admin → Özet → "E-posta gönderimi" kartı | Alan adı açılınca bekleyenler kendiliğinden gider (en geç ~1 sa). Soğuma 6 sa |
 | U-47 | `email_send_failed` | warning | Bir e-posta bırakıldı (kod/yapılandırma hatası ya da süresi doldu: `gave_up`) ya da şablonu kurulamadı (`render_error`, bekliyor) | `data.code`: `E_SENDER_NOT_VERIFIED` → `wrangler.jsonc` `EMAIL_FROM_ADDRESS` ile `allowed_sender_addresses` aynı mı | `email_messages.last_error_code`; `wrangler tail` → `e-posta gönderilemedi` | Kök nedeni düzelt. Bırakılan satır yeniden denenmez; kullanıcı yeniden ister |
 | U-33 | `email_not_configured` | critical | Kutusuz `sendEmail` çağrısı canlıda `EMAIL_PROVIDER=mock` ile yapıldı. Cloudflare ortamında beklenmez (sağlayıcı kipten türetilir) | Container ortamında `EMAIL_GATEWAY_URL` var mı (varsa sağlayıcı `cloudflare`) | 18 §3 | `deploy/cloudflare/src/mode.ts` `emailProvider` |
@@ -77,8 +78,10 @@ düşer — o zaman tek haber kaynağı dış izlemenin 503'leri olur.
 | U-43 | `sms_token_contention` | warning | Token'ımız bir saatte 3+ kez dışarıdan geçersiz kılındı: aynı API anahtarını **başka bir sistem** kullanıyor olabilir | LAZIM ya da başka bir proje aynı alt kullanıcıyı mı kullanıyor? | Uyarı kesilir | Yemek Gelsin'e ayrı API alt kullanıcısı aç (18 §2) |
 | U-44 | `sms_send_failed` · `sms_outcome_unknown` | warning | Tek SMS gitmedi · Netgsm yanıt vermedi, SMS gitmiş olabilir ve mükerrer olmasın diye **yeniden gönderilmedi** | `data.code`; akıyorsa Netgsm arızasıdır | `Admin > SMS` → son 24 saat | Netgsm düzelince kendiliğinden. Belirsiz SMS'ler iletim raporundan netleşir. Soğuma 60 dk |
 | U-45 | `sms_otp_cap` | critical | Son bir saatte bir işletmede 60 ya da platform genelinde 300 sipariş doğrulama kodu istendi (`data.cap`): tavan dolunca **yeni kod gönderilmez**, müşteriye "işletmeyi arayın" denir. Büyük olasılıkla SMS pompalama saldırısı | Siparişler gerçek mi (aynı IP bloğu, rastgele numaralar)? | Tavan son bir saate bakar, saldırı durunca kendiliğinden açılır | Saldırı sürüyorsa `sms_fallback` bayrağını kapat (03 §3.2.1). Gerçek yoğunluksa tavanı yükselt: `apps/api/src/services/orders/otp-limits.ts`. Soğuma 60 dk |
+| U-48 | `upload_disk_low` | critical | Disk azaldığı için **görsel yükleme durduruldu** (503 `storage_low`): veritabanı aynı diski kullanır, önce o korunur. Sipariş akışı sürer | §2.6 | `warnings` → `disk_low` (U-26) | §2.6. Yer açılınca yükleme kendiliğinden açılır |
+| U-49 | `uploads_cleanup_halted` | warning | Gece görsel temizliği olağan dışı sayıda dosyayı "kullanılmıyor" buldu ve **hiçbir şey silmedi** | `data`'daki sayılar. Son sürüm görsel adresinin yazıldığı yeni bir alan mı ekledi (temizlik onu tanımıyor olabilir)? | Bir işletmenin menü görselleri açılıyor mu | Yeni alan varsa `services/menu/uploads-cleanup.ts`'e ekle. Gerçekten çöpse elle karar ver; kendiliğinden silinmez |
 
-> **Numaralar sabittir:** U-13…U-18, U-28 ve U-29/U-30 Worker uyarılarıdır (§1.2), U-23/U-24 container açılış uyarılarıdır (§1.3). SMS uyarıları **U-40…U-45**'tir. Yeni türler bir sonraki boş numaradan (U-48) devam eder, böylece §2'deki atıflar kaymaz. **U-19…U-22 ortak numara ve panel akışı uyarılarıdır ve bugün CANLIDA üretilir** (`cron.waba_quota_watch` 5 dk, `services/messaging/send.ts`, `shared-router.ts`, `plugins/sse-limit.ts`); U-20/U-22 yalnız ortak numarada gerçek bir sağlayıcı bağlıyken ölçülür (`PLATFORM_WA_PROVIDER` mock ise ölçüm yok).
+> **Numaralar sabittir:** U-13…U-18, U-28 ve U-29/U-30 Worker uyarılarıdır (§1.2), U-23/U-24 container açılış uyarılarıdır (§1.3). SMS uyarıları **U-40…U-45**'tir. Yeni türler bir sonraki boş numaradan (U-58) devam eder, böylece §2'deki atıflar kaymaz. **U-19…U-22 ortak numara ve panel akışı uyarılarıdır ve bugün CANLIDA üretilir** (`cron.waba_quota_watch` 5 dk, `services/messaging/send.ts`, `shared-router.ts`, `plugins/sse-limit.ts`); U-20/U-22 yalnız ortak numarada gerçek bir sağlayıcı bağlıyken ölçülür (`PLATFORM_WA_PROVIDER` mock ise ölçüm yok).
 
 ### 1.2 Worker uyarıları
 
@@ -88,24 +91,32 @@ düşer — o zaman tek haber kaynağı dış izlemenin 503'leri olur.
 | U-14 | `uyanik_tutma_hatasi` | Container ayakta ama `/api/v1/health` 200 dönmedi ya da yoklama patladı (`ayrinti.durum` / `ayrinti.hata`) | `db:"down"` mı, yoksa hiç yanıt mı? | `curl -i /api/v1/health` | Veritabanı açılışı sürüyorsa kendiliğinden geçer; geçmiyorsa §2.1 |
 | U-15 | `webhook_tamponlandi` | Container **alamadı**, gelen webhook R2 tamponuna yazıldı ve sağlayıcıya 200 döndü. **Sipariş/mesaj kaybolmadı, gecikti** | Tekse: dağıtım penceresidir, normal. Akıyorsa container hastadır → §2.1 | R2 `e3/webhook-tampon/` dolu | Container düzelince 5 dk'lık tur boşaltır; hemen istiyorsan `POST /__yg/webhook-drain` (başlık `x-yg-drain-key`) |
 | U-16 | `webhook_tampon_yazilamadi` | **En kötü satır:** tampona da yazılamadı, sağlayıcıya 503 döndü | Hemen: R2 bağlaması/kotası ve `DATA_EPOCH` doğru mu? | `wrangler tail` → `webhook TAMPONLANAMADI` | R2'yi düzelt. Twilio gelen mesaj webhook'unu **bir daha teslim etmez** (`deploy/cloudflare/src/webhook-spool.ts:6`) — o mesaj gerçekten kayıptır; Meta 7 güne kadar yeniden dener |
-| U-17 | `webhook_drain_reddedildi` | Container kaydı **kalıcı reddetti** (4xx) ya da kayıt okunamadı; kayıt silinmedi, yerinde duruyor | `ayrinti.durum`: `404` = webhook belirteci değişti · `401` = imza sırrı uyuşmuyor (U-2 ile aynı kök) | R2'de kayıt duruyor | Sırrı düzelt → `POST /__yg/webhook-drain` ile turu tetikle (docs/15 §13 sorun giderme) |
+| U-17 | `webhook_drain_reddedildi` | Container kaydı **kalıcı reddetti** (4xx) ya da kayıt okunamadı; kayıt silinmedi, `e3/webhook-tampon-red/` altına ayrıldı (30 gün), arkasındakiler işlendi | `ayrinti.durum`: `404` = webhook belirteci değişti · `401` = imza sırrı uyuşmuyor (U-2 ile aynı kök) | R2 `e3/webhook-tampon-red/` | Sırrı düzelt → kaydı yeniden işlet: §2.4 madde 8 |
 | U-18 | `webhook_drain_hatasi` | Boşaltma turu geçici hata verdi; kayıtlar R2'de | Container hasta mı (U-13/U-14 ile birlikte gelir)? | R2 `e3/webhook-tampon/` kayıt sayısı azalıyor mu | Container düzelince kendiliğinden. **Soğuma yok**: her 5 dk tekrar uyarır |
 | U-28 | `yedek_eskidi` | Uyanık tutma turunun **yedek gözcüsü** yoklaması `/api/v1/health/worker`'da eşikten eski yedek gördü. U-25'in Worker kanalındaki ikizi: container'ın kendi uyarı yolu kurulu değilse ya da API uyarısı gitmiyorsa haber bu kanaldan gelir. `ayrinti.yasSn` / `ayrinti.esikSn` yedek yaşını ve eşiği saniye olarak taşır | §2.2 | `curl -s /api/v1/health/worker` → `warnings` içinde `backup_stale`; `lastBackupAgeSec` **belirteçle**. Worker belirteci yoksa uyarıda `yasSn`/`esikSn` BULUNMAZ (uydurulmaz) ve karar yine `warnings`'ten verilir — uyarının gelmesi için belirteç gerekmez | §2.2. Soğuma **1 saat** (damga Durable Object deposunda). Yedek yaşı okunamazsa (uç yanıt vermiyor, gövde bozuk) uyarı **üretilmez** — o durumun haberi U-13/U-14'tür |
 | U-29 | `container_surum_yenilendi` | **Bilgi.** Çalışan container eski sürümdeydi; Worker'ın sürüm eşitlemesi onu SIGTERM ile durdurdu, kapanışı bekledi ve yeni sürümle (ortam **ve** imaj) başlattı (`deploy/cloudflare/src/surum-yenileme.ts`). Her dağıtımda bir kez gelir; `neden: sms_ayari_degisti` ise sürüm aynıdır, Cloudflare panelinden girilen Netgsm ayarı alınmıştır (15 §13 "SMS ayarı"). `ayrinti`: `eskiSurum`, `yeniSurum`, `kapanisSn`, `kapanisYedegi` (`goruldu` · `belirsiz` · `gorulmedi` · `bilinmiyor`) | `kapanisYedegi: goruldu` **ve** container günlüğünde `[baslat] kapanıyor` ile `kapandı` arasında `[ERROR]` yoksa bir şey yapma | `curl -s /api/v1/health \| jq '.version, .imageVersion'` = dağıtılan commit (ikisi de) | `goruldu` dışındaki her değer: §2.5 madde 4 |
 | U-30 | `container_surum_yenilenemedi` | Sürüm eşitleme yapılmadı ya da yarıda kaldı; container **eski sürümde** çalışmaya devam ediyor. `ayrinti.neden`: `yedek_basarisiz` / `yedek_eskimis` / `r2_yazilamiyor` (yedek zinciri ya da R2 sağlıksız, SIGTERM **gönderilmedi**; veri diskte güvende) · `durmadi` (SIGTERM'den 40 dk sonra hâlâ çalışıyor; destroy **yok**) · `sinyal_ulasmadi` (SIGTERM iki kez gönderildi, container hiç kapanmaya başlamadı) · `eski_imaj` (iki yeniden başlatmada da imaj güncellenmedi: ortam yeni, kod eski) · `deneme_hakki_doldu` / `baslatma_sonrasi_surum_farkli` · `tur_takildi` (bir eşitleme turu 10 dk'yı aştı; bekçi DO'yu sıfırlar, §2.9) | §2.5 | `wrangler tail` → `sürüm eşitleme:` satırları | §2.5. Dağıtım başına **bir kez** gelir; aynı commit'in yeniden dağıtımı (Run workflow, yeni `DEPLOY_ID`) yeni deneme hakkı alır |
 | U-31 | `container_kendini_iyilestirdi` | **Başlatma bekçisi** (`deploy/cloudflare/src/baslatma-bekcisi.ts`) takılma gördü ve düzeltti. `ayrinti.neden`: `baslatma_basarisiz` (container **çalışırken** başlatma denemeleri düştü: `kanalHatasi: true` = "Network connection lost", ilk denemede; değilse üst üste 3 deneme, `portlar` = `hicbiri`/`hepsi`) · `baslatma_takildi` (container çalışıyor, iki port doğrudan yanıt veriyor ama tek başlatma sözü 200 sn'den uzun — 13.12.2026'nın imzası) · `kanal_takildi` (aktarılan istekler 10 dk'da 3 kez başlık alamadı ve **hiçbir** port doğrudan yanıt vermiyor) · `surum_turu_takildi` (eşitleme turu 10 dk'yı aştı). `ayrinti.yontem`: `yumusak` = kütüphane durumu düzeltildi · `sert` = Durable Object sıfırlandı (`ctx.abort`). `sayi`: son 6 saatteki iyileştirme sayısı. Bekçi container'a sinyal göndermez; kapanış sırasında hiç tetiklenmez. **`sert` sonrası** container'ın ayakta kaldığını doğrula (`uptimeSec` sıfırlanmamalı; belge bunu garanti etmiyor) | Tekse bilgi: `curl -s /api/v1/health \| jq .uptimeSec` 200 ve sıfırlanmamış mı? | `wrangler tail` → `başlatma bekçisi:` satırları | Kendiliğinden kapanır. Günde birden çok geliyorsa §2.9 |
 | U-32 | `container_kendini_iyilestiremedi` | **ACİL.** Bekçi takılma gördü ama döngü/sel sınırı doldu (6 saatte en çok 3 iyileştirme); kendiliğinden düzelmeyecek. Saatte en çok bir kez gelir | §2.9 adım 3 | `curl -i --max-time 30 /api/v1/health` zaman aşımı mı? | §2.9 |
+| U-50 | `worker_takildi` | Site açık ama arka plan işçisi ilerlemiyor: `/health/worker` üst üste iki turda (10 dk) `ok:false`. Alarm, WhatsApp/SMS ve e-posta gönderimi durur, **sipariş alınmaya devam eder** | §2.3 | `curl -s /api/v1/health/worker` → `jobLagSec`, `stuckJobs` | §2.3. Soğuma 1 saat |
+| U-51 | `acilis_yedegi_alinamadi` | Yeni sürüm açılırken önceki yedek `acilis-<sürüm>.dump` adıyla ayrılamadı. Site açılır; bu sürümden geri dönüş için yalnız `gun-<0–6>.dump` kalır | R2 yazılabiliyor mu (U-28 ile birlikte mi geldi)? | R2 `e3/db/` listesi | Kritik değildir; tekrarlıyorsa §2.2 |
 
-### 1.3 Container (açılış) uyarıları
+### 1.3 Container uyarıları
 
-Bu iki tür container **açılırken** üretilir ve ikisi de aynı şeyi söyler: *yedek zinciri donduruldu, R2'deki iyi döküm korunuyor, elle müdahale gerekiyor.*
+U-23 ve U-24 container **açılırken** üretilir ve ikisi de aynı şeyi söyler: *yedek zinciri donduruldu, R2'deki iyi döküm korunuyor, elle müdahale gerekiyor.* U-52…U-57 çalışırken üretilir (`entrypoint.sh`).
 
 | # | `kind` | Ağırlık | Ne anlama geliyor | İlk 5 dakika | Nasıl doğrularsın | Nasıl kapatırsın |
 |---|---|---|---|---|---|---|
-| U-23 | `yarim_geri_yukleme` | critical | Açılışta "geri yükleme sürüyor" işareti bulundu: önceki açılışta `pg_restore` **yarıda kalmış**. Veritabanı yarım olabilir; **satır sayısı hiçbir şey kanıtlamaz**. R2'ye yazma container ömrü boyunca **donduruldu** (iyi `son.dump` + `gun-<0–6>.dump` korunuyor); geri yükleme **yeniden denenmez**, ama migration ve seed yarım şema üzerinde çalışır. Site eksik/boş görünebilir, migration yarım şemada patlarsa container çökme döngüsüne girer | **R2'ye dokunma.** `data.gercekVeriSatiri` ve `data.epoch`'u not et → §2.8 | `wrangler tail` → `YARIM GERİ YÜKLEME` satırı + her 2 dk `yedek zinciri DONDURULDU`; `/health/worker` `warnings` → `backup_stale` (sayı için belirteç) | §2.8: **yeni container başlat** (Actions > "Canlı ortam (Cloudflare)"). Temiz diskte işaret yoktur, R2'den tek seferde geri yüklenir |
+| U-23 | `yarim_geri_yukleme` | critical | Açılışta "geri yükleme sürüyor" işareti bulundu: önceki açılışta `pg_restore` **yarıda kalmış**. Veritabanı yarım olabilir; **satır sayısı hiçbir şey kanıtlamaz**. R2'ye yazma container ömrü boyunca **donduruldu** (iyi `son.dump` + `gun-<0–6>.dump` korunuyor); geri yükleme **yeniden denenmez**, ama migration ve seed yarım şema üzerinde çalışır. Site eksik/boş görünebilir, migration yarım şemada patlarsa container çökme döngüsüne girer | **R2'ye dokunma.** `data.gercekVeriSatiri` ve `data.epoch`'u not et → §2.8 | `wrangler tail` → `YARIM GERİ YÜKLEME` satırı + her turda `yedek zinciri DONDURULDU`; `/health/worker` `warnings` → `backup_stale` (sayı için belirteç) | §2.8: **yeni container başlat** (Actions > "Canlı ortam (Cloudflare)"). Temiz diskte işaret yoktur, R2'den tek seferde geri yüklenir |
 | U-24 | `geri_yukleme_izi_yazilamadi` | critical | İşaret **yazılamadı** (`PGDATA`'nın yanındaki birim yazılamıyor). Yarım geri yükleme korumasız kalmasın diye zincir önleyici olarak donduruldu — geri yükleme yine de yapıldı | Disk dolu mu / birim salt okunur mu: `/health/worker` `warnings` → `disk_low`; sayı için belirteç (§2.6) | `wrangler tail` → `geri yükleme izi yazılamadı` | Diski/birimi düzelt, yeniden dağıt. Zincir ancak temiz bir açılışta geri açılır |
+| U-52 | `surec_yeniden_baslatildi` | critical | API, worker ya da web düştü ve yalnız o süreç yeniden başlatıldı; container ve veritabanı ayakta | Tekse bilgi. `data.surec`, `data.cikisKodu` (137 = bellek yetmedi/öldürüldü) | `wrangler tail` → `[baslat]` satırları; `/health` `uptimeSec` sıfırlanmış | Kendiliğinden kapanır. 137 tekrarlıyorsa §2.6 |
+| U-53 | `surec_dusus_dongusu` | critical | Aynı süreç 10 dk'da 5'ten çok düştü; container yedek alıp yeniden başlıyor | Yeni dağıtımdan hemen sonra mı? → §3 geri al | §2.1 | Kod hatasıysa önceki sürüme dön (§3) |
+| U-54 | `postgres_dustu` | critical | PostgreSQL yanıt vermiyordu; yerinde yeniden başlatıldı. Kaydedilmiş veri korunur | `/health` `db:"up"` mı? | `wrangler tail` | Kendiliğinden kapanır; tekrarlıyorsa disk ve bellek: §2.6 |
+| U-55 | `postgres_kalkmiyor` | critical | PostgreSQL üç denemede başlatılamadı; container yeniden açılıp R2'deki son yedekten dönüyor (son yedekten sonraki yazmalar kaybolabilir) | §2.1 | `/health` | §2.1; sürüyorsa disk (§2.6) |
+| U-56 | `yedek_boyutu_buyuyor` | critical | Yedek dosyası 80 MB'ı (`BACKUP_WARN_BYTES`) geçti. Cloudflare'in istek gövdesi sınırı aşılırsa yedek R2'ye **yazılamaz** | `data.tur` veritabanı mı, görseller mi; `data.bayt` | R2 `e3/db/`, `e3/uploads/` nesne boyutları | Acil değil ama ertelenmez: docs/18 §9'daki seçeneklerden biri |
+| U-57 | `geri_yukleme_disk_az` | critical | Açılışta diskte geri yükleme için yeterli pay görünmüyor; geri yükleme yine denenir | §2.1 | `wrangler tail` | `instance_type` büyüt (docs/15 §16.4) |
 
-> **Numaralar sabittir:** U-23/U-24 container açılış uyarılarıdır; §1.1'deki sağlık eşiği türleri **U-25…U-27**, Worker'ın yedek gözcüsü **U-28**'dir, sürüm eşitleme **U-29/U-30**, başlatma bekçisi **U-31/U-32**'dir (§1.2). Yeni türler U-33'ten devam eder.
+> **Numaralar sabittir:** U-23/U-24 container açılış uyarılarıdır; §1.1'deki sağlık eşiği türleri **U-25…U-27**, Worker'ın yedek gözcüsü **U-28**'dir, sürüm eşitleme **U-29/U-30**, başlatma bekçisi **U-31/U-32**'dir (§1.2). 24.12.2026'da eklenenler **U-50…U-57**'dir. Yeni türler U-58'den devam eder.
 
 ---
 
@@ -165,6 +176,9 @@ Bu iki tür container **açılırken** üretilir ve ikisi de aynı şeyi söyler
 6. Paralel kol (docs/10 §5.8): işletme WhatsApp'sız moda — telefon + vitrin siparişi. SMS yedeği **mock**'tur
    (docs/15 §13): SMS basamağı canlıda **göndermez**, buna güvenmeyin.
 7. Kapatma: yeni bir gelen mesajın `/admin/whatsapp` "son webhook"unu tazelediğini gör.
+8. **Ayrılmış kaydı yeniden işletmek (U-17):** nedeni düzelt; R2 `e3/webhook-tampon-red/` altındaki nesneyi indirip **aynı adla**
+   `e3/webhook-tampon/` altına yükle (5 dk'lık tur işler; hemen istiyorsan `POST /__yg/webhook-drain`). Çift işlenmez: `wamid`
+   tekildir. Saatler geçmişse önce işletmeyi ara, müşteri çoktan başka yol bulmuş olabilir. Ayrılan kayıt 30 gün sonra silinir.
 
 ### 2.5 Dağıtım kırmızı döndü
 1. Actions > "Canlı ortam (Cloudflare)" > başarısız çalıştırma > iş özeti. Üç ayrı durum:
@@ -226,10 +240,11 @@ eşitleme yoktur**: staging'i 30 dk kullanmadan bekleyip (container uyusun) iş 
    belirteç gerekir (`x-health-metrics-token`, §1 tablosu): `diskFreePct` < 15 → disk, `memUsedPct` > 95 → bellek.
    Belirteç yoksa ölçüm yerine uyarı gövdesine bakın: `alert()` gövdesi (`data`) o anın sayılarını taşır.
 2. **Disk:** container diski geçicidir; kalıcı dolma kaynağı görseller ve WAL'dır. Hızlı hamle yeniden dağıtımdır
-   (temiz disk + R2'den geri yükleme), ama **yeniden açılış son yedekten sonraki ~2 dakikayı kaybettirir**.
+   (temiz disk + R2'den geri yükleme), ama **beklenmedik yeniden açılış son yedekten sonrasını (~1 dk) kaybettirir**.
 3. **Bellek:** 1 GiB container'da üç sürecin yığın tavanı toplamı 704 MiB (docs/15 §10). Kalıcı çözüm
    `instance_type: standard-1` (maliyet artar) — hangi eşikte büyütülür: docs/15 §16.4.
-4. Eşiği `0` ile kapatmak **alarmı** kapatır, sorunu kapatmaz.
+   `data`'da `hostMemAvailablePct` düşükse sorun API'de değil toplamdadır (PostgreSQL, web, görsel işleme).
+4. Eşiği `0` ile kapatmak **alarmı** kapatır, sorunu kapatmaz. Görsel yükleme durduysa U-48, görsel temizliği durduysa U-49 satırı.
 5. Kapatma: `/api/v1/health/worker` `degraded:false` ve `warnings` boş (durum kodu bu eşiklerde zaten 200'dür).
 
 ### 2.7 Sertifika / alan adı sorunu
@@ -255,7 +270,7 @@ geri kalanı eksik), çok erken kesilmişse boş görünür. İki durumda da say
 1. **İlk kural: R2'ye DOKUNMA.** `e3/db/son.dump` ve `e3/db/gun-<0–6>.dump` şu an **sağlam** — dondurmanın tek amacı
    buydu. Dökümleri silmeyin, üzerine yazmayın, bu iş çözülmeden `DATA_EPOCH`'u **artırmayın**.
 2. **Doğrula** (`npx wrangler tail siparisinonunde-dev`): açılışta bir kez `YARIM GERİ YÜKLEME …` satırı, ardından her
-   2 dakikada `yedek zinciri DONDURULDU (yarım geri yükleme)`. Sağlık ucunda yedek yaşı büyür: `curl -s
+   turda `yedek zinciri DONDURULDU (yarım geri yükleme)`. Sağlık ucunda yedek yaşı büyür: `curl -s
    /api/v1/health/worker` 15 dk sonra `degraded:true` + `warnings:["backup_stale"]` yazar (**durum kodu 200 kalır**,
    uyarı U-25/U-28); yaşın **sayısını** görmek için belirteç gerekir (§1 tablosu).
    > **Sağlık ucunun sessiz kaldığı hal:** `/tmp` süpürülmüş bir açılışta `lastSuccessUnix` 0 kalır ve
@@ -340,7 +355,7 @@ eklemekti):
 
 ## 4. Yedekten geri yükleme provası (ve gerçek dönüş)
 
-Yöntem **dönem (epoch) değiştirmektir**: çalışan container `son.dump`'ı 2 dakikada bir kendi yedeğiyle ezdiği için
+Yöntem **dönem (epoch) değiştirmektir**: çalışan container `son.dump`'ı 30 saniyede bir kendi yedeğiyle ezdiği için
 üzerine yazmak yasaktır. Ayrıntı: docs/15 §13 "Yedekten geri dönüş".
 
 **A — Prova (canlıya dokunmaz; ayda bir, tarihini ve süresini not et):**
@@ -359,7 +374,7 @@ Yöntem **dönem (epoch) değiştirmektir**: çalışan container `son.dump`'ı 
 sayı ilk provada ölçülür ve buraya yazılır. Tahmin yazmayın, **ölçüp yazın**.
 
 **B — Gerçek dönüş (canlı veriyi değiştirir):**
-1. İstenen kopyayı indir: `e3/db/son.dump` ya da `e3/db/gun-<0–6>.dump` (**0 = Pazar, UTC**).
+1. İstenen kopyayı indir: `e3/db/son.dump`, `e3/db/gun-<0–6>.dump` (**0 = Pazar, UTC**) ya da veriyi son sürüm bozduysa `e3/db/acilis-<sürüm>.dump` (o sürüm açılmadan önceki hâl).
 2. Aynı kovaya **yeni dönem** olarak yükle: `e4/db/son.dump` ve `e4/uploads/son.tar.gz`.
 3. `deploy/cloudflare/wrangler.jsonc` → `vars.DATA_EPOCH` = `"4"` → push.
 4. Yeni container `e4`'ten açılır. Eski dönemin nesneleri R2'de kalır (geri dönüş yolu açık).
@@ -375,7 +390,7 @@ bir tam dağıtım turudur ve duman testi yeni sürümü **en çok 30 dk** bekle
 
 | Kayıp | Büyüklük |
 |---|---|
-| Son başarılı yedekten sonraki yazmalar | Normalde ≤ **2 dk** (yedek turu); düzgün kapanışta **0** |
+| Son başarılı yedekten sonraki yazmalar | Normalde ≤ **~1 dk** (yedek turu); düzgün kapanışta **0** |
 | Yedek zinciri kopmuşsa | `lastBackupAgeSec` kadar — bu yüzden §2.2 bekletilmez |
 | `gun-<n>.dump`'a dönersen | O güne kadarki her şey (en çok 7 gün) |
 | PITR (saniye hassasiyetinde dönüş) | **YOK** — denetim FAZ 4.2, docs/15 §8 |
@@ -405,7 +420,7 @@ Hayali nöbet ekibi, ikincil nöbetçi ve "IC ile teknik müdahale ayrı kişile
 - **Uyarıyı gören kişi = düzeltebilen kişi olmayabilir:** dükkan tarafı arızalarında (sağlayıcı oturumu, Meta
   kısıtlaması) tek yol işletmeyi aramaktır.
 - Postmortem (docs/10 §6.5) SEV1/SEV2'de yine zorunludur — tek kişilik ekipte **tek koruma yazılı kayıttır**.
-- `ALERT_WEBHOOK_URL` tanımlı değilken yukarıdaki tablonun **hiçbir satırı tetiklenmez**: ilk kurulum adımı budur.
+- `ALERT_WEBHOOK_URL` tanımlı değilken yalnız **kritik** uyarılar, o da e-postayla gelir (docs/18 §5): ilk kurulum adımı yine budur.
 
 ---
 

@@ -12,6 +12,7 @@ import { autoPrintKinds, openReceipt } from '@/components/orders/api';
 import { changeText, paymentShort, rejectLabel } from '@/components/orders/labels';
 import { OrderItems } from '@/components/orders/order-items';
 import { useOrderSheets } from '@/components/orders/order-sheets';
+import { DELIVERY_FAILURE_REASON_LABELS } from '@siparis/core/orders/delivery';
 import { alarmBadgeText } from './alarm-state';
 import { acceptWithAutoPrint } from './receipt-window';
 
@@ -207,7 +208,7 @@ export function OrderCardView({ card, now, usePreparingStep, alarming, onSeen, a
             {alarmBadgeText(card)}
           </Badge>
         ) : null}
-        {card.cancelRequestId ? (
+        {card.cancelRequested ? (
           <Badge variant="warning" size="sm">
             <MessageSquareWarning aria-hidden className="size-3.5" /> Müşteri iptal istiyor
           </Badge>
@@ -219,6 +220,16 @@ export function OrderCardView({ card, now, usePreparingStep, alarming, onSeen, a
         ) : null}
       </div>
 
+      {card.status === 'on_the_way' && card.lastDeliveryFailure ? (
+        <p className="flex items-start gap-1 rounded-sm bg-status-new-bg px-2 py-1 text-sm font-bold text-status-new-fg">
+          <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span className="min-w-0">
+            Teslim edilemedi · {DELIVERY_FAILURE_REASON_LABELS[card.lastDeliveryFailure.reason]}
+            {(card.deliveryAttempts ?? 1) > 1 ? ` · ${card.deliveryAttempts}. deneme` : ''}
+          </span>
+        </p>
+      ) : null}
+
       {pendingReject ? (
         <Button variant="secondary" size="lg" block disabled={kitchen} onClick={() => void actions.undoReject(card.id).catch(() => undefined)}>
           <Undo2 aria-hidden /> Geri al · {rejectLeft} sn
@@ -226,14 +237,24 @@ export function OrderCardView({ card, now, usePreparingStep, alarming, onSeen, a
       ) : null}
 
       {primary}
+      {staff && !advancing && card.paymentMethod !== 'online_card' && (card.status === 'on_the_way' || (card.status === 'ready' && card.fulfillmentType === 'pickup')) ? (
+        <Button variant="ghost" size="md" block disabled={offline} onClick={() => openSheet('payment', card)}>
+          Farklı yöntemle ödendi
+        </Button>
+      ) : null}
 
-      <footer className="mt-1 flex items-center gap-2 border-t border-border pt-2">
+      <footer className="mt-1 flex flex-wrap items-center gap-2 border-t border-border pt-2">
         {staff && card.status === 'new' && !pendingReject ? (
           <Button variant="ghost" size="md" className="text-destructive" onClick={() => openSheet('reject', card)}>
             Reddet
           </Button>
         ) : null}
-        {card.cancelRequestId && staff ? (
+        {card.status === 'on_the_way' && card.lastDeliveryFailure && staff ? (
+          <Button variant="secondary" size="md" onClick={() => openDetail(card.id)}>
+            <PhoneCall aria-hidden /> Müşteriyi ara
+          </Button>
+        ) : null}
+        {card.cancelRequested && staff ? (
           <Button variant="secondary" size="md" onClick={() => openDetail(card.id)}>
             <PhoneCall aria-hidden /> İptal talebi
           </Button>

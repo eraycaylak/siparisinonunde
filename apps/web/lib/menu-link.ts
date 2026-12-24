@@ -1,7 +1,7 @@
 /**
  * WhatsApp'taki kısa menü bağlantısı (/m/<token>): token'ın dükkan adresini API'den sorar (GET /api/v1/public/menu-link/:token).
- * Token burada TÜKETİLMEZ; vitrin /s/<slug>?l=<token> adresinde oturuma çevirir. Süresi dolmuş, geçersiz ya da API'ye
- * ulaşılamıyorsa null.
+ * Token burada TÜKETİLMEZ; vitrin /s/<slug>?l=<token> adresinde oturuma çevirir. Süresi dolmuş token da
+ * dükkanı bulur (vitrin bağlamsız açılır); bilinmeyen token'da ya da API'ye ulaşılamıyorsa null.
  */
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 

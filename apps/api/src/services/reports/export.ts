@@ -16,7 +16,7 @@
 //   5. Kişisel veri kademeli: varsayılan dışa aktarmada telefon maskeli, açık adres/yol tarifi/koordinat hiç yok.
 //      Tam veri yalnız `includePersonal` ile gelir ve denetim kaydına bu bayrakla yazılır (CLAUDE.md kural 7).
 
-import { DEFAULT_TIMEZONE, localDateString, zonedTimeToUtc } from '@siparis/core';
+import { businessDateString, businessDayRange, DEFAULT_TIMEZONE } from '@siparis/core';
 import { isValidDateString } from '@siparis/core/settings/validation';
 import type { Database } from '@siparis/db';
 import { sql, type SQL } from 'drizzle-orm';
@@ -74,10 +74,11 @@ export type ExportRows<T> = AsyncGenerator<T, ExportDone, void>;
 
 /**
  * from/to doğrular. İkisi de yoksa son `EXPORT_DEFAULT_DAYS` gün. Dönem `EXPORT_MAX_DAYS`'i aşamaz: sınırsız aralık
- * tek istekle tüm tabloyu taratır (kapasite riski, açık soru 5).
+ * tek istekle tüm tabloyu taratır (kapasite riski, açık soru 5). `cutoff`: siparişlerde iş günü sınırı (gün sonu raporuyla
+ * aynı satırlar çıksın); müşteri kaydında takvim günü.
  */
-export function parseExportRange(from: string | undefined, to: string | undefined, now = new Date()): ExportRange {
-  const toDate = to ?? localDateString(now, TZ);
+export function parseExportRange(from: string | undefined, to: string | undefined, now = new Date(), cutoff = '00:00'): ExportRange {
+  const toDate = to ?? businessDateString(now, cutoff, TZ);
   if (!isValidDateString(toDate)) throw validationError('Geçerli bir bitiş tarihi seçin (YYYY-AA-GG).', 'to');
   const fromDate = from ?? addDays(toDate, -(EXPORT_DEFAULT_DAYS - 1));
   if (!isValidDateString(fromDate)) throw validationError('Geçerli bir başlangıç tarihi seçin (YYYY-AA-GG).', 'from');
@@ -87,8 +88,8 @@ export function parseExportRange(from: string | undefined, to: string | undefine
   return {
     fromDate,
     toDate,
-    from: zonedTimeToUtc(fromDate, '00:00', TZ),
-    to: zonedTimeToUtc(addDays(toDate, 1), '00:00', TZ),
+    from: businessDayRange(fromDate, cutoff, TZ).from,
+    to: businessDayRange(toDate, cutoff, TZ).to,
   };
 }
 

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Ellipsis, LockKeyhole, Store } from 'lucide-react';
 import { LogoMark } from '@/components/brand/logo';
 import { ScreenError, ScreenLoading } from '@/components/common/screen-state';
+import { StaffInvitations } from '@/components/common/staff-invitations';
 import { buttonVariants } from '@/components/ui/button';
 import { ConnectionBanner, ConnectionIndicator } from '@/components/ui/connection-banner';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -14,11 +15,14 @@ import { cn } from '@/lib/cn';
 import { currentBranchId, currentRole, useLogout, useMe, type Me } from '@/lib/auth';
 import { TENANT_ROLE_LABELS } from '@/lib/labels';
 import { MOBILE_TAB_HREFS, isActive, isPathAllowed, navForRole, settingsForRole, type PanelNavItem } from './nav-config';
+import { NewVersionBand } from './new-version-band';
 import { OldBrowserNotice } from './old-browser-notice';
-import { PanelBands } from './panel-bands';
+import { PanelBands, SupportSessionBand } from './panel-bands';
 import { PanelStreamProvider, usePanelStream } from './stream-provider';
 import { UserMenu } from './user-menu';
 import { OrderingQuickActions } from '@/components/settings/ordering-quick-actions';
+import { registerPanelOfflinePage } from '@/components/push/push-client';
+import { PendingActionBars } from '@/components/orders/pending-action-bars';
 import { NewOrderAlarmProvider, NewOrderBands, SoundIndicator } from '@/components/live/new-order-alarm';
 
 /** Oturum gerektirmeyen panel yolları. */
@@ -88,7 +92,8 @@ function GuardedPanel({ pathname, children }: { pathname: string; children: Reac
 function NoTenant({ me }: { me: Me }) {
   const logout = useLogout();
   return (
-    <div className="mx-auto max-w-lg px-4 py-16">
+    <div className="mx-auto flex max-w-lg flex-col gap-6 px-4 py-16">
+      <StaffInvitations me={me} className="flex flex-col gap-3" />
       <EmptyState
         icon={Store}
         title="Bu hesaba bağlı işletme yok"
@@ -169,7 +174,12 @@ function PanelChrome({ me, pathname, minimal, children }: { me: Me; pathname: st
 
   useEffect(() => setMoreOpen(false), [pathname]);
 
-  // Yapışkan üst alanın (bantlar + üst bar) yüksekliği → yan menünün konumu.
+  // İnternet yokken yenilenen panel tarayıcının hata sayfasında kalmasın
+  useEffect(() => {
+    void registerPanelOfflinePage();
+  }, []);
+
+  // Yapışkan üst alanın (sipariş/bağlantı bantları + üst bar) yüksekliği → yan menünün konumu.
   const rootRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -195,8 +205,9 @@ function PanelChrome({ me, pathname, minimal, children }: { me: Me; pathname: st
         {/* Panel bozuk boyanıyorsa her şeyin üstünde: önce tarayıcıyı düzelt (04 §4.17) */}
         <OldBrowserNotice />
         <NewOrderBands />
-        <PanelBands me={me} />
+        <SupportSessionBand me={me} />
         <ConnectionBanner onRetry={stream?.reconnect} />
+        <NewVersionBand />
         <header className="border-b border-border bg-surface-raised">
           <div className="flex h-16 items-center gap-3 px-3 sm:px-4">
             <Link href="/panel" className="flex min-w-0 items-center gap-2 rounded-md p-1" aria-label="Canlı siparişler">
@@ -228,10 +239,17 @@ function PanelChrome({ me, pathname, minimal, children }: { me: Me; pathname: st
             ))}
           </nav>
         ) : null}
-        <main id="panel-icerik" tabIndex={-1} className="min-w-0 flex-1 px-3 py-4 sm:px-6 sm:py-6 max-md:pb-24">
-          {children}
-        </main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Hesap uyarıları kaydırılınca gider; yapışkan alanda yalnız sipariş, ses ve bağlantı uyarıları durur */}
+          <PanelBands me={me} />
+          <main id="panel-icerik" tabIndex={-1} className="min-w-0 flex-1 px-3 py-4 sm:px-6 sm:py-6 max-md:pb-24">
+            <StaffInvitations me={me} className="mb-4 flex flex-col gap-3" />
+            {children}
+          </main>
+        </div>
       </div>
+
+      <PendingActionBars me={me} />
 
       {!minimal ? (
         <nav

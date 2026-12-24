@@ -44,7 +44,7 @@ export default async function PanelSignupPage() {
   return (
     <AuthLayout
       wide
-      title="İşletme hesabını aç"
+      title="İşletme hesabınızı açın"
       description={`${TRIAL_DAYS} gün ücretsiz, kart istemeyiz. Hesabınız hemen açılır; kurulum adımları sizi yayına kadar götürür.`}
     >
       <Suspense fallback={<ScreenLoading />}>

@@ -30,6 +30,7 @@ export async function loadWaHealth(db: Database, opts: { tenantId?: string; now?
       timezone: branches.timezone,
       pausedUntil: branches.pausedUntil,
       busyExtraMinutes: branches.busyExtraMinutes,
+      busyUntil: branches.busyUntil,
     })
     .from(waAccounts)
     .innerJoin(tenants, eq(tenants.id, waAccounts.tenantId))
@@ -54,7 +55,7 @@ export async function loadWaHealth(db: Database, opts: { tenantId?: string; now?
 
   const schedules = await loadSchedules(
     db,
-    accounts.map((a) => ({ id: a.branchId, timezone: a.timezone, pausedUntil: a.pausedUntil, busyExtraMinutes: a.busyExtraMinutes })),
+    accounts.map((a) => ({ id: a.branchId, timezone: a.timezone, pausedUntil: a.pausedUntil, busyExtraMinutes: a.busyExtraMinutes, busyUntil: a.busyUntil })),
     now,
   );
 

@@ -77,10 +77,13 @@ describe('kurye giriş bağlantısı ile hesap devralma', () => {
     expectError(res, 401, 'totp_required');
   });
 
-  it('başka işletmede sahip olan hesap kurye eklenebilir ama giriş bağlantısı verilmez', async () => {
+  it('başka işletmede sahip olan hesap yalnız davet edilir; daveti kabul etse de giriş bağlantısı verilmez', async () => {
     const add = await panel('POST', '/staff', attacker.ownerCookie, { name: 'Sahip', email: victim.owner.email, role: 'courier' });
     expect(add.statusCode, add.body).toBe(201);
-    expect(add.json()).toMatchObject({ existingUser: true, staff: { sharedAccount: true } });
+    expect(add.json()).toMatchObject({ existingUser: true, staff: { name: 'Sahip', sharedAccount: true, invitePending: true } });
+    expectError(await panel('POST', `/couriers/${victim.owner.id}/login-link`, attacker.ownerCookie), 409, 'invite_pending');
+    const accept = await ctx.request({ method: 'POST', url: `/api/v1/auth/invitations/${attacker.tenantId}/accept`, cookie: victim.ownerCookie });
+    expect(accept.statusCode, accept.body).toBe(200);
     expectError(await panel('POST', `/couriers/${victim.owner.id}/login-link`, attacker.ownerCookie), 409, 'courier_link_not_allowed');
   });
 

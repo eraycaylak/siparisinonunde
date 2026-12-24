@@ -223,8 +223,8 @@ export default function DpaPage() {
             <>
               <p>
                 Abonelik sona erdiğinde işletmeye en az <strong>30 günlük dışa aktarma penceresi</strong> verilir: müşteri listesi ve sipariş
-                geçmişi makine okunabilir biçimde indirilebilir. Pencere, gönüllü iptalde dönem sonundan, ödeme sorunlarında kapanış
-                bildiriminden, deneme bitişinde askı süresinden işlemeye başlar.
+                geçmişi makine okunabilir biçimde indirilebilir. Veriler; iptalde hesabın kapanmasından en az 30 gün, ödeme gecikmesinde dönem bitiminden 75 gün, paket
+                seçilmeyen denemede deneme bitiminden 90 gün sonra silinir. Silme günü en az 30 gün önce işletmeye bildirilir.
               </p>
               <p>
                 Pencere kapandıktan sonra kişisel veriler silinir ya da anonim hâle getirilir; silinen veri en geç 35 gün içinde yedeklerden de
@@ -241,7 +241,8 @@ export default function DpaPage() {
               <li>Son müşterilerine yönelik aydınlatma metnini yayımlamak; şablon {SITE_NAME} tarafından sağlanır ve otomatik doldurulur.</li>
               <li>
                 Künye bilgilerini doğru ve güncel tutmak: unvan ya da ad-soyad, adres, telefon, e-posta, KEP adresi, meslek odası ve vergi
-                kimlik no her işletmede; tacirde ayrıca MERSİS no. Bu bilgiler eksikken vitrin yayına açılmaz.
+                kimlik no her işletmede; tacirde ayrıca MERSİS no. KEP adresi dışındaki bu bilgiler eksikken vitrin yayına
+                açılmaz. KEP adresi almak işletmenin yasal yükümlülüğüdür; alınınca girilir.
               </li>
               <li>Kişisel verileri hukuka uygun toplamak ve {SITE_NAME}’e hukuka uygun talimat vermek.</li>
               <li>Ticari elektronik ileti gönderimi için gereken onayları almak ve İYS yükümlülüklerini yerine getirmek.</li>

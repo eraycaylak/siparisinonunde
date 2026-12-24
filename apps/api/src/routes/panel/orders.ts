@@ -13,20 +13,23 @@ import {
   cancelOrderRequestSchema,
   cartItemSchema,
   delayOrderRequestSchema,
-  endOfLocalDay,
   fulfillmentTypeSchema,
   idSchema,
-  localDateString,
   mealCardBrandSchema,
   normalizeTrMobile,
+  normalizeTrPhone,
   nonNegativeKurusSchema,
   paymentMethodSchema,
   rejectOrderRequestSchema,
   TENANT_CANCEL_REASONS,
   validateTransition,
-  zonedTimeToUtc,
+  businessDateString,
+  businessDayRange,
+  closingPath,
+  isStaleOpenOrder,
   type OrderStatus,
   type TenantRole,
+  effectiveBusyMinutes,
 } from '@siparis/core';
 import {
   branches,
@@ -41,20 +44,26 @@ import {
   waAccounts,
   type Database,
 } from '@siparis/db';
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { orderContractResponseSchema } from '@siparis/core/legal/order-contract';
 import { audit, auditActor } from '../../lib/audit';
 import { AppError, conflict, forbidden, notFound } from '../../lib/errors';
 import { cancelJobs, enqueueJob, generationKey } from '../../lib/jobs';
 import { trackingUrl } from '../../lib/tracking';
 import { assertBranchAccess, defaultBranchId, requireTenantRole, tenantAuth, type TenantAuth } from '../../plugins/auth';
 import { finalizeRejectionKey } from '../../services/orders/alarm-policy';
-import { insertOrderWithItems, rememberAddress, upsertCustomerByPhone } from '../../services/orders/create-order';
+import { attachVerifiedCustomer, insertOrderWithItems, rememberAddress, upsertCustomerByPhone } from '../../services/orders/create-order';
 import { soldOutUntilFor } from '../../services/menu/sold-out';
+import { loadOrderContract } from '../../services/orders/contract-snapshot';
+import { editOrder } from '../../services/orders/edit';
 import { phoneOrderNotifyFields } from '../../services/orders/notify-consent';
 import {
   activeOrdersResponseSchema,
+  closeStaleOrdersRequestSchema,
+  closeStaleOrdersResponseSchema,
+  delayOrderResponseSchema,
   courierListResponseSchema,
   manualMenuResponseSchema,
   manualOrderRequestSchema,
@@ -62,6 +71,7 @@ import {
   ordersListResponseSchema,
   panelAssignCourierRequestSchema,
   panelCancelRequestSchema,
+  panelEditOrderRequestSchema,
   panelRejectRequestSchema,
   rejectOrderResponseSchema,
   customerLookupDetailResponseSchema,
@@ -76,6 +86,10 @@ import { attachDetails, classifyLookup, lookupCustomerById, lookupCustomers } fr
 import { loadPricingProducts, loadZones, quoteForBranch } from '../../services/orders/pricing-context';
 import { buildReceipt, renderReceiptHtml, resolveReceiptSettings } from '../../services/orders/receipt';
 import { emitOrderUpdated, findOrder, type OrderRow } from '../../services/orders/summary';
+import { isSupportSession, maskForSupport, maskSupportResponses } from '../../services/admin/support-mask';
+import { canNotifyCustomer } from '../../services/messaging/order-notify';
+import { enqueueCourierAssignedPush } from '../../services/push/send';
+import { businessDayCutoff } from '../../services/reports/index';
 import { transitionOrder } from '../../services/orders/transition';
 import { isUniqueViolation } from '../../services/settings/common';
 import { tenantWritable } from './menu-guards';
@@ -83,7 +97,12 @@ import { tenantWritable } from './menu-guards';
 const STAFF: readonly TenantRole[] = ['owner', 'manager', 'cashier'];
 const READERS: readonly TenantRole[] = ['owner', 'manager', 'cashier', 'kitchen'];
 const KITCHEN_STATUSES: OrderStatus[] = ['accepted', 'preparing', 'ready'];
+const IN_PROGRESS_STATUSES = OPEN_ORDER_STATUSES.filter((s) => s !== 'new' && s !== 'awaiting_customer');
 const MAX_DELAY_NOTICES = 2;
+/** Canlı ekranda onaylanmış açık siparişlerin üst sınırı (yeni ve doğrulama bekleyenler sınırsızdır). */
+const ACTIVE_OPEN_LIMIT = 300;
+/** Mutfak ekranı, onaylanmış bir sipariş iptal edilince bu süre boyunca "yapmayın" uyarısı alır. */
+const KITCHEN_CANCELLED_WINDOW_MS = 15 * 60_000;
 
 const idParams = z.object({ id: z.uuid() });
 const cardResponse = orderCardResponseSchema;
@@ -159,16 +178,17 @@ async function cardOf(db: Database, order: OrderRow, role: TenantRole): Promise<
   return projectForRole(card!, role);
 }
 
-function startOfLocalDay(date: Date, tz = 'Europe/Istanbul'): Date {
-  return zonedTimeToUtc(localDateString(date, tz), '00:00', tz);
+/** `at` anının iş gününün başlangıcı (gün sonu raporuyla aynı sınır). */
+function startOfBusinessDay(at: Date, cutoff: string): Date {
+  return businessDayRange(businessDateString(at, cutoff), cutoff).from;
 }
 
-/** 'YYYY-MM-DD' (İstanbul yerel günü) ya da ISO zaman. */
-function parseDateBound(v: string | undefined, end: boolean): Date | null {
+/** 'YYYY-MM-DD' (iş günü) ya da ISO zaman. */
+function parseDateBound(v: string | undefined, end: boolean, cutoff: string): Date | null {
   if (!v) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
-    const start = zonedTimeToUtc(v, '00:00', 'Europe/Istanbul');
-    return end ? endOfLocalDay(start) : start;
+    const range = businessDayRange(v, cutoff);
+    return end ? range.to : range.from;
   }
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) throw fieldError(end ? 'to' : 'from', 'Tarih biçimi geçersiz.');
@@ -191,6 +211,7 @@ function decodeCursor(c: string): { placedAt: Date; id: string } | null {
 
 
 const routes: FastifyPluginAsyncZod = async (app) => {
+  maskSupportResponses(app);
   const readers = { preHandler: requireTenantRole(READERS) };
   const staff = { preHandler: requireTenantRole(STAFF) };
   /**
@@ -223,37 +244,40 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     const branchId = await resolveBranchId(app, auth, request.query.branchId);
     const [branch] = await app.db.select().from(branches).where(eq(branches.id, branchId));
     const kitchen = auth.role === 'kitchen';
-    const statuses = kitchen ? KITCHEN_STATUSES : [...OPEN_ORDER_STATUSES];
-    const open = await app.db
+    const now = new Date();
+    const scope = and(
+      eq(orders.tenantId, auth.tenantId),
+      eq(orders.branchId, branchId),
+      or(isNull(orders.testKind), ne(orders.testKind, 'canary')),
+    );
+    // İlgi bekleyen siparişler AYRI ve SINIRSIZ okunur: kapatılmamış eski siparişler birikince yeni sipariş listeden düşemez.
+    const waiting = kitchen
+      ? []
+      : await app.db.select().from(orders).where(and(scope, inArray(orders.status, ['awaiting_customer', 'new']))).orderBy(asc(orders.placedAt));
+    const inProgress = await app.db
+      .select()
+      .from(orders)
+      .where(and(scope, inArray(orders.status, kitchen ? KITCHEN_STATUSES : IN_PROGRESS_STATUSES)))
+      .orderBy(desc(orders.placedAt))
+      .limit(ACTIVE_OPEN_LIMIT + 1);
+    const truncated = inProgress.length > ACTIVE_OPEN_LIMIT;
+    const open = [...waiting, ...inProgress.slice(0, ACTIVE_OPEN_LIMIT)].sort((x, y) => x.placedAt.getTime() - y.placedAt.getTime());
+    const completed = await app.db
       .select()
       .from(orders)
       .where(
-        and(
-          eq(orders.tenantId, auth.tenantId),
-          eq(orders.branchId, branchId),
-          inArray(orders.status, statuses),
-          or(isNull(orders.testKind), ne(orders.testKind, 'canary')),
-        ),
+        kitchen
+          ? and(
+              scope,
+              eq(orders.status, 'cancelled'),
+              isNotNull(orders.acceptedAt),
+              // `updated_at` değil: iptalden sonraki başka bir güncelleme uyarıyı uzatmasın
+              gte(orders.cancelledAt, new Date(now.getTime() - KITCHEN_CANCELLED_WINDOW_MS)),
+            )
+          : and(scope, inArray(orders.status, [...FINAL_ORDER_STATUSES]), gte(orders.updatedAt, startOfBusinessDay(now, branch!.businessDayCutoff))),
       )
-      .orderBy(asc(orders.placedAt))
-      .limit(300);
-    const now = new Date();
-    const completed = kitchen
-      ? []
-      : await app.db
-          .select()
-          .from(orders)
-          .where(
-            and(
-              eq(orders.tenantId, auth.tenantId),
-              eq(orders.branchId, branchId),
-              inArray(orders.status, [...FINAL_ORDER_STATUSES]),
-              gte(orders.updatedAt, startOfLocalDay(now)),
-              or(isNull(orders.testKind), ne(orders.testKind, 'canary')),
-            ),
-          )
-          .orderBy(desc(orders.updatedAt))
-          .limit(60);
+      .orderBy(desc(orders.updatedAt))
+      .limit(60);
     const [items, done] = await Promise.all([buildCards(app.db, open), buildCards(app.db, completed)]);
     return {
       branch: {
@@ -261,7 +285,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         name: branch!.name,
         usePreparingStep: branch!.usePreparingStep,
         defaultPrepMinutes: branch!.defaultPrepMinutes,
-        busyExtraMinutes: branch!.busyExtraMinutes,
+        busyExtraMinutes: effectiveBusyMinutes(branch!),
         acceptsDelivery: branch!.acceptsDelivery,
         receipt: (() => {
           const st = resolveReceiptSettings(branch!.receiptSettings);
@@ -270,6 +294,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       },
       items: items.map((c) => projectForRole(c, auth.role)),
       completed: done.map((c) => projectForRole(c, auth.role)),
+      truncated,
       serverTime: now.toISOString(),
     };
   });
@@ -288,10 +313,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     if (q.channel) where.push(eq(orders.channel, q.channel as OrderRow['channel']));
     if (q.fulfillmentType) where.push(eq(orders.fulfillmentType, q.fulfillmentType));
     if (q.includeTests !== '1') where.push(or(isNull(orders.testKind), ne(orders.testKind, 'canary'))!);
-    let from = parseDateBound(q.from, false);
-    const to = parseDateBound(q.to, true);
+    const cutoff = await businessDayCutoff(app.db, { tenantId: auth.tenantId, branchId: q.branchId ?? auth.branchId });
+    let from = parseDateBound(q.from, false, cutoff);
+    const to = parseDateBound(q.to, true, cutoff);
     if (auth.role === 'cashier') {
-      const minFrom = startOfLocalDay(new Date(Date.now() - 86_400_000));
+      const minFrom = startOfBusinessDay(new Date(Date.now() - 86_400_000), cutoff);
       if (!from || from < minFrom) from = minFrom;
     }
     if (from) where.push(gte(orders.placedAt, from));
@@ -395,7 +421,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           name: g.name,
           minSelect: g.minSelect,
           maxSelect: g.maxSelect,
-          options: g.options.filter((o) => o.isActive !== false).map((o) => ({ id: o.id, name: o.name, priceDeltaKurus: o.priceDeltaKurus })),
+          options: g.options.filter((o) => o.isActive !== false && !o.waRestricted).map((o) => ({ id: o.id, name: o.name, priceDeltaKurus: o.priceDeltaKurus })),
         })),
       });
       cats.set(p.categoryId, cat);
@@ -409,7 +435,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         paymentMethods: branch!.paymentMethods,
         mealCardBrands: branch!.mealCardBrands,
         prepMinutes: branch!.defaultPrepMinutes,
-        busyExtraMinutes: branch!.busyExtraMinutes,
+        busyExtraMinutes: effectiveBusyMinutes(branch!),
       },
       zones: zones
         .filter((z) => z.isActive)
@@ -499,13 +525,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         .where(and(eq(orders.tenantId, auth.tenantId), eq(orders.idempotencyKey, body.idempotencyKey)));
       if (dup) return { order: await cardOf(app.db, dup, auth.role) };
     }
-    // ⚠️ `normalizeTrMobile`, `normalizePhone` DEĞİL. Aynı sınıfın üçüncü noktası:
-    // hata metni "10 haneli olmalı (5xx…)" derken kod her ülke kodunu geçiriyordu,
-    // yani mesaj ile davranış uyuşmuyordu. Para sızıntısı alt katmanda
-    // (`services/messaging/sms-send.ts`) zaten kapandı; burası personelin yanlışlıkla
-    // yabancı numara kaydedip sonra "SMS neden gitmedi" dememesi için.
-    const phone = normalizeTrMobile(body.customerPhone);
-    if (!phone) throw fieldError('customerPhone', 'Telefon numarası 10 haneli olmalı (5xx xxx xx xx).');
+    // Yalnız Türkiye numarası: yabancı numaraya mesaj da SMS de gönderilmez. Sabit hatla arayan müşteri de kaydedilir;
+    // o numaraya WhatsApp mesajı gidemeyeceği için bildirim onayı yok sayılır.
+    const phone = normalizeTrPhone(body.customerPhone);
+    if (!phone) throw fieldError('customerPhone', 'Türkiye telefon numarası yazın (cep ya da sabit hat, 10 hane).');
+    const notifyWhatsapp = body.notifyWhatsapp && normalizeTrMobile(phone) !== null;
     if (body.fulfillmentType === 'delivery' && (!body.addressLine || body.addressLine.trim().length < 3)) {
       throw fieldError('addressLine', 'Teslimat adresini yazın.');
     }
@@ -529,7 +553,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       Math.max(
         5,
         Math.ceil(
-          ((zoneMatch && body.fulfillmentType === 'delivery' ? zoneMatch.zone.etaMinutes : 0) + branch!.defaultPrepMinutes + branch!.busyExtraMinutes) / 5,
+          ((zoneMatch && body.fulfillmentType === 'delivery' ? zoneMatch.zone.etaMinutes : 0) + branch!.defaultPrepMinutes + effectiveBusyMinutes(branch!, now)) / 5,
         ) * 5,
       );
 
@@ -577,7 +601,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             verifiedAt: now,
             idempotencyKey: body.idempotencyKey ?? null,
             // Bildirim onayı → status_notify_channel + source_meta.notifyConsent (dilim 3 aynı biçimi okur)
-            ...phoneOrderNotifyFields(body.notifyWhatsapp),
+            ...phoneOrderNotifyFields(notifyWhatsapp),
             createdByUserId: auth.userId,
           },
           { type: 'user', userId: auth.userId },
@@ -596,7 +620,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           action: 'order.manual_create',
           entityType: 'order',
           entityId: created.id,
-          data: { number: created.number, acceptNow: body.acceptNow, notifyWhatsapp: body.notifyWhatsapp },
+          data: { number: created.number, acceptNow: body.acceptNow, notifyWhatsapp },
         });
         if (!body.acceptNow) return created;
         const r = await transitionOrder(tx, {
@@ -634,6 +658,30 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     const detail = await buildOrderDetail(app.db, order, { trackingPath: auth.role === 'kitchen' ? null : path });
     return projectForRole(detail, auth.role);
   });
+
+  // GET /panel/orders/:id/contract — "Sözleşme örneği" (04 §4.11): müşteriye ya da hakem heyetine verilecek kopya
+  app.get('/orders/:id/contract', { ...staff, schema: { params: idParams, response: { 200: orderContractResponseSchema } } }, async (request) => {
+    const auth = tenantAuth(request);
+    return loadOrderContract(app.db, await loadOrderFor(app.db, auth, request.params.id), { masked: isSupportSession(request) });
+  });
+
+  // PATCH /panel/orders/:id — sipariş düzeltme (04 §4.12): adres satırı, tarif, teslimat telefonu, iç not, ödeme yöntemi.
+  // Bölge, ücret, kalem ve toplam değişmez. Sürüm zorunludur (iki kasiyer birbirinin düzeltmesini ezmesin).
+  app.patch(
+    '/orders/:id',
+    { ...staff, schema: { params: idParams, body: panelEditOrderRequestSchema, response: { 200: cardResponse } } },
+    async (request) => {
+      const auth = tenantAuth(request);
+      const order = await app.db.transaction(async (tx) => {
+        const o = await lockOrder(tx, auth, request.params.id);
+        checkVersion(o, request.body.version);
+        const r = await editOrder(tx, { order: o, body: request.body, actorUserId: auth.userId });
+        if (r.changed) await audit(tx, { ...auditActor(request), action: 'order.edit', entityType: 'order', entityId: o.id, data: r.audit });
+        return r.order;
+      });
+      return { order: await cardOf(app.db, order, auth.role) };
+    },
+  );
 
   // POST /panel/orders/:id/ack — cihaz siparişi gördü (order_acks; ilk ack first_acked_at)
   app.post('/orders/:id/ack', { ...readers, schema: { params: idParams, body: ackBody, response: { 200: cardResponse } } }, async (request) => {
@@ -877,13 +925,49 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  // POST /panel/orders/close-stale {ids, to} — açık kalan (tahmini saatini 3 saat aşmış) siparişleri toplu kapatır (04 §4.8).
+  // Yalnız işletmenin kararıyla; müşteriye mesaj gitmez (order-notify kancası). Eskimemiş ya da başka işletmeye ait kimlik atlanır.
+  app.post(
+    '/orders/close-stale',
+    { ...staff, schema: { body: closeStaleOrdersRequestSchema, response: { 200: closeStaleOrdersResponseSchema } } },
+    async (request) => {
+      const auth = tenantAuth(request);
+      const { ids, to } = request.body;
+      let closed = 0;
+      for (const id of new Set(ids)) {
+        closed += await app.db.transaction(async (tx) => {
+          const [o] = await tx
+            .select()
+            .from(orders)
+            .where(and(eq(orders.id, id), eq(orders.tenantId, auth.tenantId), auth.branchId ? eq(orders.branchId, auth.branchId) : undefined))
+            .for('update');
+          const now = new Date();
+          if (!o || !isStaleOpenOrder(o, now)) return 0;
+          const actor = { type: 'user' as const, userId: auth.userId };
+          if (to === 'cancelled') {
+            await transitionOrder(tx, { orderId: o.id, tenantId: auth.tenantId, to, actor, reason: 'other', note: 'Açık kalan sipariş kapatıldı', now });
+          } else {
+            for (const step of closingPath(o.status, o.fulfillmentType)) {
+              const paid = step === 'delivered' && o.paymentStatus === 'unpaid' ? { paymentStatus: 'paid' as const, paidAt: now } : {};
+              await transitionOrder(tx, { orderId: o.id, tenantId: auth.tenantId, to: step, actor, extra: paid, now });
+            }
+          }
+          await audit(tx, { ...auditActor(request), action: `order.close_stale_${to}`, entityType: 'order', entityId: o.id, data: { from: o.status } });
+          return 1;
+        });
+      }
+      return { closed, skipped: new Set(ids).size - closed };
+    },
+  );
+
   // POST /panel/orders/:id/delay {extraMinutes} — gecikme bildirimi (≤2; bütçe dışı müşteri bilgisi)
   app.post(
     '/orders/:id/delay',
-    { ...staff, schema: { params: idParams, body: delayOrderRequestSchema, response: { 200: cardResponse } } },
+    { ...staff, schema: { params: idParams, body: delayOrderRequestSchema, response: { 200: delayOrderResponseSchema } } },
     async (request) => {
       const auth = tenantAuth(request);
       const extraMinutes = request.body.extraMinutes;
+      let customerNotified = false;
       const order = await app.db.transaction(async (tx) => {
         const o = await lockOrder(tx, auth, request.params.id);
         if (!['accepted', 'preparing', 'ready', 'on_the_way'].includes(o.status)) {
@@ -913,6 +997,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           actorUserId: auth.userId,
           data: { extraMinutes, estimatedReadyAt: newEta.toISOString() },
         });
+        // Mesaj bu müşteriye gidebilir mi (SMS ile doğrulanan sipariş, kapalı pencere → gidemez): ekran dürüst olsun
+        customerNotified = await canNotifyCustomer(tx, u!);
         await enqueueJob(tx, {
           queue: 'notify',
           type: 'order.notify_customer',
@@ -921,10 +1007,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           dedupeKey: `notify_delay:${o.id}:${o.delayNoticeCount + 1}`,
         });
         await emitOrderUpdated(tx, { order: u!, change: 'eta' });
-        await audit(tx, { ...auditActor(request), action: 'order.delay', entityType: 'order', entityId: o.id, data: { extraMinutes } });
+        await audit(tx, { ...auditActor(request), action: 'order.delay', entityType: 'order', entityId: o.id, data: { extraMinutes, customerNotified } });
         return u!;
       });
-      return { order: await cardOf(app.db, order, auth.role) };
+      return { order: await cardOf(app.db, order, auth.role), customerNotified };
     },
   );
 
@@ -972,6 +1058,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             data: { courierUserId: userId },
           });
           await emitOrderUpdated(tx, { order: current, change: 'courier' });
+          if (userId) await enqueueCourierAssignedPush(tx, current, userId);
           await audit(tx, { ...auditActor(request), action: 'order.assign_courier', entityType: 'order', entityId: o.id, data: { courierUserId: userId } });
         }
         if (onTheWay && current.status !== 'on_the_way') {
@@ -995,12 +1082,14 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     const r = await app.db.transaction(async (tx) => {
       const o = await lockOrder(tx, auth, request.params.id);
       if (o.status !== 'awaiting_customer') throw conflict('invalid_transition', 'Bu sipariş doğrulama beklemiyor.');
+      // Personel numarayı arayıp doğruladı: müşteri kaydı, ad ve adres şimdi bağlanır (geçişten önce; sayaç doğru kişide artar)
+      const customer = o.customerPhone ? await attachVerifiedCustomer(tx, o, o.customerPhone) : null;
       const res = await transitionOrder(tx, {
         orderId: o.id,
         tenantId: auth.tenantId,
         to: 'new',
         actor: { type: 'user', userId: auth.userId },
-        extra: { verificationMethod: 'staff', verifiedAt: new Date() },
+        extra: { verificationMethod: 'staff', verifiedAt: new Date(), ...(customer ? { customerId: customer.id } : {}) },
       });
       await audit(tx, { ...auditActor(request), action: 'order.verify_by_phone', entityType: 'order', entityId: o.id });
       return res;
@@ -1083,7 +1172,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       .from(orderEvents)
       .where(and(eq(orderEvents.orderId, order.id), eq(orderEvents.type, 'printed'), sql`${orderEvents.reason} = ${q.type}`))
       .limit(1);
-    if (q.print === '1') {
+    // Salt-okunur destek oturumu fişi yalnız önizler; "basıldı" yazarsa mutfağın ilk gerçek fişi KOPYA çıkardı
+    if (q.print === '1' && !auth.readOnly) {
       await app.db.insert(orderEvents).values({
         tenantId: auth.tenantId,
         orderId: order.id,
@@ -1116,7 +1206,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       // Genişlik: sorgu parametresi (58/80) ya da şubenin fiş ayarı
       const width = q.width === '58' ? 58 : q.width === '80' ? 80 : receipt.layout.widthMm;
       reply.type('text/html; charset=utf-8');
-      return renderReceiptHtml(receipt, width);
+      return renderReceiptHtml(isSupportSession(request) ? maskForSupport(receipt) : receipt, width);
     }
     return receipt;
   });
