@@ -11,6 +11,9 @@ function body(code: string, message: string, details?: unknown) {
   return details === undefined ? { error: { code, message } } : { error: { code, message, details } };
 }
 
+/** Yanıttaki en çok alan hatası: binlerce hatalı öğe belleği ve yanıtı şişirmesin */
+const MAX_ISSUES = 20;
+
 const STATUS_CODES: Record<number, [string, string]> = {
   400: ['bad_request', 'Geçersiz istek.'],
   401: ['unauthorized', 'Oturum açmanız gerekiyor.'],
@@ -40,12 +43,12 @@ export function registerErrorHandler(app: FastifyInstance): void {
     // Doğrulama: Türkçe genel mesaj + alan yolları ve Türkçe alan mesajları (details.issues[].path "/alan", details.fields)
     if (hasZodFastifySchemaValidationErrors(err)) {
       const issues = turkishIssues(
-        err.validation.map((v) => ({ instancePath: v.instancePath, keyword: v.keyword, message: v.message, params: v.params as Record<string, unknown> })),
+        err.validation.slice(0, MAX_ISSUES).map((v) => ({ instancePath: v.instancePath, keyword: v.keyword, message: v.message, params: v.params as Record<string, unknown> })),
       );
       return reply.status(400).send(body('validation_error', VALIDATION_ERROR_MESSAGE, validationDetails(issues, err.validationContext)));
     }
     if (err instanceof ZodError) {
-      const issues = turkishIssues(err.issues as unknown as Parameters<typeof turkishIssues>[0]);
+      const issues = turkishIssues(err.issues.slice(0, MAX_ISSUES) as unknown as Parameters<typeof turkishIssues>[0]);
       return reply.status(400).send(body('validation_error', VALIDATION_ERROR_MESSAGE, validationDetails(issues)));
     }
     if (isResponseSerializationError(err)) {

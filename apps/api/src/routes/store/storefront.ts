@@ -101,10 +101,7 @@ const storefrontRoutes: FastifyPluginAsyncZod = async (app) => {
       let known = linkCustomer;
       let lastOrderSource: StoreSessionView['lastOrderSource'] = linkCustomer ? 'link' : null;
       if (!known) {
-        const deviceCustomerId = verifyCustomerCookie(app.config.SESSION_SECRET, request.cookies?.[customerCookieName(slug)], {
-          tenantId: tenant.id,
-          slug,
-        });
+        const deviceCustomerId = verifyCustomerCookie(app.config.SESSION_SECRET, request.cookies?.[customerCookieName(slug)]);
         const deviceCustomer = await findTenantCustomer(app.db, tenant.id, deviceCustomerId);
         if (deviceCustomer && !deviceCustomer.isBlocked) {
           known = deviceCustomer;

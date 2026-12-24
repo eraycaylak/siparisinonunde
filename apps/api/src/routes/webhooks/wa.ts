@@ -29,6 +29,9 @@ import { verifyMetaSignature } from '../../wa/signature';
 import { toAccountRef } from '../../wa/registry';
 import { verifyTwilioSignature } from '../../wa/twilio-signature';
 
+/** Meta/Twilio toplu olay gövdesi genel sınırdan (256 KB) büyük olabilir; olay kaçmasın */
+const WEBHOOK_BODY_LIMIT = 1024 * 1024;
+
 /** Bu eklentinin kök yolu (app.ts'te prefix olarak verilir); Twilio imzasındaki adresin kurulmasında kullanılır. */
 export const API_WA_WEBHOOK_PATH = '/api/v1/webhooks/wa';
 
@@ -169,7 +172,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   });
 
   // POST /shared/:token — ortak numara olayları: imza → ham olay + iş → hemen 200 (yönlendirme işlemede)
-  app.post('/shared/:token', { schema: { params: sharedParamsSchema } }, async (request, reply) => {
+  app.post('/shared/:token', { bodyLimit: WEBHOOK_BODY_LIMIT, schema: { params: sharedParamsSchema } }, async (request, reply) => {
     if (!sharedTokenOk(request.params.token)) rejectSharedToken(clientIp(request));
     enforceRateLimit(sharedLimiter, 'shared');
     const raw = rawBodyOf(request.body);
@@ -212,7 +215,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
-  app.post('/:webhookToken', { schema: { params: paramsSchema } }, async (request, reply) => {
+  app.post('/:webhookToken', { bodyLimit: WEBHOOK_BODY_LIMIT, schema: { params: paramsSchema } }, async (request, reply) => {
     const token = request.params.webhookToken;
     enforceRateLimit(limiter, token);
     const [account] = await app.db.select().from(waAccounts).where(eq(waAccounts.webhookToken, token));
