@@ -11,17 +11,17 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@fastify/cookie": "^11.0.0",
+    "@fastify/cookie": "^11.1.6",
     "@fastify/multipart": "^9.0.0",
     "@fastify/static": "^10.1.2",
     "@siparis/core": "workspace:*",
     "@siparis/db": "workspace:*",
-    "drizzle-orm": "^0.45.0",
+    "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.6",
     "fastify-plugin": "^5.0.0",
     "fastify-type-provider-zod": "^6.0.0",
     "otplib": "^12.0.1",
-    "pino": "^10.3.1",
+    "pino": "^10.4.0",
     "postgres": "^3.4.5",
     "qrcode": "^1.5.4",
     "sharp": "^0.35.5",
@@ -31,6 +31,6 @@
   "devDependencies": {
     "@types/qrcode": "^1.5.5",
     "@types/web-push": "^3.6.4",
-    "pino-pretty": "^13.0.0"
+    "pino-pretty": "^13.2.0"
   }
 }
